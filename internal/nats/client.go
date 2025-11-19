@@ -118,7 +118,7 @@ func (nm *Manager) ensureChannelStreams() {
 	}
 
 	for _, channel := range nm.channels {
-		if err := ensureStreamForChannel(nm.js, channel.ID); err != nil {
+		if err := ensureStreamForChannelWithApp(nm.js, channel.ID, nm.app); err != nil {
 			log.Printf("[NATS Manager] Failed to ensure stream for channel %s: %v", channel.ID, err)
 		}
 	}

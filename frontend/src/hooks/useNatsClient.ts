@@ -10,6 +10,8 @@ export interface Message {
     timestamp: string;
     type?: string; // "message", "update", "delete"
     edited?: boolean;
+    pubkey?: string; // Ed25519 public key for verified messages
+    signature?: string; // Ed25519 signature
 }
 
 export interface Channel {
@@ -412,6 +414,7 @@ export const useNatsClient = () => {
         deleteChannel,
         updateChannel,
         fetchPersistedMessages,
+        refreshChannels: fetchChannels,
     };
 };
 

@@ -1,6 +1,7 @@
 // API client with signature authentication
 
 import { getPrivateKey, getPublicKey, signMessage } from './crypto';
+import { pb } from './pocketbase';
 
 const API_BASE = '/api';
 
@@ -92,6 +93,7 @@ export interface RegisterResponse {
   nickname: string;
   public_key: string;
   private_key: string;
+  is_admin?: boolean;
 }
 
 export async function register(nickname: string): Promise<RegisterResponse> {
@@ -107,6 +109,15 @@ export async function getMe(): Promise<any> {
   return apiRequest({
     method: 'GET',
     path: '/auth/me',
+  });
+}
+
+// Get user info by public key (no auth required)
+export async function getUserByPubkey(pubkey: string): Promise<any> {
+  return apiRequest({
+    method: 'GET',
+    path: `/users/${pubkey}`,
+    requiresAuth: false,
   });
 }
 
@@ -127,11 +138,23 @@ export async function getChannels(): Promise<any[]> {
   });
 }
 
-export async function createChannel(name: string, description: string, persistMessages: boolean): Promise<any> {
+export async function createChannel(
+  name: string, 
+  description: string, 
+  persistMessages: boolean,
+  maxAge?: number,
+  maxMsgs?: number
+): Promise<any> {
   return apiRequest({
     method: 'POST',
     path: '/channels',
-    body: { name, description, persist_messages: persistMessages },
+    body: { 
+      name, 
+      description, 
+      persist_messages: persistMessages,
+      max_age_days: maxAge,
+      max_msgs: maxMsgs
+    },
   });
 }
 
@@ -186,5 +209,61 @@ export async function deleteMessage(messageId: string): Promise<any> {
     method: 'DELETE',
     path: `/messages/${messageId}`,
   });
+}
+
+// File upload API (requires authentication)
+export async function uploadFile(file: File): Promise<any> {
+  const formData = new FormData();
+  formData.append('file', file);
+  
+  // Get authentication headers
+  const timestamp = Math.floor(Date.now() / 1000).toString(); // Unix timestamp in seconds
+  const publicKey = getPublicKey();
+  const privateKey = getPrivateKey();
+  
+  if (!publicKey || !privateKey) {
+    throw new Error('Not authenticated');
+  }
+  
+  // Sign the request
+  // For standard create, the path is /api/collections/chat_attachments/records
+  // But we can't easily get the exact path PB SDK uses internally?
+  // It is /api/collections/chat_attachments/records
+  // Method is POST.
+  // Body is treated as empty string for multipart signature verification (as agreed in backend).
+  
+  const method = 'POST';
+  const path = '/api/collections/chat_attachments/records';
+  const body = ''; // Empty body for multipart/form-data signature
+  const message = `${method}|${path}|${body}|${timestamp}`;
+  
+  // Sign the message
+  const signature = await signMessage(message, privateKey);
+  
+  try {
+    // Use PocketBase SDK to upload
+    const record = await pb.collection('chat_attachments').create(formData, {
+      headers: {
+        'X-Pubkey': publicKey,
+        'X-Timestamp': timestamp,
+        'X-Signature': signature,
+      },
+    });
+
+    // Construct the download URL
+    // Format: /api/files/{collectionId}/{recordId}/{filename}
+    const filename = record.file;
+    const url = pb.files.getUrl(record, filename);
+
+    return {
+      ...record,
+      url: url,
+      filename: filename, // Ensure filename is available at top level if needed
+    };
+  } catch (err) {
+    console.error("Upload error:", err);
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    throw new Error(`Upload failed: ${message}`);
+  }
 }
 

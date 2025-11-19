@@ -230,14 +230,14 @@ func (mc *MessageConsumer) startChannelLocked(record *core.Record, stopCh chan s
 }
 
 func (mc *MessageConsumer) ensureChannelStream(channelID string) error {
-	if err := ensureStreamForChannel(mc.js, channelID); err != nil {
+	if err := ensureStreamForChannelWithApp(mc.js, channelID, mc.app); err != nil {
 		if isSubjectsOverlapError(err) && !mc.legacyMigrated {
 			log.Printf("[Consumer] Legacy stream detected, migrating data before creating stream for channel %s", channelID)
 			if migrErr := mc.migrateLegacyStream(); migrErr != nil {
 				return fmt.Errorf("failed to migrate legacy stream: %w", migrErr)
 			}
 			mc.legacyMigrated = true
-			if err := ensureStreamForChannel(mc.js, channelID); err != nil {
+			if err := ensureStreamForChannelWithApp(mc.js, channelID, mc.app); err != nil {
 				return fmt.Errorf("failed to ensure stream for channel %s after migration: %w", channelID, err)
 			}
 		} else {
@@ -411,6 +411,8 @@ func (mc *MessageConsumer) persistMessage(msg *Message, sequence uint64) error {
 	record.Set("content", msg.Content)
 	record.Set("timestamp", msg.Timestamp)
 	record.Set("nats_sequence", sequence)
+	record.Set("pubkey", msg.Pubkey)
+	record.Set("signature", msg.Signature)
 	record.Set("archived", false)
 
 	if err := mc.app.Save(record); err != nil {

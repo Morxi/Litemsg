@@ -39,13 +39,8 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
       // Call register API - server generates keys
       const response = await register(nickname.trim());
 
-      // Save keys to localStorage
-      saveKeys(
-        response.public_key,
-        response.private_key,
-        response.nickname,
-        response.user_id
-      );
+      // Save only keys to localStorage (user info will be fetched from backend)
+      saveKeys(response.public_key, response.private_key);
 
       console.log("Registration successful:", {
         nickname: response.nickname,
@@ -102,28 +97,24 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
       console.log("Derived public key:", publicKey.substring(0, 16) + "...");
 
       // Try to authenticate with the derived keys
-      // First, save them temporarily to localStorage so the API call can use them
-      const tempNickname = "temp"; // We'll get the real nickname from the server
-      const tempUserId = "temp";
-      saveKeys(publicKey, privateKey, tempNickname, tempUserId);
+      // Save them temporarily to localStorage so the API call can use them
+      saveKeys(publicKey, privateKey);
 
       // Call getMe to verify the keys and get user info
       try {
         const userInfo = await getMe();
-        
-        // Update with actual user info
-        saveKeys(publicKey, privateKey, userInfo.nickname, userInfo.id);
 
         console.log("Import successful:", {
           nickname: userInfo.nickname,
           userId: userInfo.id,
+          isAdmin: userInfo.is_admin || false,
           publicKey: publicKey.substring(0, 16) + "...",
         });
 
         // Notify parent component
         onSuccess();
       } catch (apiError: any) {
-        // Clear the temporary keys
+        // Clear the keys if authentication fails
         localStorage.clear();
         
         if (apiError.message?.includes("User not found") || apiError.status === 401) {

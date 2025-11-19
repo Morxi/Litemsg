@@ -77,11 +77,12 @@ func Register(e *core.RequestEvent) error {
 	log.Printf("[Auth] New user registered: %s (pubkey: %s)", req.Nickname, pubkeyHex[:16]+"...")
 
 	// Return both keys - client must store private key securely
-	return e.JSON(http.StatusOK, RegisterResponse{
-		UserID:     record.Id,
-		Nickname:   req.Nickname,
-		PublicKey:  pubkeyHex,
-		PrivateKey: privkeyHex,
+	return e.JSON(http.StatusOK, map[string]interface{}{
+		"user_id":     record.Id,
+		"nickname":    req.Nickname,
+		"public_key":  pubkeyHex,
+		"private_key": privkeyHex,
+		"is_admin":    false,
 	})
 }
 
@@ -102,6 +103,7 @@ func GetUserInfo(e *core.RequestEvent) error {
 		"nickname": user.GetString("nickname"),
 		"pubkey":   user.GetString("pubkey"),
 		"is_admin": user.GetBool("is_admin"),
+		"avatar":   user.GetString("avatar"),
 		"created":  user.GetDateTime("created").Time(),
 	})
 }
@@ -159,4 +161,3 @@ func UpdateNickname(e *core.RequestEvent) error {
 		"nickname": req.Nickname,
 	})
 }
-

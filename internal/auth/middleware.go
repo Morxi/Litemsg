@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"strings"
 	"time"
 
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 )
 
@@ -21,90 +23,101 @@ type SignatureData struct {
 	Timestamp int64  `json:"timestamp"`
 }
 
+// VerifyRequest verifies ed25519 signature from request headers and returns the user record
+func VerifyRequest(app core.App, r *http.Request) (*core.Record, error) {
+	// Extract pubkey and signature from headers
+	pubkeyHex := r.Header.Get("X-Pubkey")
+	signatureHex := r.Header.Get("X-Signature")
+	timestamp := r.Header.Get("X-Timestamp")
+
+	if pubkeyHex == "" || signatureHex == "" || timestamp == "" {
+		return nil, apis.NewUnauthorizedError("Missing authentication headers", nil)
+	}
+
+	// Verify timestamp (prevent replay attacks - 24 hour window)
+	var ts int64
+	if _, err := fmt.Sscanf(timestamp, "%d", &ts); err != nil {
+		return nil, apis.NewUnauthorizedError("Invalid timestamp", err)
+	}
+
+	now := time.Now().Unix()
+	if now-ts > 86400 || ts-now > 300 { // 24 hour past window, 5 minute future window
+		return nil, apis.NewUnauthorizedError("Timestamp expired", nil)
+	}
+
+	// Decode public key
+	pubkey, err := hex.DecodeString(pubkeyHex)
+	if err != nil || len(pubkey) != ed25519.PublicKeySize {
+		return nil, apis.NewUnauthorizedError("Invalid public key", err)
+	}
+
+	// Decode signature
+	signature, err := hex.DecodeString(signatureHex)
+	if err != nil || len(signature) != ed25519.SignatureSize {
+		return nil, apis.NewUnauthorizedError("Invalid signature", err)
+	}
+
+	// Read body for signature verification
+	// For multipart/form-data (file uploads), use empty body for signature
+	body := ""
+	contentType := r.Header.Get("Content-Type")
+	isMultipart := strings.HasPrefix(contentType, "multipart/form-data")
+
+	if !isMultipart && r.Body != nil {
+		bodyBytes, err := io.ReadAll(r.Body)
+		if err == nil && len(bodyBytes) > 0 {
+			body = string(bodyBytes)
+			// Restore the body so it can be read again by subsequent handlers
+			r.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
+		}
+	}
+
+	// Construct message to verify
+	message := fmt.Sprintf("%s|%s|%s|%s",
+		r.Method,
+		r.URL.Path,
+		body,
+		timestamp,
+	)
+
+	// Debug logging (without sensitive data)
+	log.Printf("[Auth] Verifying signature for pubkey: %s", pubkeyHex[:16]+"...")
+	log.Printf("[Auth] Request: method=%s, path=%s, body_len=%d, multipart=%v, ts=%s",
+		r.Method, r.URL.Path, len(body), isMultipart, timestamp)
+
+	// Verify signature
+	if !ed25519.Verify(pubkey, []byte(message), signature) {
+		log.Printf("[Auth] Signature verification FAILED for pubkey: %s", pubkeyHex[:16]+"...")
+		return nil, apis.NewUnauthorizedError("Invalid signature", nil)
+	}
+
+	// Find user by pubkey
+	users, err := app.FindRecordsByFilter(
+		"chat_users",
+		"pubkey = {:pubkey}",
+		"",
+		1,
+		0,
+		map[string]interface{}{"pubkey": pubkeyHex},
+	)
+	if err != nil || len(users) == 0 {
+		return nil, apis.NewUnauthorizedError("User not found", err)
+	}
+
+	return users[0], nil
+}
+
 // VerifySignature middleware verifies ed25519 signature for API requests
 func VerifySignature(app core.App) func(*core.RequestEvent) error {
 	return func(e *core.RequestEvent) error {
-		// Extract pubkey and signature from headers
-		pubkeyHex := e.Request.Header.Get("X-Pubkey")
-		signatureHex := e.Request.Header.Get("X-Signature")
-		timestamp := e.Request.Header.Get("X-Timestamp")
-
-		if pubkeyHex == "" || signatureHex == "" || timestamp == "" {
-			return e.UnauthorizedError("Missing authentication headers", nil)
+		user, err := VerifyRequest(app, e.Request)
+		if err != nil {
+			return err
 		}
-
-		// Verify timestamp (prevent replay attacks - 5 minute window)
-		var ts int64
-		if _, err := fmt.Sscanf(timestamp, "%d", &ts); err != nil {
-			return e.UnauthorizedError("Invalid timestamp", err)
-		}
-
-		now := time.Now().Unix()
-		if now-ts > 300 || ts-now > 300 { // 5 minute window
-			return e.UnauthorizedError("Timestamp expired", nil)
-		}
-
-		// Decode public key
-		pubkey, err := hex.DecodeString(pubkeyHex)
-		if err != nil || len(pubkey) != ed25519.PublicKeySize {
-			return e.UnauthorizedError("Invalid public key", err)
-		}
-
-		// Decode signature
-		signature, err := hex.DecodeString(signatureHex)
-		if err != nil || len(signature) != ed25519.SignatureSize {
-			return e.UnauthorizedError("Invalid signature", err)
-		}
-
-		// Read body for signature verification
-		body := ""
-		if e.Request.Body != nil {
-			bodyBytes, err := io.ReadAll(e.Request.Body)
-			if err == nil && len(bodyBytes) > 0 {
-				body = string(bodyBytes)
-				// Restore the body so it can be read again by subsequent handlers
-				e.Request.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
-			}
-		}
-
-		// Construct message to verify
-		message := fmt.Sprintf("%s|%s|%s|%s",
-			e.Request.Method,
-			e.Request.URL.Path,
-			body,
-			timestamp,
-		)
-
-		// Debug logging
-		log.Printf("[Auth] Verifying signature for pubkey: %s", pubkeyHex[:16]+"...")
-		log.Printf("[Auth] Message to verify: %s", message)
-		log.Printf("[Auth] Message parts: method=%s, path=%s, body_len=%d, ts=%s",
-			e.Request.Method, e.Request.URL.Path, len(body), timestamp)
-
-		// Verify signature
-		if !ed25519.Verify(pubkey, []byte(message), signature) {
-			log.Printf("[Auth] Signature verification FAILED for pubkey: %s", pubkeyHex[:16]+"...")
-			return e.UnauthorizedError("Invalid signature", nil)
-		}
-
-		// Find user by pubkey
-		users, err := app.FindRecordsByFilter(
-			"chat_users",
-			"pubkey = {:pubkey}",
-			"",
-			1,
-			0,
-			map[string]interface{}{"pubkey": pubkeyHex},
-		)
-		if err != nil || len(users) == 0 {
-			return e.UnauthorizedError("User not found", err)
-		}
-
-		user := users[0]
 
 		// Store user info in context
 		e.Set("authUser", user)
-		e.Set("authPubkey", pubkeyHex)
+		e.Set("authPubkey", user.GetString("pubkey"))
 		e.Set("authNickname", user.GetString("nickname"))
 		e.Set("isAdmin", user.GetBool("is_admin"))
 

@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/morxi/LiteMsg/internal/api"
@@ -62,8 +63,14 @@ func main() {
 		// Register API routes
 		api.RegisterRoutes(se, natsManager, orchestrator)
 
-		// Serve static files
-		se.Router.GET("/{path...}", apis.Static(os.DirFS("./frontend/dist"), false))
+		// Serve static files (fallback for SPA)
+		// Only handle requests that don't start with /api/ or /_ (admin)
+		se.Router.GET("/{path...}", func(e *core.RequestEvent) error {
+			if strings.HasPrefix(e.Request.URL.Path, "/api/") || strings.HasPrefix(e.Request.URL.Path, "/_/") {
+				return e.Next()
+			}
+			return apis.Static(os.DirFS("./frontend/dist"), false)(e)
+		})
 
 		return se.Next()
 	})

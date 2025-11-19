@@ -4,6 +4,7 @@ import (
 	"log"
 
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/types"
 )
 
 func EnsureCollections(app core.App) error {
@@ -78,6 +79,8 @@ func EnsureCollections(app core.App) error {
 			&core.BoolField{Name: "persist_messages"}, // Whether to persist messages to DB
 			&core.BoolField{Name: "active"},           // Whether channel is active
 			&core.NumberField{Name: "message_count"},  // Total messages sent
+			&core.NumberField{Name: "max_age_days"},   // Max age for non-persistent channels (days)
+			&core.NumberField{Name: "max_msgs"},       // Max messages for non-persistent channels
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
@@ -91,6 +94,23 @@ func EnsureCollections(app core.App) error {
 			return err
 		}
 		log.Println("Created collection: channels")
+	} else {
+		// Update existing collection to add new fields if missing
+		needsUpdate := false
+		if channelCollection.Fields.GetByName("max_age_days") == nil {
+			channelCollection.Fields.Add(&core.NumberField{Name: "max_age_days"})
+			needsUpdate = true
+		}
+		if channelCollection.Fields.GetByName("max_msgs") == nil {
+			channelCollection.Fields.Add(&core.NumberField{Name: "max_msgs"})
+			needsUpdate = true
+		}
+		if needsUpdate {
+			if err := app.Save(channelCollection); err != nil {
+				return err
+			}
+			log.Println("Updated collection: channels (added retention fields)")
+		}
 	}
 
 	// 4. chat_attachments (for file/image attachments)
@@ -105,16 +125,61 @@ func EnsureCollections(app core.App) error {
 			&core.FileField{
 				Name:      "file",
 				MaxSelect: 1,
-				MaxSize:   52428800, // 50MB max file size
+				MaxSize:   52428800,   // 50MB max file size
+				MimeTypes: []string{}, // Allow all file types
 			},
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
 
+		// Allow public creation (we'll enforce auth via hooks)
+		attachmentCollection.CreateRule = types.Pointer("")
+		attachmentCollection.ListRule = types.Pointer("")
+		attachmentCollection.ViewRule = types.Pointer("")
+
 		if err := app.Save(attachmentCollection); err != nil {
 			return err
 		}
 		log.Println("Created collection: chat_attachments")
+	} else {
+		// Update existing collection to allow all file types and set rules
+		needsUpdate := false
+		fileField := attachmentCollection.Fields.GetByName("file")
+		if fileField != nil {
+			if ff, ok := fileField.(*core.FileField); ok {
+				// Empty MimeTypes array means allow all file types
+				if len(ff.MimeTypes) > 0 {
+					ff.MimeTypes = []string{}
+					needsUpdate = true
+				}
+				// Ensure max size is set correctly
+				if ff.MaxSize != 52428800 {
+					ff.MaxSize = 52428800
+					needsUpdate = true
+				}
+			}
+		}
+
+		// Ensure rules are public
+		if attachmentCollection.CreateRule == nil || *attachmentCollection.CreateRule != "" {
+			attachmentCollection.CreateRule = types.Pointer("")
+			needsUpdate = true
+		}
+		if attachmentCollection.ListRule == nil || *attachmentCollection.ListRule != "" {
+			attachmentCollection.ListRule = types.Pointer("")
+			needsUpdate = true
+		}
+		if attachmentCollection.ViewRule == nil || *attachmentCollection.ViewRule != "" {
+			attachmentCollection.ViewRule = types.Pointer("")
+			needsUpdate = true
+		}
+
+		if needsUpdate {
+			if err := app.Save(attachmentCollection); err != nil {
+				return err
+			}
+			log.Println("Updated collection: chat_attachments (allowing all file types and public rules)")
+		}
 	}
 
 	// 5. chat_messages (for persistent message storage)
@@ -128,6 +193,8 @@ func EnsureCollections(app core.App) error {
 			&core.TextField{Name: "content", Required: true},
 			&core.DateField{Name: "timestamp", Required: true},
 			&core.NumberField{Name: "nats_sequence"},
+			&core.TextField{Name: "pubkey"},           // Message signer's public key
+			&core.TextField{Name: "signature"},        // Message signature
 			&core.BoolField{Name: "archived"},         // Flag for archived messages
 			&core.TextField{Name: "archive_location"}, // S3/WebDAV path if archived
 			&core.BoolField{Name: "edited"},           // Flag for edited messages
@@ -157,6 +224,14 @@ func EnsureCollections(app core.App) error {
 	} else {
 		// Update existing collection to add new fields if missing
 		needsUpdate := false
+		if messageCollection.Fields.GetByName("pubkey") == nil {
+			messageCollection.Fields.Add(&core.TextField{Name: "pubkey"})
+			needsUpdate = true
+		}
+		if messageCollection.Fields.GetByName("signature") == nil {
+			messageCollection.Fields.Add(&core.TextField{Name: "signature"})
+			needsUpdate = true
+		}
 		if messageCollection.Fields.GetByName("edited") == nil {
 			messageCollection.Fields.Add(&core.BoolField{Name: "edited"})
 			needsUpdate = true
@@ -178,7 +253,7 @@ func EnsureCollections(app core.App) error {
 			if err := app.Save(messageCollection); err != nil {
 				return err
 			}
-			log.Println("Updated collection: chat_messages (added editing and attachment fields)")
+			log.Println("Updated collection: chat_messages (added pubkey, signature, editing and attachment fields)")
 		}
 	}
 
@@ -295,6 +370,7 @@ func EnsureCollections(app core.App) error {
 			&core.TextField{Name: "nickname", Required: true},
 			&core.TextField{Name: "pubkey", Required: true}, // Ed25519 public key (hex encoded)
 			&core.BoolField{Name: "is_admin"},               // Administrator flag
+			&core.TextField{Name: "avatar"},                 // Avatar URL or identifier
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
@@ -309,6 +385,19 @@ func EnsureCollections(app core.App) error {
 			return err
 		}
 		log.Println("Created collection: chat_users")
+	} else {
+		// Update existing collection to add avatar field if missing
+		needsUpdate := false
+		if chatUserCollection.Fields.GetByName("avatar") == nil {
+			chatUserCollection.Fields.Add(&core.TextField{Name: "avatar"})
+			needsUpdate = true
+		}
+		if needsUpdate {
+			if err := app.Save(chatUserCollection); err != nil {
+				return err
+			}
+			log.Println("Updated collection: chat_users (added avatar field)")
+		}
 	}
 
 	// Create default admin user if not present

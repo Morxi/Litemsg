@@ -34,6 +34,38 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 		return auth.UpdateNickname(e)
 	})
 
+	// Public user info endpoint - get user by pubkey (no auth required)
+	se.Router.GET("/api/users/{pubkey}", func(e *core.RequestEvent) error {
+		pubkey := e.Request.PathValue("pubkey")
+		if pubkey == "" {
+			return e.BadRequestError("Pubkey is required", nil)
+		}
+
+		// Find user by pubkey
+		users, err := e.App.FindRecordsByFilter(
+			"chat_users",
+			"pubkey = {:pubkey}",
+			"",
+			1,
+			0,
+			map[string]interface{}{"pubkey": pubkey},
+		)
+		if err != nil || len(users) == 0 {
+			return e.NotFoundError("User not found", err)
+		}
+
+		user := users[0]
+
+		return e.JSON(http.StatusOK, map[string]interface{}{
+			"id":       user.Id,
+			"nickname": user.GetString("nickname"),
+			"pubkey":   user.GetString("pubkey"),
+			"is_admin": user.GetBool("is_admin"),
+			"avatar":   user.GetString("avatar"),
+			"created":  user.GetDateTime("created").Time(),
+		})
+	})
+
 	// Chat API Routes - Get channels from database
 	se.Router.GET("/api/channels", func(e *core.RequestEvent) error {
 		records, err := e.App.FindRecordsByFilter("channels", "active = true", "-created", 0, 0)
@@ -71,6 +103,8 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 			Name            string `json:"name"`
 			Description     string `json:"description"`
 			PersistMessages *bool  `json:"persist_messages"` // pointer to allow null
+			MaxAgeDays      *int   `json:"max_age_days"`     // Max age in days for non-persistent channels
+			MaxMsgs         *int   `json:"max_msgs"`         // Max messages for non-persistent channels
 		}{}
 		if err := e.BindBody(&data); err != nil {
 			return e.BadRequestError("Invalid request body", err)
@@ -114,6 +148,18 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 		record.Set("persist_messages", persistMessages)
 		record.Set("active", true)
 		record.Set("message_count", 0)
+
+		// Set retention settings for non-persistent channels
+		if data.MaxAgeDays != nil {
+			record.Set("max_age_days", *data.MaxAgeDays)
+		} else {
+			record.Set("max_age_days", 7) // Default 7 days
+		}
+		if data.MaxMsgs != nil {
+			record.Set("max_msgs", *data.MaxMsgs)
+		} else {
+			record.Set("max_msgs", 1000) // Default 1000 messages
+		}
 
 		if err := e.App.Save(record); err != nil {
 			return e.InternalServerError("Failed to create channel", err)
@@ -690,49 +736,35 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 		return e.JSON(http.StatusOK, msg)
 	})
 
-	// File upload API endpoint
-	se.Router.POST("/api/attachments/upload", func(e *core.RequestEvent) error {
-		// Parse multipart form (max 50MB)
-		if err := e.Request.ParseMultipartForm(52428800); err != nil {
-			return e.BadRequestError("Failed to parse form data", err)
+	// Hook to handle chat_attachments creation (auth + metadata)
+	se.App.OnRecordCreateRequest("chat_attachments").BindFunc(func(e *core.RecordRequestEvent) error {
+		// 1. Verify authentication using custom signature
+		if _, err := auth.VerifyRequest(e.App, e.Request); err != nil {
+			return err
 		}
 
+		// 2. Extract file metadata and populate record fields
+		// PocketBase handles the file upload to "file" field automatically.
+		// We just need to populate the extra metadata fields we added.
 		file, header, err := e.Request.FormFile("file")
-		if err != nil {
-			return e.BadRequestError("No file provided", err)
-		}
-		defer file.Close()
-
-		// Create attachment record
-		collection, err := e.App.FindCollectionByNameOrId("chat_attachments")
-		if err != nil {
-			return e.InternalServerError("Failed to find attachments collection", err)
-		}
-
-		record := core.NewRecord(collection)
-		record.Set("original_filename", header.Filename)
-		record.Set("filename", header.Filename)
-		record.Set("size", header.Size)
-		record.Set("mime_type", header.Header.Get("Content-Type"))
-
-		// Upload the file to PocketBase
-		form := e.Request.MultipartForm
-		if form != nil && form.File != nil && len(form.File["file"]) > 0 {
-			record.Set("file", form.File["file"][0].Filename)
+		if err == nil {
+			defer file.Close()
+			// Only set if empty (though for create they are likely empty)
+			if e.Record.GetString("original_filename") == "" {
+				e.Record.Set("original_filename", header.Filename)
+			}
+			if e.Record.GetString("filename") == "" {
+				e.Record.Set("filename", header.Filename)
+			}
+			if e.Record.GetFloat("size") == 0 {
+				e.Record.Set("size", float64(header.Size))
+			}
+			if e.Record.GetString("mime_type") == "" {
+				e.Record.Set("mime_type", header.Header.Get("Content-Type"))
+			}
 		}
 
-		if err := e.App.Save(record); err != nil {
-			return e.InternalServerError("Failed to save attachment", err)
-		}
-
-		return e.JSON(http.StatusOK, map[string]interface{}{
-			"id":                record.Id,
-			"filename":          record.GetString("filename"),
-			"original_filename": record.GetString("original_filename"),
-			"size":              int64(record.GetFloat("size")),
-			"mime_type":         record.GetString("mime_type"),
-			"created":           record.GetDateTime("created").Time(),
-		})
+		return e.Next()
 	})
 
 	// Edit message API endpoint (only for persisted messages in persistent channels)
@@ -824,6 +856,8 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 			"nickname":  record.GetString("nickname"),
 			"content":   record.GetString("content"),
 			"timestamp": record.GetDateTime("timestamp").Time(),
+			"pubkey":    record.GetString("pubkey"),
+			"signature": record.GetString("signature"),
 			"edited":    record.GetBool("edited"),
 			"edited_at": record.GetDateTime("edited_at").Time(),
 		})
@@ -950,6 +984,8 @@ func fetchPersistedMessages(app core.App, channelId string, limit int) ([]nats.M
 			Nickname:  record.GetString("nickname"),
 			Content:   record.GetString("content"),
 			Timestamp: timestamp.Time(),
+			Pubkey:    record.GetString("pubkey"),
+			Signature: record.GetString("signature"),
 		})
 	}
 

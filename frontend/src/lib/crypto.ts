@@ -70,7 +70,7 @@ export async function derivePublicKey(privateKeyHex: string): Promise<string> {
 /**
  * Convert bytes to hex string
  */
-function bytesToHex(bytes: Uint8Array): string {
+export function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes)
     .map(b => b.toString(16).padStart(2, '0'))
     .join('');
@@ -79,7 +79,7 @@ function bytesToHex(bytes: Uint8Array): string {
 /**
  * Convert hex string to bytes
  */
-function hexToBytes(hex: string): Uint8Array {
+export function hexToBytes(hex: string): Uint8Array {
   const bytes = new Uint8Array(hex.length / 2);
   for (let i = 0; i < hex.length; i += 2) {
     bytes[i / 2] = parseInt(hex.substr(i, 2), 16);
@@ -87,17 +87,13 @@ function hexToBytes(hex: string): Uint8Array {
   return bytes;
 }
 
-// Storage helpers
+// Storage helpers - Only store keys, not user metadata
 const STORAGE_KEY_PRIVATE = 'chat_private_key';
 const STORAGE_KEY_PUBLIC = 'chat_public_key';
-const STORAGE_KEY_NICKNAME = 'chat_nickname';
-const STORAGE_KEY_USER_ID = 'chat_user_id';
 
-export function saveKeys(publicKey: string, privateKey: string, nickname: string, userId: string) {
+export function saveKeys(publicKey: string, privateKey: string) {
   localStorage.setItem(STORAGE_KEY_PUBLIC, publicKey);
   localStorage.setItem(STORAGE_KEY_PRIVATE, privateKey);
-  localStorage.setItem(STORAGE_KEY_NICKNAME, nickname);
-  localStorage.setItem(STORAGE_KEY_USER_ID, userId);
 }
 
 export function getPrivateKey(): string | null {
@@ -108,22 +104,12 @@ export function getPublicKey(): string | null {
   return localStorage.getItem(STORAGE_KEY_PUBLIC);
 }
 
-export function getNickname(): string | null {
-  return localStorage.getItem(STORAGE_KEY_NICKNAME);
-}
-
-export function getUserId(): string | null {
-  return localStorage.getItem(STORAGE_KEY_USER_ID);
-}
-
 export function clearKeys() {
   localStorage.removeItem(STORAGE_KEY_PRIVATE);
   localStorage.removeItem(STORAGE_KEY_PUBLIC);
-  localStorage.removeItem(STORAGE_KEY_NICKNAME);
-  localStorage.removeItem(STORAGE_KEY_USER_ID);
 }
 
 export function hasKeys(): boolean {
-  return !!getPrivateKey() && !!getPublicKey() && !!getNickname();
+  return !!getPrivateKey() && !!getPublicKey();
 }
 

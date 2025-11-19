@@ -1,14 +1,25 @@
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+    Item,
+    ItemActions,
+    ItemContent,
+    ItemDescription,
+    ItemGroup,
+    ItemHeader,
+    ItemMedia,
+    ItemTitle,
+} from "@/components/ui/item";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useNatsClient, type Channel } from "@/hooks/useNatsClient";
 import { useCryptoAuth } from "@/context/CryptoAuthContext";
-import { sendMessage as apiSendMessage, createChannel as apiCreateChannel, updateChannel as apiUpdateChannel, deleteChannel as apiDeleteChannel, editMessage as apiEditMessage, deleteMessage as apiDeleteMessage } from "@/lib/api";
+import { sendMessage as apiSendMessage, createChannel as apiCreateChannel, updateChannel as apiUpdateChannel, deleteChannel as apiDeleteChannel, editMessage as apiEditMessage, deleteMessage as apiDeleteMessage, uploadFile as apiUploadFile } from "@/lib/api";
+import { useUserMetadata } from "@/hooks/useUserMetadata";
 import { signChatMessage } from "@/lib/message";
-import { Activity, Bot, Copy, Database, Edit, FileIcon, Hash, MessageSquare, Plus, RefreshCw, Send, Settings, Trash2, Upload, User, X, Zap, LogOut, CheckCircle2, Shield } from "lucide-react";
+import { Activity, Bot, Copy, Crown, Database, Edit, FileIcon, Hash, MessageSquare, Plus, RefreshCw, Send, Settings, Trash2, Upload, User, X, Zap, LogOut, CheckCircle2, Shield } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 interface BotConfig {
@@ -28,9 +39,175 @@ interface Message {
     timestamp: string;
 }
 
+interface AttachmentMeta {
+    id?: string;
+    filename?: string;
+    originalName?: string;
+    mimeType?: string;
+    size?: number;
+    url?: string;
+}
+
+interface AttachmentPayload {
+    type?: string;
+    text?: string;
+    attachment?: AttachmentMeta;
+    attachments?: AttachmentMeta[];
+}
+
+const parseAttachmentPayload = (content: string): AttachmentPayload | null => {
+    try {
+        const data = JSON.parse(content);
+        if (typeof data === "object" && data !== null) {
+            return data as AttachmentPayload;
+        }
+    } catch {
+        // Ignore parsing errors for non-JSON messages
+    }
+    return null;
+};
+
+const collectAttachments = (payload: AttachmentPayload | null): AttachmentMeta[] => {
+    if (!payload) return [];
+    const list: AttachmentMeta[] = [];
+    if (payload.attachment) {
+        list.push(payload.attachment);
+    }
+    if (Array.isArray(payload.attachments)) {
+        payload.attachments.forEach((attachment) => {
+            if (attachment) {
+                list.push(attachment);
+            }
+        });
+    }
+    return list.filter((attachment) => attachment.url);
+};
+
+const formatFileSize = (size?: number) => {
+    if (size === undefined || size === null) return "";
+    if (size >= 1024 * 1024) {
+        return `${(size / (1024 * 1024)).toFixed(2)} MB`;
+    }
+    if (size >= 1024) {
+        return `${(size / 1024).toFixed(1)} KB`;
+    }
+    return `${size} B`;
+};
+
+const isImageAttachment = (attachment: AttachmentMeta) => {
+    const mime = attachment.mimeType?.toLowerCase() ?? "";
+    if (mime.startsWith("image/")) return true;
+    const name = attachment.originalName ?? attachment.filename ?? "";
+    return /\.(png|jpe?g|gif|bmp|webp|svg)$/i.test(name);
+};
+
+const getFileExtension = (name?: string) => {
+    if (!name) return "";
+    const parts = name.split(".");
+    return parts.length > 1 ? parts.pop()?.toUpperCase() ?? "" : "";
+};
+
+const getAttachmentName = (attachment: AttachmentMeta) => {
+    return attachment.originalName ?? attachment.filename ?? "Attachment";
+};
+
+const AttachmentItem = ({ attachment }: { attachment: AttachmentMeta }) => {
+    const name = getAttachmentName(attachment);
+    const sizeLabel = formatFileSize(attachment.size);
+    const isImage = isImageAttachment(attachment);
+    const downloadUrl = attachment.url ?? "#";
+    const extension = getFileExtension(name);
+
+    return (
+        <Item variant="outline" className="flex w-full flex-col gap-3 border-border bg-background/70 p-4">
+            {isImage ? (
+                <div className="w-full overflow-hidden rounded-md border border-border bg-muted">
+                    <img
+                        src={downloadUrl}
+                        alt={name}
+                        className="h-48 w-full object-cover"
+                        loading="lazy"
+                    />
+                </div>
+            ) : (
+                <ItemMedia
+                    variant="icon"
+                    className="size-12 rounded-md border border-dashed border-border bg-muted text-xs font-semibold uppercase"
+                >
+                    {extension || "FILE"}
+                </ItemMedia>
+            )}
+            <ItemContent className="w-full">
+                <ItemHeader>
+                    <ItemTitle className="flex-1 truncate">{name}</ItemTitle>
+                    {sizeLabel && <span className="text-xs text-muted-foreground">{sizeLabel}</span>}
+                </ItemHeader>
+                {attachment.mimeType && (
+                    <ItemDescription>{attachment.mimeType}</ItemDescription>
+                )}
+            </ItemContent>
+            <ItemActions className="w-full justify-end gap-2">
+                <Button
+                    size="sm"
+                    variant="secondary"
+                    asChild
+                >
+                    <a href={downloadUrl} target="_blank" rel="noopener noreferrer" download={name}>
+                        下载
+                    </a>
+                </Button>
+                {isImage && (
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        asChild
+                    >
+                        <a href={downloadUrl} target="_blank" rel="noopener noreferrer">
+                            预览
+                        </a>
+                    </Button>
+                )}
+            </ItemActions>
+        </Item>
+    );
+};
+
+// Helper function to render message content with clickable links
+const renderMessageContent = (content: string) => {
+    // URL regex pattern
+    const urlPattern = /(https?:\/\/[^\s]+|\/api\/files\/[^\s]+)/g;
+    const parts = content.split(urlPattern);
+    
+    return parts.map((part, index) => {
+        // Check if this part is a URL
+        if (part.match(urlPattern)) {
+            return (
+                <a
+                    key={index}
+                    href={part}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-500 hover:text-blue-600 underline break-all"
+                    onClick={(e) => e.stopPropagation()} // Prevent triggering parent click events
+                >
+                    {part}
+                </a>
+            );
+        }
+        // Regular text - preserve line breaks
+        return part.split('\n').map((line, lineIndex, array) => (
+            <span key={`${index}-${lineIndex}`}>
+                {line}
+                {lineIndex < array.length - 1 && <br />}
+            </span>
+        ));
+    });
+};
+
 export default function Dashboard() {
-    const { isAuthenticated, isGuest, nickname, isLoading, logout } = useCryptoAuth();
-    const { connected, channels, messages, subscribeToChannel, publishMessage } = useNatsClient();
+    const { isAuthenticated, isGuest, isAdmin, nickname, isLoading, logout } = useCryptoAuth();
+    const { connected, channels, messages, subscribeToChannel, publishMessage, refreshChannels } = useNatsClient();
+    const { getUserMetadata, prefetchUsers } = useUserMetadata();
     const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
     const [messageInput, setMessageInput] = useState("");
     const [channelDialogOpen, setChannelDialogOpen] = useState(false);
@@ -38,6 +215,8 @@ export default function Dashboard() {
     const [newChannelName, setNewChannelName] = useState("");
     const [newChannelDescription, setNewChannelDescription] = useState("");
     const [persistMessages, setPersistMessages] = useState(true);
+    const [maxAge, setMaxAge] = useState(7); // in days
+    const [maxMsgs, setMaxMsgs] = useState(1000);
     const [editChannelId, setEditChannelId] = useState<string | null>(null);
     const [editChannelDescription, setEditChannelDescription] = useState("");
     const [editPersistMessages, setEditPersistMessages] = useState(true);
@@ -59,6 +238,9 @@ export default function Dashboard() {
     const [editMessageDialogOpen, setEditMessageDialogOpen] = useState(false);
     const [editingMessage, setEditingMessage] = useState<Message | null>(null);
     const [editMessageContent, setEditMessageContent] = useState("");
+    const [unreadCounts, setUnreadCounts] = useState<Map<string, number>>(new Map());
+    const [lastReadTimestamp, setLastReadTimestamp] = useState<Map<string, string>>(new Map());
+    const [userMetadataMap, setUserMetadataMap] = useState<Map<string, { is_admin: boolean; avatar?: string }>>(new Map());
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const contextMenuRef = useRef<HTMLDivElement>(null);
     const messageContextMenuRef = useRef<HTMLDivElement>(null);
@@ -67,12 +249,58 @@ export default function Dashboard() {
     // Note: Registration is now handled by RegisterDialog in DashboardLayout
     // No redirect needed here
 
-    // Subscribe to selected channel
+    // Subscribe to selected channel and mark as read
     useEffect(() => {
         if (selectedChannel && connected) {
             subscribeToChannel(selectedChannel);
+            // Mark channel as read when selected
+            setUnreadCounts(prev => {
+                const next = new Map(prev);
+                next.set(selectedChannel, 0);
+                return next;
+            });
+            // Store the current timestamp as last read
+            setLastReadTimestamp(prev => {
+                const next = new Map(prev);
+                next.set(selectedChannel, new Date().toISOString());
+                return next;
+            });
         }
     }, [selectedChannel, connected, subscribeToChannel]);
+
+    // Track unread messages for non-selected channels
+    useEffect(() => {
+        channels.forEach(channel => {
+            const channelMessages = messages.get(channel.id);
+            if (!channelMessages || channel.id === selectedChannel) return;
+
+            const lastRead = lastReadTimestamp.get(channel.id);
+            if (!lastRead) {
+                // First time seeing this channel, set unread to 0
+                setUnreadCounts(prev => {
+                    const next = new Map(prev);
+                    if (!prev.has(channel.id)) {
+                        next.set(channel.id, 0);
+                    }
+                    return next;
+                });
+                return;
+            }
+
+            // Count messages newer than last read timestamp
+            const unread = channelMessages.filter(msg => 
+                new Date(msg.timestamp) > new Date(lastRead)
+            ).length;
+
+            setUnreadCounts(prev => {
+                const next = new Map(prev);
+                if (prev.get(channel.id) !== unread) {
+                    next.set(channel.id, unread);
+                }
+                return next;
+            });
+        });
+    }, [messages, channels, selectedChannel, lastReadTimestamp]);
 
     // Auto-scroll to bottom when new messages arrive
     useEffect(() => {
@@ -82,6 +310,38 @@ export default function Dashboard() {
             messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
         }
     }, [messages, selectedChannel]);
+
+    // Prefetch user metadata for messages with pubkeys
+    useEffect(() => {
+        if (!selectedChannel) return;
+        const currentMessages = messages.get(selectedChannel);
+        if (!currentMessages) return;
+
+        // Extract unique pubkeys from messages
+        const pubkeys = Array.from(
+            new Set(
+                currentMessages
+                    .map((msg) => msg.pubkey)
+                    .filter((pubkey): pubkey is string => !!pubkey)
+            )
+        );
+
+        // Prefetch user metadata
+        if (pubkeys.length > 0) {
+            prefetchUsers(pubkeys);
+            
+            // Fetch and cache metadata
+            pubkeys.forEach(async (pubkey) => {
+                const metadata = await getUserMetadata(pubkey);
+                if (metadata) {
+                    setUserMetadataMap(prev => new Map(prev).set(pubkey, {
+                        is_admin: metadata.is_admin,
+                        avatar: metadata.avatar,
+                    }));
+                }
+            });
+        }
+    }, [messages, selectedChannel, getUserMetadata, prefetchUsers]);
 
     // Close context menu when clicking outside
     useEffect(() => {
@@ -141,11 +401,27 @@ export default function Dashboard() {
 
         setErrorMessage("");
         try {
-            await apiCreateChannel(newChannelName.trim(), newChannelDescription.trim(), persistMessages);
+            const newChannel = await apiCreateChannel(
+                newChannelName.trim(), 
+                newChannelDescription.trim(), 
+                persistMessages,
+                persistMessages ? undefined : maxAge,
+                persistMessages ? undefined : maxMsgs
+            );
             setNewChannelName("");
             setNewChannelDescription("");
             setPersistMessages(true);
+            setMaxAge(7);
+            setMaxMsgs(1000);
             setChannelDialogOpen(false);
+            
+            // Refresh channel list to show the new channel
+            await refreshChannels();
+            
+            // Automatically select the newly created channel
+            if (newChannel && newChannel.id) {
+                setSelectedChannel(newChannel.id);
+            }
         } catch (err) {
             const message = err instanceof Error ? err.message : "Failed to create channel";
             setErrorMessage(message);
@@ -270,6 +546,9 @@ export default function Dashboard() {
             setEditChannelDescription("");
             setEditPersistMessages(true);
             setEditChannelDialogOpen(false);
+            
+            // Refresh channel list to show updated info
+            await refreshChannels();
         } catch (err) {
             const message = err instanceof Error ? err.message : "Failed to update channel";
             setErrorMessage(message);
@@ -290,6 +569,9 @@ export default function Dashboard() {
 
             setDeleteChannelDialogOpen(false);
             setChannelToDelete(null);
+            
+            // Refresh channel list to remove deleted channel
+            await refreshChannels();
         } catch (err) {
             const message = err instanceof Error ? err.message : "Failed to delete channel";
             setErrorMessage(message);
@@ -359,11 +641,11 @@ export default function Dashboard() {
         return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
     };
 
-    // File upload handlers
+    // File upload handlers (only for authenticated users)
     const handleDragEnter = (e: React.DragEvent) => {
         e.preventDefault();
         e.stopPropagation();
-        if (!selectedChannel) return;
+        if (!selectedChannel || !isAuthenticated) return;
         setIsDragging(true);
     };
 
@@ -383,48 +665,52 @@ export default function Dashboard() {
         e.stopPropagation();
         setIsDragging(false);
 
-        if (!selectedChannel) return;
+        if (!selectedChannel || !isAuthenticated) return;
 
         const files = Array.from(e.dataTransfer.files);
         await uploadFiles(files);
     };
 
     const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        if (!e.target.files || !selectedChannel) return;
+        if (!e.target.files || !selectedChannel || !isAuthenticated) return;
         const files = Array.from(e.target.files);
         await uploadFiles(files);
         e.target.value = ""; // Reset input
     };
 
     const uploadFiles = async (files: File[]) => {
-        if (!selectedChannel || !nickname) return;
+        if (!selectedChannel || !nickname || !isAuthenticated) return;
 
         for (const file of files) {
             const fileName = file.name;
             setUploadingFiles(prev => [...prev, fileName]);
 
             try {
-                const formData = new FormData();
-                formData.append("file", file);
+                // Upload file with authentication
+                const uploadResult = await apiUploadFile(file);
 
-                const response = await fetch("/api/attachments/upload", {
-                    method: "POST",
-                    body: formData,
-                });
+                const fileType = file.type.startsWith("image/") ? "Image" : "File";
+                const fileSizeLabel = (file.size / 1024).toFixed(2);
 
-                if (response.ok) {
-                    // attachment successfully uploaded
-                    // Send message with attachment info
-                    const fileType = file.type.startsWith("image/") ? "Image" : "File";
-                    const fileSize = (file.size / 1024).toFixed(2);
-                    const message = `[${fileType}] ${fileName} (${fileSize} KB)`;
-                    
-                    await publishMessage(selectedChannel, nickname, message);
-                } else {
-                    console.error("Failed to upload file:", fileName);
-                }
+                const attachmentMeta: AttachmentMeta = {
+                    id: uploadResult.id,
+                    filename: uploadResult.filename ?? uploadResult.file ?? file.name,
+                    originalName: uploadResult.original_filename ?? file.name,
+                    mimeType: uploadResult.mime_type ?? file.type,
+                    size: uploadResult.size ?? file.size,
+                    url: uploadResult.url,
+                };
+
+                const messagePayload: AttachmentPayload = {
+                    type: "attachment",
+                    text: `[${fileType}] ${fileName} (${fileSizeLabel} KB)`,
+                    attachment: attachmentMeta,
+                };
+
+                await publishMessage(selectedChannel, nickname, JSON.stringify(messagePayload));
             } catch (err) {
                 console.error("Error uploading file:", err);
+                alert(`Failed to upload ${fileName}: ${err instanceof Error ? err.message : 'Unknown error'}`);
             } finally {
                 setUploadingFiles(prev => prev.filter(f => f !== fileName));
             }
@@ -568,6 +854,54 @@ export default function Dashboard() {
                                                 onCheckedChange={setPersistMessages}
                                             />
                                         </div>
+                                        
+                                        {/* Retention Settings for Non-Persistent Channels */}
+                                        {!persistMessages && (
+                                            <>
+                                                <div className="grid gap-3 pt-2 border-t border-border">
+                                                    <Label htmlFor="maxAge" className="text-sm font-medium">
+                                                        Message Retention Time (days)
+                                                    </Label>
+                                                    <Input
+                                                        id="maxAge"
+                                                        name="maxAge"
+                                                        type="number"
+                                                        min="1"
+                                                        max="365"
+                                                        value={maxAge}
+                                                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                                                            setMaxAge(parseInt(e.target.value) || 7)
+                                                        }
+                                                        placeholder="7"
+                                                        className="bg-background border-input text-foreground"
+                                                    />
+                                                    <p className="text-xs text-muted-foreground -mt-2">
+                                                        Messages older than this will be automatically deleted
+                                                    </p>
+                                                </div>
+                                                <div className="grid gap-3">
+                                                    <Label htmlFor="maxMsgs" className="text-sm font-medium">
+                                                        Maximum Messages
+                                                    </Label>
+                                                    <Input
+                                                        id="maxMsgs"
+                                                        name="maxMsgs"
+                                                        type="number"
+                                                        min="10"
+                                                        max="1000000"
+                                                        value={maxMsgs}
+                                                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                                                            setMaxMsgs(parseInt(e.target.value) || 1000)
+                                                        }
+                                                        placeholder="1000"
+                                                        className="bg-background border-input text-foreground"
+                                                    />
+                                                    <p className="text-xs text-muted-foreground -mt-2">
+                                                        Maximum number of messages to retain in the stream
+                                                    </p>
+                                                </div>
+                                            </>
+                                        )}
                                     </div>
                                     <DialogFooter>
                                         <DialogClose asChild>
@@ -968,6 +1302,7 @@ export default function Dashboard() {
                     <div className="flex-1 overflow-y-auto">
                         {channels.map((channel) => {
                             const isSelected = selectedChannel === channel.id;
+                            const unreadCount = unreadCounts.get(channel.id) || 0;
                             return (
                                 <button
                                     key={channel.id}
@@ -978,13 +1313,20 @@ export default function Dashboard() {
                                     title={channel.persist_messages ? "Messages persisted to DB" : "Temporary messages only"}
                                 >
                                     <Hash className="h-4 w-4" />
-                                    <div className="flex-1 flex items-center justify-between">
-                                        <span className="text-sm">{channel.name}</span>
-                                        {channel.persist_messages ? (
-                                            <Database className="h-3 w-3 text-blue-400" />
-                                        ) : (
-                                            <Zap className="h-3 w-3 text-yellow-400" />
-                                        )}
+                                    <div className="flex-1 flex items-center justify-between gap-2">
+                                        <span className="text-sm truncate flex-1">{channel.name}</span>
+                                        <div className="flex items-center gap-1">
+                                            {unreadCount > 0 && (
+                                                <span className="bg-red-500 text-white text-xs px-1.5 py-0.5 rounded-full min-w-[20px] text-center">
+                                                    {unreadCount > 99 ? '99+' : unreadCount}
+                                                </span>
+                                            )}
+                                            {channel.persist_messages ? (
+                                                <Database className="h-3 w-3 text-blue-400" />
+                                            ) : (
+                                                <Zap className="h-3 w-3 text-yellow-400" />
+                                            )}
+                                        </div>
                                     </div>
                                 </button>
                             );
@@ -995,13 +1337,33 @@ export default function Dashboard() {
                     {nickname && (
                         <div className="p-4 border-t border-sidebar-border bg-sidebar">
                             <div className="flex items-center gap-3">
-                                <div className={`w-8 h-8 rounded-full ${getAvatarColor(nickname)} flex items-center justify-center text-white font-semibold text-xs`}>
-                                    {nickname.charAt(0).toUpperCase()}
+                                <div className="relative">
+                                    <div className={`w-8 h-8 rounded-full ${getAvatarColor(nickname)} flex items-center justify-center text-white font-semibold text-xs`}>
+                                        {nickname.charAt(0).toUpperCase()}
+                                    </div>
+                                    {/* Online status indicator */}
+                                    <div className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-sidebar ${connected ? 'bg-green-500' : 'bg-gray-400'}`} 
+                                         title={connected ? 'Online' : 'Offline'} />
                                 </div>
                                 <div className="flex-1 min-w-0">
-                                    <div className="text-sidebar-foreground text-sm font-medium truncate">{nickname}</div>
-                                    <div className="text-xs text-muted-foreground">
-                                        {connected ? "Connected" : "Disconnected"}
+                                    <div className="text-sidebar-foreground text-sm font-medium truncate flex items-center gap-1.5">
+                                        {nickname}
+                                        {isAdmin && (
+                                            <span title="Administrator" className="text-yellow-500">
+                                                <Crown className="h-3.5 w-3.5 fill-yellow-500" />
+                                            </span>
+                                        )}
+                                        {isAuthenticated && (
+                                            <span title="Verified Account">
+                                                <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="text-xs flex items-center gap-1.5">
+                                        <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-green-500' : 'bg-gray-400'}`} />
+                                        <span className={connected ? 'text-green-400' : 'text-muted-foreground'}>
+                                            {connected ? "Online" : "Offline"}
+                                        </span>
                                     </div>
                                 </div>
                             </div>
@@ -1042,6 +1404,11 @@ export default function Dashboard() {
                                 <User className="h-4 w-4 text-muted-foreground" />
                                 <span className="text-foreground font-medium flex items-center gap-1">
                                     {nickname}
+                                    {isAdmin && (
+                                        <span title="Administrator" className="text-yellow-500">
+                                            <Crown className="h-3 w-3 fill-yellow-500" />
+                                        </span>
+                                    )}
                                     {isAuthenticated ? (
                                         <span title="Secure Account" className="text-green-500">
                                             <Shield className="h-3 w-3" />
@@ -1087,8 +1454,8 @@ export default function Dashboard() {
                                 onDragOver={handleDragOver}
                                 onDrop={handleDrop}
                             >
-                                {/* Drag Overlay */}
-                                {isDragging && selectedChannel && (
+                                {/* Drag Overlay (only for authenticated users) */}
+                                {isDragging && selectedChannel && isAuthenticated && (
                                     <div className="absolute inset-0 z-50 bg-primary/10 border-4 border-dashed border-primary flex items-center justify-center">
                                         <div className="text-center">
                                             <Upload className="h-16 w-16 mx-auto mb-4 text-primary" />
@@ -1115,41 +1482,72 @@ export default function Dashboard() {
                                             </div>
                                         </div>
                                     ) : (
-                                        currentMessages.map((message) => (
-                                            <div 
-                                                key={message.id} 
-                                                className="flex items-start gap-3 group"
-                                                onContextMenu={(e) => handleMessageContextMenu(e, message)}
-                                            >
-                                                <div className={`w-10 h-10 rounded-full ${getAvatarColor(message.nickname)} flex items-center justify-center text-white font-semibold text-sm flex-shrink-0 relative`}>
-                                                    {message.nickname.charAt(0).toUpperCase()}
-                                                    {/* Verified Badge for signed messages (check for pubkey presence) */}
-                                                    {/* Note: In a real app, we would verify the signature locally too */}
-                                                    {(message as any).pubkey && (
-                                                        <div className="absolute -bottom-1 -right-1 bg-background rounded-full p-0.5">
-                                                            <CheckCircle2 className="h-3 w-3 text-green-500 fill-green-500/20" />
-                                                        </div>
-                                                    )}
-                                                </div>
-                                                <div className="flex-1 min-w-0">
-                                                    <div className="flex items-baseline gap-2 mb-1">
-                                                        <span className="text-foreground font-semibold text-sm flex items-center gap-1">
-                                                            {message.nickname}
-                                                            {(message as any).pubkey && (
-                                                                <span title="Verified User" className="text-green-500">
-                                                                    <Shield className="h-3 w-3" />
-                                                                </span>
-                                                            )}
-                                                        </span>
-                                                        <span className="text-muted-foreground text-xs">{formatTime(message.timestamp)}</span>
-                                                        {message.edited && (
-                                                            <span className="text-xs text-muted-foreground">(edited)</span>
+                                        currentMessages.map((message) => {
+                                            const msgPubkey = message.pubkey;
+                                            const userMeta = msgPubkey ? userMetadataMap.get(msgPubkey) : null;
+                                            const isUserAdmin = userMeta?.is_admin || false;
+                                            const attachmentPayload = parseAttachmentPayload(message.content);
+                                            const attachments = collectAttachments(attachmentPayload);
+                                            const hasAttachmentCards = attachmentPayload?.type === "attachment" && attachments.length > 0;
+
+                                            return (
+                                                <div 
+                                                    key={message.id} 
+                                                    className="flex items-start gap-3 group"
+                                                    onContextMenu={(e) => handleMessageContextMenu(e, message)}
+                                                >
+                                                    <div className={`w-10 h-10 rounded-full ${getAvatarColor(message.nickname)} flex items-center justify-center text-white font-semibold text-sm flex-shrink-0 relative`}>
+                                                        {message.nickname.charAt(0).toUpperCase()}
+                                                        {/* Verified Badge for signed messages (check for pubkey presence) */}
+                                                        {msgPubkey && (
+                                                            <div className="absolute -bottom-1 -right-1 bg-background rounded-full p-0.5">
+                                                                <CheckCircle2 className="h-3 w-3 text-green-500 fill-green-500/20" />
+                                                            </div>
                                                         )}
                                                     </div>
-                                                    <p className="text-foreground text-sm break-words">{message.content}</p>
+                                                    <div className="flex-1 min-w-0">
+                                                        <div className="flex items-baseline gap-2 mb-1">
+                                                            <span className="text-foreground font-semibold text-sm flex items-center gap-1">
+                                                                {message.nickname}
+                                                                {isUserAdmin && (
+                                                                    <span title="Administrator" className="text-yellow-500">
+                                                                        <Crown className="h-3 w-3 fill-yellow-500" />
+                                                                    </span>
+                                                                )}
+                                                                {msgPubkey && (
+                                                                    <span title="Verified User" className="text-green-500">
+                                                                        <Shield className="h-3 w-3" />
+                                                                    </span>
+                                                                )}
+                                                            </span>
+                                                            <span className="text-muted-foreground text-xs">{formatTime(message.timestamp)}</span>
+                                                            {message.edited && (
+                                                                <span className="text-xs text-muted-foreground">(edited)</span>
+                                                            )}
+                                                        </div>
+                                                        <div className="text-foreground text-sm break-words space-y-2">
+                                                            {hasAttachmentCards ? (
+                                                                <>
+                                                                    {attachmentPayload?.text && (
+                                                                        <div>{renderMessageContent(attachmentPayload.text)}</div>
+                                                                    )}
+                                                                    <ItemGroup className="gap-3">
+                                                                        {attachments.map((attachment, index) => (
+                                                                            <AttachmentItem
+                                                                                key={attachment.id ?? attachment.filename ?? index}
+                                                                                attachment={attachment}
+                                                                            />
+                                                                        ))}
+                                                                    </ItemGroup>
+                                                                </>
+                                                            ) : (
+                                                                renderMessageContent(message.content)
+                                                            )}
+                                                        </div>
+                                                    </div>
                                                 </div>
-                                            </div>
-                                        ))
+                                            );
+                                        })
                                     )}
                                     
                                     {/* Uploading Files Indicator */}
@@ -1169,23 +1567,28 @@ export default function Dashboard() {
                                 {/* Message Input */}
                                 <div className="p-4 border-t border-border">
                                     <form onSubmit={handleSendMessage} className="flex gap-2">
-                                        <input
-                                            ref={fileInputRef}
-                                            type="file"
-                                            multiple
-                                            onChange={handleFileSelect}
-                                            className="hidden"
-                                        />
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            size="icon"
-                                            onClick={() => fileInputRef.current?.click()}
-                                            disabled={!connected || !nickname || !selectedChannel}
-                                            title="Upload files"
-                                        >
-                                            <Upload className="h-4 w-4" />
-                                        </Button>
+                                        {/* File upload (only for authenticated users) */}
+                                        {isAuthenticated && (
+                                            <>
+                                                <input
+                                                    ref={fileInputRef}
+                                                    type="file"
+                                                    multiple
+                                                    onChange={handleFileSelect}
+                                                    className="hidden"
+                                                />
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="icon"
+                                                    onClick={() => fileInputRef.current?.click()}
+                                                    disabled={!connected || !nickname || !selectedChannel}
+                                                    title="Upload files"
+                                                >
+                                                    <Upload className="h-4 w-4" />
+                                                </Button>
+                                            </>
+                                        )}
                                         <Input
                                             type="text"
                                             value={messageInput}

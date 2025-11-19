@@ -3,11 +3,13 @@ package nats
 import (
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
+	"github.com/pocketbase/pocketbase/core"
 )
 
 const (
@@ -41,6 +43,10 @@ func sanitizeIdentifier(value string) string {
 }
 
 func ensureStreamForChannel(js nats.JetStreamContext, channelID string) error {
+	return ensureStreamForChannelWithApp(js, channelID, nil)
+}
+
+func ensureStreamForChannelWithApp(js nats.JetStreamContext, channelID string, app core.App) error {
 	if js == nil {
 		return errors.New("jetstream context not initialized")
 	}
@@ -54,14 +60,35 @@ func ensureStreamForChannel(js nats.JetStreamContext, channelID string) error {
 		return err
 	}
 
+	// Default retention settings
+	maxAge := defaultChannelMaxAge
+	maxMsgs := int64(defaultChannelMaxMsgs)
+
+	// Fetch channel-specific retention settings from DB if app is provided
+	if app != nil {
+		record, err := app.FindRecordById("channels", channelID)
+		if err == nil {
+			// Get max_age_days from channel
+			if maxAgeDays := record.GetInt("max_age_days"); maxAgeDays > 0 {
+				maxAge = time.Duration(maxAgeDays) * 24 * time.Hour
+				log.Printf("[Streams] Channel %s: Using retention time of %d days", channelID, maxAgeDays)
+			}
+			// Get max_msgs from channel
+			if maxMsgsFromDB := record.GetInt("max_msgs"); maxMsgsFromDB > 0 {
+				maxMsgs = int64(maxMsgsFromDB)
+				log.Printf("[Streams] Channel %s: Using max messages of %d", channelID, maxMsgs)
+			}
+		}
+	}
+
 	_, err := js.AddStream(&nats.StreamConfig{
 		Name:              streamName,
 		Subjects:          []string{subject},
 		Retention:         nats.LimitsPolicy,
-		MaxMsgsPerSubject: defaultChannelMaxMsgs,
+		MaxMsgsPerSubject: maxMsgs,
 		Discard:           nats.DiscardOld,
 		Storage:           nats.FileStorage,
-		MaxAge:            defaultChannelMaxAge,
+		MaxAge:            maxAge,
 	})
 	return err
 }
