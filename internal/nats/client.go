@@ -25,6 +25,8 @@ type Message struct {
 	Content   string    `json:"content"`
 	Timestamp time.Time `json:"timestamp"`
 	Type      string    `json:"type,omitempty"` // "message", "update", "delete"
+	Pubkey    string    `json:"pubkey"`         // Ed25519 public key (hex encoded)
+	Signature string    `json:"signature"`      // Ed25519 signature (hex encoded)
 }
 
 // Manager handles NATS connection

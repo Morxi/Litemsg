@@ -1,9 +1,11 @@
 package auth
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"log"
 	"strings"
 	"time"
@@ -36,7 +38,7 @@ func VerifySignature(app core.App) func(*core.RequestEvent) error {
 		if _, err := fmt.Sscanf(timestamp, "%d", &ts); err != nil {
 			return e.UnauthorizedError("Invalid timestamp", err)
 		}
-		
+
 		now := time.Now().Unix()
 		if now-ts > 300 || ts-now > 300 { // 5 minute window
 			return e.UnauthorizedError("Timestamp expired", nil)
@@ -57,13 +59,12 @@ func VerifySignature(app core.App) func(*core.RequestEvent) error {
 		// Read body for signature verification
 		body := ""
 		if e.Request.Body != nil {
-			bodyBytes := make([]byte, 0)
-			if data := e.Request.Context().Value("bodyBytes"); data != nil {
-				if bytes, ok := data.([]byte); ok {
-					bodyBytes = bytes
-				}
+			bodyBytes, err := io.ReadAll(e.Request.Body)
+			if err == nil && len(bodyBytes) > 0 {
+				body = string(bodyBytes)
+				// Restore the body so it can be read again by subsequent handlers
+				e.Request.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
 			}
-			body = string(bodyBytes)
 		}
 
 		// Construct message to verify
@@ -74,8 +75,15 @@ func VerifySignature(app core.App) func(*core.RequestEvent) error {
 			timestamp,
 		)
 
+		// Debug logging
+		log.Printf("[Auth] Verifying signature for pubkey: %s", pubkeyHex[:16]+"...")
+		log.Printf("[Auth] Message to verify: %s", message)
+		log.Printf("[Auth] Message parts: method=%s, path=%s, body_len=%d, ts=%s",
+			e.Request.Method, e.Request.URL.Path, len(body), timestamp)
+
 		// Verify signature
 		if !ed25519.Verify(pubkey, []byte(message), signature) {
+			log.Printf("[Auth] Signature verification FAILED for pubkey: %s", pubkeyHex[:16]+"...")
 			return e.UnauthorizedError("Invalid signature", nil)
 		}
 
@@ -100,8 +108,8 @@ func VerifySignature(app core.App) func(*core.RequestEvent) error {
 		e.Set("authNickname", user.GetString("nickname"))
 		e.Set("isAdmin", user.GetBool("is_admin"))
 
-		log.Printf("[Auth] Request authenticated for user: %s (admin: %v)", 
-			user.GetString("nickname"), 
+		log.Printf("[Auth] Request authenticated for user: %s (admin: %v)",
+			user.GetString("nickname"),
 			user.GetBool("is_admin"))
 
 		return e.Next()
@@ -112,14 +120,14 @@ func VerifySignature(app core.App) func(*core.RequestEvent) error {
 func OptionalAuth(app core.App) func(*core.RequestEvent) error {
 	return func(e *core.RequestEvent) error {
 		pubkeyHex := e.Request.Header.Get("X-Pubkey")
-		
+
 		if pubkeyHex != "" {
 			// Try to authenticate but don't fail
 			if err := VerifySignature(app)(e); err != nil {
 				log.Printf("[OptionalAuth] Auth failed but continuing: %v", err)
 			}
 		}
-		
+
 		return e.Next()
 	}
 }
@@ -164,12 +172,11 @@ func ExtractBotAuth(authHeader string) (string, bool) {
 	if authHeader == "" {
 		return "", false
 	}
-	
+
 	token := strings.TrimPrefix(authHeader, "Bearer ")
 	if token == authHeader || token == "" {
 		return "", false
 	}
-	
+
 	return token, true
 }
-

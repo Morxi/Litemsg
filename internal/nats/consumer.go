@@ -308,6 +308,22 @@ func (mc *MessageConsumer) messageHandler(msg *nats.Msg) {
 		return
 	}
 
+	// Verify message signature
+	if chatMsg.Pubkey != "" || chatMsg.Signature != "" {
+		// If pubkey/signature is present, perform validation
+		if err := VerifyMessageSignature(&chatMsg); err != nil {
+			log.Printf("[Consumer] Message signature verification failed: %v (ID: %s, Nickname: %s)",
+				err, chatMsg.ID, chatMsg.Nickname)
+			msg.Ack() // Ack but don't persist - invalid signature
+			return
+		}
+		log.Printf("[Consumer] Message signature verified successfully (ID: %s, Nickname: %s, Pubkey: %s)",
+			chatMsg.ID, chatMsg.Nickname, chatMsg.Pubkey[:16]+"...")
+	} else {
+		// Anonymous message
+		log.Printf("[Consumer] Processing anonymous message (ID: %s, Nickname: %s)", chatMsg.ID, chatMsg.Nickname)
+	}
+
 	// Get metadata
 	meta, err := msg.Metadata()
 	if err != nil {

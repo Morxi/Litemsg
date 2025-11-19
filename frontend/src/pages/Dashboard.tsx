@@ -5,7 +5,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useNatsClient, type Channel } from "@/hooks/useNatsClient";
-import { Activity, Bot, Copy, Database, Edit, FileIcon, Hash, MessageSquare, Plus, RefreshCw, Send, Settings, Trash2, Upload, User, X, Zap } from "lucide-react";
+import { useCryptoAuth } from "@/context/CryptoAuthContext";
+import { sendMessage as apiSendMessage, createChannel as apiCreateChannel, updateChannel as apiUpdateChannel, deleteChannel as apiDeleteChannel, editMessage as apiEditMessage, deleteMessage as apiDeleteMessage } from "@/lib/api";
+import { signChatMessage } from "@/lib/message";
+import { Activity, Bot, Copy, Database, Edit, FileIcon, Hash, MessageSquare, Plus, RefreshCw, Send, Settings, Trash2, Upload, User, X, Zap, LogOut, CheckCircle2, Shield } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 interface BotConfig {
@@ -25,19 +28,11 @@ interface Message {
     timestamp: string;
 }
 
-const getStoredNickname = () => {
-    if (typeof window === "undefined") {
-        return "";
-    }
-    return localStorage.getItem("chat_nickname") || "";
-};
-
 export default function Dashboard() {
-    const { connected, channels, messages, subscribeToChannel, publishMessage, createChannel, deleteChannel, updateChannel } = useNatsClient();
+    const { isAuthenticated, isGuest, nickname, isLoading, logout } = useCryptoAuth();
+    const { connected, channels, messages, subscribeToChannel, publishMessage } = useNatsClient();
     const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
     const [messageInput, setMessageInput] = useState("");
-    const [nickname, setNickname] = useState(() => getStoredNickname());
-    const [nicknameDialogOpen, setNicknameDialogOpen] = useState(() => !getStoredNickname());
     const [channelDialogOpen, setChannelDialogOpen] = useState(false);
     const [editChannelDialogOpen, setEditChannelDialogOpen] = useState(false);
     const [newChannelName, setNewChannelName] = useState("");
@@ -68,6 +63,9 @@ export default function Dashboard() {
     const contextMenuRef = useRef<HTMLDivElement>(null);
     const messageContextMenuRef = useRef<HTMLDivElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
+
+    // Note: Registration is now handled by RegisterDialog in DashboardLayout
+    // No redirect needed here
 
     // Subscribe to selected channel
     useEffect(() => {
@@ -101,22 +99,37 @@ export default function Dashboard() {
         };
     }, []);
 
-    const handleSaveNickname = () => {
-        if (nickname.trim()) {
-            localStorage.setItem("chat_nickname", nickname.trim());
-            setNicknameDialogOpen(false);
-        }
-    };
-
     const handleSendMessage = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!messageInput.trim() || !nickname || !selectedChannel) return;
 
         try {
-            await publishMessage(selectedChannel, nickname, messageInput.trim());
+            if (isAuthenticated) {
+                // Sign the message (Authenticated User)
+                const signedMsg = await signChatMessage(
+                    selectedChannel,
+                    nickname,
+                    messageInput.trim()
+                );
+
+                // Send the signed message via API
+                await apiSendMessage(
+                    signedMsg.channel,
+                    signedMsg.content,
+                    signedMsg.message_id,
+                    signedMsg.timestamp,
+                    signedMsg.message_pubkey,
+                    signedMsg.message_signature
+                );
+            } else {
+                // Guest User: Send directly to NATS (unsigned)
+                await publishMessage(selectedChannel, nickname, messageInput.trim());
+            }
+
             setMessageInput("");
         } catch (err) {
             console.error("Failed to send message:", err);
+            setErrorMessage(err instanceof Error ? err.message : "Failed to send message");
         }
     };
 
@@ -128,7 +141,7 @@ export default function Dashboard() {
 
         setErrorMessage("");
         try {
-            await createChannel(newChannelName.trim(), newChannelDescription.trim(), persistMessages);
+            await apiCreateChannel(newChannelName.trim(), newChannelDescription.trim(), persistMessages);
             setNewChannelName("");
             setNewChannelDescription("");
             setPersistMessages(true);
@@ -249,7 +262,10 @@ export default function Dashboard() {
 
         setErrorMessage("");
         try {
-            await updateChannel(editChannelId, editChannelDescription.trim(), editPersistMessages);
+            await apiUpdateChannel(editChannelId, {
+                description: editChannelDescription.trim(),
+                persist_messages: editPersistMessages,
+            });
             setEditChannelId(null);
             setEditChannelDescription("");
             setEditPersistMessages(true);
@@ -265,7 +281,7 @@ export default function Dashboard() {
         if (!channelToDelete) return;
 
         try {
-            await deleteChannel(channelToDelete.id);
+            await apiDeleteChannel(channelToDelete.id);
 
             // If the deleted channel was selected, clear selection
             if (selectedChannel === channelToDelete.id) {
@@ -443,93 +459,40 @@ export default function Dashboard() {
         if (!editingMessage || !editMessageContent.trim()) return;
 
         try {
-            const response = await fetch(`/api/messages/${editingMessage.id}`, {
-                method: "PATCH",
-                headers: {
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                    content: editMessageContent.trim(),
-                    nickname: nickname, // Send current user's nickname for verification
-                }),
-            });
-
-            if (response.ok) {
-                // Close dialog - message will be updated via NATS update notice
-                setEditMessageDialogOpen(false);
-                setEditingMessage(null);
-                setEditMessageContent("");
-            } else {
-                const error = await response.json();
-                console.error("Failed to edit message:", error);
-                alert(error.message || "Failed to edit message");
-            }
+            await apiEditMessage(editingMessage.id, editMessageContent.trim());
+            
+            // Close dialog - message will be updated via NATS update notice
+            setEditMessageDialogOpen(false);
+            setEditingMessage(null);
+            setEditMessageContent("");
         } catch (err) {
             console.error("Error editing message:", err);
-            alert("Error editing message");
+            alert(err instanceof Error ? err.message : "Error editing message");
         }
     };
 
     const handleDeleteMessage = async (message: Message) => {
         try {
-            const response = await fetch(`/api/messages/${message.id}`, {
-                method: "DELETE",
-                headers: {
-                    "Content-Type": "application/json",
-                },
-                body: JSON.stringify({
-                    nickname: nickname, // Send current user's nickname for verification
-                }),
-            });
-
-            if (response.ok) {
-                // Message will be removed via NATS delete notice
-                setMessageContextMenu(null);
-            } else {
-                const error = await response.json();
-                console.error("Failed to delete message:", error);
-                alert(error.message || "Failed to delete message");
-            }
+            await apiDeleteMessage(message.id);
+            
+            // Message will be removed via NATS delete notice
+            setMessageContextMenu(null);
         } catch (err) {
             console.error("Error deleting message:", err);
-            alert("Error deleting message");
+            alert(err instanceof Error ? err.message : "Error deleting message");
         }
     };
 
+    if (isLoading) {
+        return <div className="flex items-center justify-center h-full">Loading...</div>;
+    }
+
+    if (!isAuthenticated && !isGuest) {
+        return null; // Will redirect to register
+    }
+
     return (
         <>
-            {/* Nickname Dialog */}
-            <Dialog open={nicknameDialogOpen} onOpenChange={setNicknameDialogOpen}>
-                <DialogContent className="bg-card text-card-foreground border-border">
-                    <DialogHeader>
-                        <DialogTitle>Set Your Nickname</DialogTitle>
-                    </DialogHeader>
-                    <form
-                        onSubmit={(e) => {
-                            e.preventDefault();
-                            handleSaveNickname();
-                        }}
-                    >
-                        <div className="space-y-4">
-                            <div className="grid gap-3">
-                                <Label htmlFor="nickname">Nickname</Label>
-                                <Input
-                                    id="nickname"
-                                    name="nickname"
-                                    value={nickname}
-                                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => setNickname(e.target.value)}
-                                    placeholder="Enter your nickname"
-                                    className="bg-background border-input text-foreground"
-                                />
-                            </div>
-                            <Button type="submit" className="w-full">
-                                Save Nickname
-                            </Button>
-                        </div>
-                    </form>
-                </DialogContent>
-            </Dialog>
-
             <div className="flex h-full">
                 {/* Channel List Sidebar */}
                 <div className="w-60 bg-sidebar border-r border-sidebar-border flex flex-col">
@@ -1029,27 +992,21 @@ export default function Dashboard() {
                     </div>
 
                     {/* User Info */}
-                    <div className="p-4 border-t border-sidebar-border bg-sidebar">
-                        <div className="flex items-center gap-3">
-                            <div className={`w-8 h-8 rounded-full ${getAvatarColor(nickname)} flex items-center justify-center text-white font-semibold text-xs`}>
-                                {nickname.charAt(0).toUpperCase()}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                                <div className="text-sidebar-foreground text-sm font-medium truncate">{nickname}</div>
-                                <div className="text-xs text-muted-foreground">
-                                    {connected ? "Connected" : "Disconnected"}
+                    {nickname && (
+                        <div className="p-4 border-t border-sidebar-border bg-sidebar">
+                            <div className="flex items-center gap-3">
+                                <div className={`w-8 h-8 rounded-full ${getAvatarColor(nickname)} flex items-center justify-center text-white font-semibold text-xs`}>
+                                    {nickname.charAt(0).toUpperCase()}
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                    <div className="text-sidebar-foreground text-sm font-medium truncate">{nickname}</div>
+                                    <div className="text-xs text-muted-foreground">
+                                        {connected ? "Connected" : "Disconnected"}
+                                    </div>
                                 </div>
                             </div>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setNicknameDialogOpen(true)}
-                                className="h-8 w-8 p-0 text-muted-foreground hover:text-sidebar-foreground"
-                            >
-                                <User className="h-4 w-4" />
-                            </Button>
                         </div>
-                    </div>
+                    )}
                 </div>
 
                 {/* Main Content Area */}
@@ -1081,6 +1038,31 @@ export default function Dashboard() {
                                     )}
                                 </>
                             )}
+                            <div className="flex items-center gap-2 ml-4 border-l border-border pl-4">
+                                <User className="h-4 w-4 text-muted-foreground" />
+                                <span className="text-foreground font-medium flex items-center gap-1">
+                                    {nickname}
+                                    {isAuthenticated ? (
+                                        <span title="Secure Account" className="text-green-500">
+                                            <Shield className="h-3 w-3" />
+                                        </span>
+                                    ) : (
+                                        <span title="Guest Account" className="text-muted-foreground text-xs border border-border rounded px-1">
+                                            Guest
+                                        </span>
+                                    )}
+                                </span>
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={logout}
+                                    className="h-7 text-xs"
+                                    title="Logout"
+                                >
+                                    <LogOut className="h-3 w-3 mr-1" />
+                                    Logout
+                                </Button>
+                            </div>
                             <Button
                                 variant="ghost"
                                 size="sm"
@@ -1139,12 +1121,26 @@ export default function Dashboard() {
                                                 className="flex items-start gap-3 group"
                                                 onContextMenu={(e) => handleMessageContextMenu(e, message)}
                                             >
-                                                <div className={`w-10 h-10 rounded-full ${getAvatarColor(message.nickname)} flex items-center justify-center text-white font-semibold text-sm flex-shrink-0`}>
+                                                <div className={`w-10 h-10 rounded-full ${getAvatarColor(message.nickname)} flex items-center justify-center text-white font-semibold text-sm flex-shrink-0 relative`}>
                                                     {message.nickname.charAt(0).toUpperCase()}
+                                                    {/* Verified Badge for signed messages (check for pubkey presence) */}
+                                                    {/* Note: In a real app, we would verify the signature locally too */}
+                                                    {(message as any).pubkey && (
+                                                        <div className="absolute -bottom-1 -right-1 bg-background rounded-full p-0.5">
+                                                            <CheckCircle2 className="h-3 w-3 text-green-500 fill-green-500/20" />
+                                                        </div>
+                                                    )}
                                                 </div>
                                                 <div className="flex-1 min-w-0">
                                                     <div className="flex items-baseline gap-2 mb-1">
-                                                        <span className="text-foreground font-semibold text-sm">{message.nickname}</span>
+                                                        <span className="text-foreground font-semibold text-sm flex items-center gap-1">
+                                                            {message.nickname}
+                                                            {(message as any).pubkey && (
+                                                                <span title="Verified User" className="text-green-500">
+                                                                    <Shield className="h-3 w-3" />
+                                                                </span>
+                                                            )}
+                                                        </span>
                                                         <span className="text-muted-foreground text-xs">{formatTime(message.timestamp)}</span>
                                                         {message.edited && (
                                                             <span className="text-xs text-muted-foreground">(edited)</span>

@@ -26,6 +26,9 @@ export async function apiRequest<T = any>(options: RequestOptions): Promise<T> {
     bodyString = JSON.stringify(body);
   }
   
+  // Full path for signing (includes API_BASE)
+  const fullPath = `${API_BASE}${path}`;
+  
   // Add authentication headers if required
   if (requiresAuth) {
     const privateKey = getPrivateKey();
@@ -37,18 +40,31 @@ export async function apiRequest<T = any>(options: RequestOptions): Promise<T> {
     
     const timestamp = Math.floor(Date.now() / 1000).toString();
     
-    // Construct message to sign: METHOD|PATH|BODY|TIMESTAMP
-    const message = `${method}|${path}|${bodyString}|${timestamp}`;
+    // Construct message to sign: METHOD|FULL_PATH|BODY|TIMESTAMP
+    // Use fullPath (with /api prefix) to match backend verification
+    const message = `${method}|${fullPath}|${bodyString}|${timestamp}`;
+    
+    // Debug logging
+    console.log('[API] Signing request:', {
+      method,
+      fullPath,
+      bodyLength: bodyString.length,
+      timestamp,
+      message,
+      pubkey: publicKey.substring(0, 16) + '...',
+    });
     
     // Sign the message
     const signature = await signMessage(message, privateKey);
+    
+    console.log('[API] Signature created:', signature.substring(0, 32) + '...');
     
     headers['X-Pubkey'] = publicKey;
     headers['X-Signature'] = signature;
     headers['X-Timestamp'] = timestamp;
   }
   
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await fetch(fullPath, {
     method,
     headers,
     body: body ? bodyString : undefined,
@@ -135,11 +151,25 @@ export async function deleteChannel(id: string): Promise<any> {
 }
 
 // Messages API
-export async function sendMessage(channel: string, content: string): Promise<any> {
+export async function sendMessage(
+  channel: string,
+  content: string,
+  messageId: string,
+  timestamp: number,
+  messagePubkey: string,
+  messageSignature: string
+): Promise<any> {
   return apiRequest({
     method: 'POST',
     path: '/messages',
-    body: { channel, content },
+    body: {
+      channel,
+      content,
+      message_id: messageId,
+      timestamp,
+      message_pubkey: messagePubkey,
+      message_signature: messageSignature,
+    },
   });
 }
 

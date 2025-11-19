@@ -313,8 +313,12 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 		}
 
 		data := struct {
-			Channel string `json:"channel"`
-			Content string `json:"content"`
+			Channel       string `json:"channel"`
+			Content       string `json:"content"`
+			MessageID     string `json:"message_id"`
+			Timestamp     int64  `json:"timestamp"`
+			MessagePubkey string `json:"message_pubkey"`
+			MessageSig    string `json:"message_signature"`
 		}{}
 		if err := e.BindBody(&data); err != nil {
 			return e.BadRequestError("Invalid request body", err)
@@ -324,18 +328,30 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 			return e.BadRequestError("Channel and content are required", nil)
 		}
 
+		if data.MessagePubkey == "" || data.MessageSig == "" {
+			return e.BadRequestError("Message signature required", nil)
+		}
+
 		// Use authenticated user's nickname
 		nickname := auth.GetAuthNickname(e)
-		if nickname == "" {
+		pubkey := auth.GetAuthPubkey(e)
+		if nickname == "" || pubkey == "" {
 			return e.UnauthorizedError("Invalid authentication", nil)
 		}
 
+		// Verify message pubkey matches auth pubkey
+		if data.MessagePubkey != pubkey {
+			return e.ForbiddenError("Message pubkey must match authenticated pubkey", nil)
+		}
+
 		msg := nats.Message{
-			ID:        uuid.New().String(),
+			ID:        data.MessageID,
 			Channel:   data.Channel,
 			Nickname:  nickname,
 			Content:   data.Content,
-			Timestamp: time.Now(),
+			Timestamp: time.Unix(data.Timestamp, 0),
+			Pubkey:    data.MessagePubkey,
+			Signature: data.MessageSig,
 		}
 
 		if err := natsManager.PublishMessage(msg); err != nil {

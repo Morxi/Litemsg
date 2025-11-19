@@ -1,5 +1,5 @@
 // Ed25519 crypto utilities for browser
-// Using the Web Crypto API and noble-ed25519 as fallback
+import * as ed25519 from '@noble/ed25519';
 
 /**
  * Generate an Ed25519 key pair
@@ -9,10 +9,6 @@ export async function generateKeyPair(): Promise<{ publicKey: string; privateKey
   // Generate random seed for ed25519
   const seed = new Uint8Array(32);
   crypto.getRandomValues(seed);
-  
-  // Use a simple ed25519 implementation
-  // For production, consider using @noble/ed25519 library
-  const { ed25519 } = await import('@noble/ed25519');
   
   const privateKey = seed;
   const publicKey = await ed25519.getPublicKeyAsync(privateKey);
@@ -27,12 +23,13 @@ export async function generateKeyPair(): Promise<{ publicKey: string; privateKey
  * Sign a message with a private key
  */
 export async function signMessage(message: string, privateKeyHex: string): Promise<string> {
-  const { ed25519 } = await import('@noble/ed25519');
+  const privateKeyFull = hexToBytes(privateKeyHex);
   
-  const privateKey = hexToBytes(privateKeyHex);
+  // Ed25519 private key from Go is 64 bytes, but @noble/ed25519 needs only the first 32 bytes (seed)
+  const privateKeySeed = privateKeyFull.slice(0, 32);
+  
   const messageBytes = new TextEncoder().encode(message);
-  
-  const signature = await ed25519.signAsync(messageBytes, privateKey);
+  const signature = await ed25519.signAsync(messageBytes, privateKeySeed);
   
   return bytesToHex(signature);
 }
@@ -45,13 +42,29 @@ export async function verifySignature(
   signatureHex: string,
   publicKeyHex: string
 ): Promise<boolean> {
-  const { ed25519 } = await import('@noble/ed25519');
-  
   const signature = hexToBytes(signatureHex);
   const publicKey = hexToBytes(publicKeyHex);
   const messageBytes = new TextEncoder().encode(message);
   
   return await ed25519.verifyAsync(signature, messageBytes, publicKey);
+}
+
+/**
+ * Derive public key from private key (supports both 32-byte and 64-byte private keys)
+ */
+export async function derivePublicKey(privateKeyHex: string): Promise<string> {
+  const privateKeyFull = hexToBytes(privateKeyHex);
+  
+  // Check if the private key is valid (32 or 64 bytes)
+  if (privateKeyFull.length !== 32 && privateKeyFull.length !== 64) {
+    throw new Error('Invalid private key length. Expected 32 or 64 bytes.');
+  }
+  
+  // Use the first 32 bytes (seed) to derive the public key
+  const privateKeySeed = privateKeyFull.slice(0, 32);
+  const publicKey = await ed25519.getPublicKeyAsync(privateKeySeed);
+  
+  return bytesToHex(publicKey);
 }
 
 /**
