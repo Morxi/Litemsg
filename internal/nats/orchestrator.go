@@ -1,0 +1,204 @@
+package nats
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"sync"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	"github.com/pocketbase/pocketbase/core"
+)
+
+type Orchestrator struct {
+	servers  map[string]*Server
+	consumer *MessageConsumer
+	mu       sync.Mutex
+	app      core.App
+}
+
+func NewOrchestrator(app core.App) *Orchestrator {
+	return &Orchestrator{
+		servers:  make(map[string]*Server),
+		consumer: NewMessageConsumer(app),
+		app:      app,
+	}
+}
+
+func (o *Orchestrator) StartAll() error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	log.Println("[Orchestrator] Checking for NATS instances in database...")
+	records, err := o.app.FindRecordsByFilter("nats_instances", "", "-created", 0, 0)
+	if err != nil {
+		return err
+	}
+
+	log.Printf("[Orchestrator] Found %d NATS instance configurations.", len(records))
+
+	for _, record := range records {
+		if !record.GetBool("enabled") {
+			log.Printf("[Orchestrator] Instance '%s' is disabled, skipping.", record.GetString("name"))
+			continue
+		}
+		log.Printf("[Orchestrator] Starting instance '%s'...", record.GetString("name"))
+		if err := o.startInstance(record); err != nil {
+			log.Printf("[Orchestrator] ERROR: Failed to start NATS instance %s: %v", record.GetString("name"), err)
+		} else {
+			log.Printf("[Orchestrator] SUCCESS: Started instance '%s'", record.GetString("name"))
+		}
+	}
+	return nil
+}
+
+func (o *Orchestrator) StopAll() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	// Stop consumer first
+	if o.consumer != nil {
+		log.Println("[Orchestrator] Stopping message consumer...")
+		o.consumer.Stop()
+	}
+
+	log.Printf("[Orchestrator] Stopping all %d NATS instances...", len(o.servers))
+	for id, srv := range o.servers {
+		srv.Shutdown()
+		delete(o.servers, id)
+	}
+}
+
+func (o *Orchestrator) Reload() error {
+	log.Println("[Orchestrator] Reloading NATS instances...")
+	o.StopAll()
+	return o.StartAll()
+}
+
+func (o *Orchestrator) startInstance(record *core.Record) error {
+	cfg := ServerConfig{
+		Host:            record.GetString("host"),
+		Port:            int(record.GetInt("port")),
+		HTTPPort:        int(record.GetInt("http_port")),
+		EnableJetStream: record.GetBool("enable_jetstream"),
+		StoreDir:        record.GetString("store_dir"),
+	}
+
+	log.Printf("[Orchestrator] Config: Host=%s, Port=%d, JS=%v, Store=%s",
+		cfg.Host, cfg.Port, cfg.EnableJetStream, cfg.StoreDir)
+
+	srv, err := NewServer(cfg)
+	if err != nil {
+		return err
+	}
+
+	if err := srv.Start(); err != nil {
+		return err
+	}
+
+	o.servers[record.Id] = srv
+
+	// Configure Streams if JetStream is enabled
+	if cfg.EnableJetStream {
+		if err := o.configureStreams(record, srv); err != nil {
+			log.Printf("[Orchestrator] Warning: Failed to configure streams for %s: %v", record.GetString("name"), err)
+		}
+
+		// Start message consumer for this instance (if it's the default instance)
+		if record.GetString("name") == "default" {
+			go o.startConsumerForInstance(srv)
+		}
+	}
+
+	return nil
+}
+
+func (o *Orchestrator) startConsumerForInstance(srv *Server) {
+	// Wait a bit for the server to be fully ready
+	time.Sleep(2 * time.Second)
+
+	log.Println("[Orchestrator] Starting message consumer...")
+
+	// Connect consumer to the NATS instance
+	if err := o.consumer.Connect(srv.ClientURL()); err != nil {
+		log.Printf("[Orchestrator] Failed to connect consumer: %v", err)
+		return
+	}
+
+	// Start consuming from CHAT_MESSAGES stream
+	if err := o.consumer.StartConsumer("", ""); err != nil {
+		log.Printf("[Orchestrator] Failed to start consumer: %v", err)
+		return
+	}
+
+	log.Println("[Orchestrator] Message consumer started successfully")
+}
+
+func (o *Orchestrator) GetConsumerStatus() map[string]interface{} {
+	if o.consumer == nil {
+		return map[string]interface{}{"error": "consumer not initialized"}
+	}
+	return o.consumer.GetStatus()
+}
+
+func (o *Orchestrator) configureStreams(instanceRecord *core.Record, srv *Server) error {
+	// Connect to the new server to configure streams
+	nc, err := nats.Connect(srv.ClientURL())
+	if err != nil {
+		return err
+	}
+	defer nc.Close()
+
+	js, err := nc.JetStream()
+	if err != nil {
+		return err
+	}
+
+	streams, err := o.app.FindRecordsByFilter("nats_streams", "instance = {:id}", "-created", 0, 0, map[string]interface{}{"id": instanceRecord.Id})
+	if err != nil {
+		return err
+	}
+
+	log.Printf("[Orchestrator] Found %d streams for instance '%s'", len(streams), instanceRecord.GetString("name"))
+
+	for _, stream := range streams {
+		var subjects []string
+
+		jsonBytes, _ := json.Marshal(stream.Get("subjects"))
+		_ = json.Unmarshal(jsonBytes, &subjects)
+
+		storageType := nats.FileStorage
+		if stream.GetString("storage") == "Memory" {
+			storageType = nats.MemoryStorage
+		}
+
+		cfg := &nats.StreamConfig{
+			Name:     stream.GetString("name"),
+			Subjects: subjects,
+			Storage:  storageType,
+		}
+
+		if _, err := js.AddStream(cfg); err != nil {
+			log.Printf("[Orchestrator] Error adding stream %s: %v", cfg.Name, err)
+		} else {
+			log.Printf("[Orchestrator] Configured stream %s", cfg.Name)
+		}
+	}
+
+	return nil
+}
+
+func (o *Orchestrator) EnsureChannelConsumer(channelID string) error {
+	if o.consumer == nil {
+		return fmt.Errorf("consumer not initialized")
+	}
+	return o.consumer.EnsureChannel(channelID)
+}
+
+func (o *Orchestrator) RemoveChannel(channelID string) error {
+	if o.consumer == nil {
+		return fmt.Errorf("consumer not initialized")
+	}
+	return o.consumer.RemoveChannel(channelID)
+}

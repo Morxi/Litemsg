@@ -1,0 +1,30 @@
+[0.00ms] CREATE TABLE IF NOT EXISTS `_migrations` (file VARCHAR(255) PRIMARY KEY NOT NULL, applied INTEGER NOT NULL)
+[0.00ms] SELECT (1) FROM `_migrations` WHERE `file`='1640988000_aux_init.go' LIMIT 1
+[0.00ms] SELECT (1) FROM `_migrations` WHERE `file`='1640988000_init.go' LIMIT 1
+[0.00ms] SELECT (1) FROM `_migrations` WHERE `file`='1717233556_v0.23_migrate.go' LIMIT 1
+[0.00ms] SELECT (1) FROM `_migrations` WHERE `file`='1717233557_v0.23_migrate2.go' LIMIT 1
+[0.00ms] SELECT (1) FROM `_migrations` WHERE `file`='1717233558_v0.23_migrate3.go' LIMIT 1
+[0.00ms] SELECT (1) FROM `_migrations` WHERE `file`='1717233559_v0.23_migrate4.go' LIMIT 1
+[0.00ms] SELECT (1) FROM `_migrations` WHERE `file`='1763020353_update_default_auth_alert_templates.go' LIMIT 1
+[0.00ms] SELECT `_collections`.* FROM `_collections` ORDER BY `rowid` ASC
+[0.00ms] SELECT `_params`.* FROM `_params` WHERE `id`='settings'
+[0.00ms] SELECT `_collections`.* FROM `_collections` ORDER BY `rowid` ASC
+[0.00ms] CREATE TABLE IF NOT EXISTS `_migrations` (file VARCHAR(255) PRIMARY KEY NOT NULL, applied INTEGER NOT NULL)
+[0.00ms] SELECT (1) FROM `_migrations` WHERE `file`='1640988000_aux_init.go' LIMIT 1
+[0.00ms] SELECT (1) FROM `_migrations` WHERE `file`='1640988000_init.go' LIMIT 1
+WARN You are using modernc.org/sqlite v1.40.1 which differs from the expected and tested v1.40.0.
+Make sure to either manually update in your go.mod the dependency version to the expected one OR if you want to keep yours ensure that its indirect modernc.org/libc dependency has the same version as in the https://gitlab.com/cznic/sqlite/-/blob/master/go.mod, otherwise it could result in unexpected build or runtime errors.
+└─ {"current":"v1.40.1","expected":"v1.40.0"}
+[0.00ms] SELECT (1) FROM `_migrations` WHERE `file`='1717233556_v0.23_migrate.go' LIMIT 1
+[0.00ms] SELECT (1) FROM `_migrations` WHERE `file`='1717233557_v0.23_migrate2.go' LIMIT 1
+[0.00ms] SELECT (1) FROM `_migrations` WHERE `file`='1717233558_v0.23_migrate3.go' LIMIT 1
+[0.00ms] SELECT (1) FROM `_migrations` WHERE `file`='1717233559_v0.23_migrate4.go' LIMIT 1
+[0.00ms] SELECT (1) FROM `_migrations` WHERE `file`='1763020353_update_default_auth_alert_templates.go' LIMIT 1
+[0.00ms] SELECT `_collections`.* FROM `_collections` WHERE `id`='nats_instances' OR LOWER(`name`)='nats_instances' LIMIT 1
+[0.00ms] SELECT `_collections`.* FROM `_collections` WHERE `id`='nats_streams' OR LOWER(`name`)='nats_streams' LIMIT 1
+[0.00ms] SELECT count(*) FROM `nats_instances`
+2025/11/19 14:16:41 [Orchestrator] Checking for NATS instances in database...
+2025/11/19 14:16:41 Warning: Failed to start some NATS instances: invalid filter expression: invalid left operand "created" - unknown field "created"
+Error: listen tcp 127.0.0.1:8090: bind: address already in use
+2025/11/19 14:16:41 API Manager: Waiting for default NATS instance...
+2025/11/19 14:16:41 [Orchestrator] Stopping all 0 NATS instances...

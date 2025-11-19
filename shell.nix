@@ -8,5 +8,7 @@ pkgs.mkShell {
     golangci-lint
     gotools
     gopls
+    natscli
+
   ];
 }

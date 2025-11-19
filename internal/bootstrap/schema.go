@@ -1,0 +1,344 @@
+package bootstrap
+
+import (
+	"log"
+
+	"github.com/pocketbase/pocketbase/core"
+)
+
+func EnsureCollections(app core.App) error {
+	// 1. nats_instances
+	instanceCollection, err := app.FindCollectionByNameOrId("nats_instances")
+	if err != nil {
+		// Create if not exists
+		instanceCollection = core.NewBaseCollection("nats_instances")
+		instanceCollection.Fields.Add(
+			&core.TextField{Name: "name", Required: true},
+			&core.TextField{Name: "host", Required: true},
+			&core.NumberField{Name: "port", Required: true},
+			&core.NumberField{Name: "http_port"},
+			&core.BoolField{Name: "enable_jetstream"},
+			&core.TextField{Name: "store_dir"},
+			&core.BoolField{Name: "enabled"},
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		if err := app.Save(instanceCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: nats_instances")
+	} else {
+		// Update existing collection if "enabled" field is missing
+		if instanceCollection.Fields.GetByName("enabled") == nil {
+			instanceCollection.Fields.Add(&core.BoolField{Name: "enabled"})
+			if err := app.Save(instanceCollection); err != nil {
+				return err
+			}
+			log.Println("Updated collection: nats_instances (added 'enabled' field)")
+		}
+	}
+
+	// 2. nats_streams (for JetStream streams)
+	streamCollection, err := app.FindCollectionByNameOrId("nats_streams")
+	if err != nil {
+		streamCollection = core.NewBaseCollection("nats_streams")
+		streamCollection.Fields.Add(
+			&core.RelationField{
+				Name:          "instance",
+				CollectionId:  instanceCollection.Id,
+				CascadeDelete: true,
+				MaxSelect:     1,
+				Required:      true,
+			},
+			&core.TextField{Name: "name", Required: true},
+			&core.JSONField{Name: "subjects", MaxSize: 1024}, // Array of strings
+			&core.SelectField{
+				Name:      "storage",
+				Values:    []string{"File", "Memory"},
+				MaxSelect: 1,
+			},
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		if err := app.Save(streamCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: nats_streams")
+	}
+
+	// 3. channels (for room/channel management)
+	channelCollection, err := app.FindCollectionByNameOrId("channels")
+	if err != nil {
+		channelCollection = core.NewBaseCollection("channels")
+		channelCollection.Fields.Add(
+			&core.TextField{Name: "name", Required: true},
+			&core.TextField{Name: "description"},
+			&core.BoolField{Name: "persist_messages"}, // Whether to persist messages to DB
+			&core.BoolField{Name: "active"},           // Whether channel is active
+			&core.NumberField{Name: "message_count"},  // Total messages sent
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		// Add unique index for channel name
+		channelCollection.Indexes = []string{
+			"CREATE UNIQUE INDEX idx_channels_name ON channels (name)",
+		}
+
+		if err := app.Save(channelCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: channels")
+	}
+
+	// 4. chat_attachments (for file/image attachments)
+	attachmentCollection, err := app.FindCollectionByNameOrId("chat_attachments")
+	if err != nil {
+		attachmentCollection = core.NewBaseCollection("chat_attachments")
+		attachmentCollection.Fields.Add(
+			&core.TextField{Name: "filename", Required: true},
+			&core.TextField{Name: "original_filename", Required: true},
+			&core.NumberField{Name: "size", Required: true}, // File size in bytes
+			&core.TextField{Name: "mime_type"},
+			&core.FileField{
+				Name:      "file",
+				MaxSelect: 1,
+				MaxSize:   52428800, // 50MB max file size
+			},
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		if err := app.Save(attachmentCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: chat_attachments")
+	}
+
+	// 5. chat_messages (for persistent message storage)
+	messageCollection, err := app.FindCollectionByNameOrId("chat_messages")
+	if err != nil {
+		messageCollection = core.NewBaseCollection("chat_messages")
+		messageCollection.Fields.Add(
+			&core.TextField{Name: "message_id", Required: true},
+			&core.TextField{Name: "channel", Required: true},
+			&core.TextField{Name: "nickname", Required: true},
+			&core.TextField{Name: "content", Required: true},
+			&core.DateField{Name: "timestamp", Required: true},
+			&core.NumberField{Name: "nats_sequence"},
+			&core.BoolField{Name: "archived"},         // Flag for archived messages
+			&core.TextField{Name: "archive_location"}, // S3/WebDAV path if archived
+			&core.BoolField{Name: "edited"},           // Flag for edited messages
+			&core.DateField{Name: "edited_at"},        // Last edit timestamp
+			&core.RelationField{
+				Name:          "attachments",
+				CollectionId:  attachmentCollection.Id,
+				CascadeDelete: false,
+				MaxSelect:     10, // Allow up to 10 attachments per message
+			},
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		// Add indexes for better query performance
+		messageCollection.Indexes = []string{
+			"CREATE INDEX idx_chat_messages_channel ON chat_messages (channel)",
+			"CREATE INDEX idx_chat_messages_timestamp ON chat_messages (timestamp)",
+			"CREATE INDEX idx_chat_messages_archived ON chat_messages (archived)",
+			"CREATE UNIQUE INDEX idx_chat_messages_message_id ON chat_messages (message_id)",
+		}
+
+		if err := app.Save(messageCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: chat_messages")
+	} else {
+		// Update existing collection to add new fields if missing
+		needsUpdate := false
+		if messageCollection.Fields.GetByName("edited") == nil {
+			messageCollection.Fields.Add(&core.BoolField{Name: "edited"})
+			needsUpdate = true
+		}
+		if messageCollection.Fields.GetByName("edited_at") == nil {
+			messageCollection.Fields.Add(&core.DateField{Name: "edited_at"})
+			needsUpdate = true
+		}
+		if messageCollection.Fields.GetByName("attachments") == nil {
+			messageCollection.Fields.Add(&core.RelationField{
+				Name:          "attachments",
+				CollectionId:  attachmentCollection.Id,
+				CascadeDelete: false,
+				MaxSelect:     10,
+			})
+			needsUpdate = true
+		}
+		if needsUpdate {
+			if err := app.Save(messageCollection); err != nil {
+				return err
+			}
+			log.Println("Updated collection: chat_messages (added editing and attachment fields)")
+		}
+	}
+
+	// 5. archive_config (for S3/WebDAV configuration)
+	archiveConfigCollection, err := app.FindCollectionByNameOrId("archive_config")
+	if err != nil {
+		archiveConfigCollection = core.NewBaseCollection("archive_config")
+		archiveConfigCollection.Fields.Add(
+			&core.TextField{Name: "name", Required: true},
+			&core.SelectField{
+				Name:      "type",
+				Values:    []string{"s3", "webdav", "local"},
+				MaxSelect: 1,
+				Required:  true,
+			},
+			&core.BoolField{Name: "enabled"},
+			&core.JSONField{Name: "config", MaxSize: 4096}, // Store connection details
+			&core.NumberField{Name: "archive_after_days"},  // Archive messages older than X days
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		if err := app.Save(archiveConfigCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: archive_config")
+	}
+
+	// 6. bots (for bot management and authentication)
+	botCollection, err := app.FindCollectionByNameOrId("bots")
+	if err != nil {
+		botCollection = core.NewBaseCollection("bots")
+		botCollection.Fields.Add(
+			&core.TextField{Name: "name", Required: true},
+			&core.TextField{Name: "token", Required: true}, // Auth token for HTTP header
+			&core.TextField{Name: "description"},
+			&core.RelationField{
+				Name:          "channel",
+				CollectionId:  channelCollection.Id,
+				CascadeDelete: true,
+				MaxSelect:     1,
+				Required:      true,
+			},
+			&core.BoolField{Name: "enabled"}, // Whether bot is active
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		// Add unique index for token
+		botCollection.Indexes = []string{
+			"CREATE UNIQUE INDEX idx_bots_token ON bots (token)",
+		}
+
+		if err := app.Save(botCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: bots")
+	}
+
+	// Create default channels if empty
+	totalChannels, err := app.CountRecords("channels")
+	if err == nil && totalChannels == 0 {
+		defaultChannels := []struct {
+			name            string
+			description     string
+			persistMessages bool
+		}{
+			{"general", "General discussion", true},
+			{"random", "Random chat", true},
+			{"announcements", "Important announcements", true},
+			{"temp", "Temporary chat (no persistence)", false},
+		}
+
+		for _, ch := range defaultChannels {
+			record := core.NewRecord(channelCollection)
+			record.Set("name", ch.name)
+			record.Set("description", ch.description)
+			record.Set("persist_messages", ch.persistMessages)
+			record.Set("active", true)
+			record.Set("message_count", 0)
+
+			if err := app.Save(record); err != nil {
+				log.Printf("Failed to create default channel %s: %v", ch.name, err)
+			} else {
+				log.Printf("Created default channel: %s (persist: %v)", ch.name, ch.persistMessages)
+			}
+		}
+	}
+
+	// Create default instance if empty
+	total, err := app.CountRecords("nats_instances")
+	if err == nil && total == 0 {
+		record := core.NewRecord(instanceCollection)
+		record.Set("name", "default")
+		record.Set("host", "0.0.0.0")
+		record.Set("port", 4222)
+		record.Set("http_port", 8222)
+		record.Set("enable_jetstream", true)
+		record.Set("store_dir", "pb_data/nats_stream")
+		record.Set("enabled", true)
+
+		if err := app.Save(record); err != nil {
+			log.Printf("Failed to create default nats instance: %v", err)
+		} else {
+			log.Println("Created default nats instance record")
+		}
+	}
+
+	// 7. chat_users (for anonymous users with ed25519 key auth)
+	chatUserCollection, err := app.FindCollectionByNameOrId("chat_users")
+	if err != nil {
+		chatUserCollection = core.NewBaseCollection("chat_users")
+		chatUserCollection.Fields.Add(
+			&core.TextField{Name: "nickname", Required: true},
+			&core.TextField{Name: "pubkey", Required: true}, // Ed25519 public key (hex encoded)
+			&core.BoolField{Name: "is_admin"},               // Administrator flag
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		// Add unique index for public key and nickname
+		chatUserCollection.Indexes = []string{
+			"CREATE UNIQUE INDEX idx_chat_users_pubkey ON chat_users (pubkey)",
+			"CREATE UNIQUE INDEX idx_chat_users_nickname ON chat_users (nickname)",
+		}
+
+		if err := app.Save(chatUserCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: chat_users")
+	}
+
+	// Create default admin user if not present
+	adminEmail := "admin@example.com"
+	adminUsername := "admin"
+	adminPassword := "password"
+
+	userRecords, err := app.FindRecordsByFilter("users", "email = {:email}", "", 1, 0, map[string]interface{}{"email": adminEmail})
+	if err != nil {
+		log.Printf("Error checking for existing admin user: %v", err)
+	} else if len(userRecords) == 0 {
+		userCollection, err := app.FindCollectionByNameOrId("users")
+		if err != nil {
+			return err
+		}
+		record := core.NewRecord(userCollection)
+		record.Set("email", adminEmail)
+		record.Set("emailVisibility", true)
+		record.Set("username", adminUsername)
+		record.Set("name", "Administrator")
+		record.Set("verified", true)
+		record.Set("password", adminPassword)
+		record.Set("password_confirm", adminPassword)
+
+		if err := app.Save(record); err != nil {
+			log.Printf("Failed to create default admin user: %v", err)
+		} else {
+			log.Printf("Created default admin user: %s / %s", adminEmail, adminPassword)
+		}
+	}
+
+	return nil
+}

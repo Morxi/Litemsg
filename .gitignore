@@ -33,3 +33,7 @@ bin/
 dist/
 build/
 
+pb_data/
+pb_public/
+
+**/node_modules/

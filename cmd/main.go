@@ -3,7 +3,11 @@ package main
 import (
 	"log"
 	"os"
+	"time"
 
+	"github.com/morxi/LiteMsg/internal/api"
+	"github.com/morxi/LiteMsg/internal/bootstrap"
+	"github.com/morxi/LiteMsg/internal/nats"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
@@ -12,11 +16,61 @@ import (
 func main() {
 	app := pocketbase.New()
 
+	// Initialize NATS Orchestrator
+	orchestrator := nats.NewOrchestrator(app)
+
+	// Global NATS Manager for the API
+	natsManager := nats.NewManager(app)
+
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
-		// serves static files from the provided public dir (if exists)
-		se.Router.GET("/{path...}", apis.Static(os.DirFS("./pb_public"), false))
+		// 1. Ensure Database Schema
+		if err := bootstrap.EnsureCollections(app); err != nil {
+			return err
+		}
+
+		// 2. Start NATS Instances from DB
+		if err := orchestrator.StartAll(); err != nil {
+			log.Printf("Warning: Failed to start some NATS instances: %v", err)
+		}
+
+		// 3. Watch for changes in nats_instances and nats_streams to reload
+		reloadFunc := func(e *core.RecordEvent) error {
+			if err := e.Next(); err != nil {
+				return err
+			}
+			log.Println("Configuration changed, reloading NATS instances...")
+			return orchestrator.Reload()
+		}
+
+		app.OnRecordCreate("nats_instances", "nats_streams").BindFunc(reloadFunc)
+		app.OnRecordUpdate("nats_instances", "nats_streams").BindFunc(reloadFunc)
+		app.OnRecordDelete("nats_instances", "nats_streams").BindFunc(reloadFunc)
+
+		// 4. Auto-connect the API manager to the "default" instance if available
+		go func() {
+			for {
+				if err := natsManager.Connect("nats://127.0.0.1:4222"); err != nil {
+					log.Printf("API Manager: Connection failed (%v), retrying in 2s...", err)
+					time.Sleep(2 * time.Second)
+					continue
+				}
+				log.Printf("API Manager: Connected to NATS")
+				break
+			}
+		}()
+
+		// Register API routes
+		api.RegisterRoutes(se, natsManager, orchestrator)
+
+		// Serve static files
+		se.Router.GET("/{path...}", apis.Static(os.DirFS("./frontend/dist"), false))
 
 		return se.Next()
+	})
+
+	app.OnTerminate().BindFunc(func(e *core.TerminateEvent) error {
+		orchestrator.StopAll()
+		return e.Next()
 	})
 
 	if err := app.Start(); err != nil {

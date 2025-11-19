@@ -1,0 +1,1280 @@
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { useNatsClient, type Channel } from "@/hooks/useNatsClient";
+import { Activity, Bot, Copy, Database, Edit, FileIcon, Hash, MessageSquare, Plus, RefreshCw, Send, Settings, Trash2, Upload, User, X, Zap } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
+interface BotConfig {
+    id: string;
+    name: string;
+    description: string;
+    token: string;
+    enabled: boolean;
+    created: string;
+}
+
+interface Message {
+    id: string;
+    channel: string;
+    nickname: string;
+    content: string;
+    timestamp: string;
+}
+
+const getStoredNickname = () => {
+    if (typeof window === "undefined") {
+        return "";
+    }
+    return localStorage.getItem("chat_nickname") || "";
+};
+
+export default function Dashboard() {
+    const { connected, channels, messages, subscribeToChannel, publishMessage, createChannel, deleteChannel, updateChannel } = useNatsClient();
+    const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
+    const [messageInput, setMessageInput] = useState("");
+    const [nickname, setNickname] = useState(() => getStoredNickname());
+    const [nicknameDialogOpen, setNicknameDialogOpen] = useState(() => !getStoredNickname());
+    const [channelDialogOpen, setChannelDialogOpen] = useState(false);
+    const [editChannelDialogOpen, setEditChannelDialogOpen] = useState(false);
+    const [newChannelName, setNewChannelName] = useState("");
+    const [newChannelDescription, setNewChannelDescription] = useState("");
+    const [persistMessages, setPersistMessages] = useState(true);
+    const [editChannelId, setEditChannelId] = useState<string | null>(null);
+    const [editChannelDescription, setEditChannelDescription] = useState("");
+    const [editPersistMessages, setEditPersistMessages] = useState(true);
+    const [errorMessage, setErrorMessage] = useState("");
+    const [showServerStats, setShowServerStats] = useState(false);
+    const [deleteChannelDialogOpen, setDeleteChannelDialogOpen] = useState(false);
+    const [channelToDelete, setChannelToDelete] = useState<Channel | null>(null);
+    const [contextMenu, setContextMenu] = useState<{ x: number; y: number; channel: Channel } | null>(null);
+    const [botDialogOpen, setBotDialogOpen] = useState(false);
+    const [createBotDialogOpen, setCreateBotDialogOpen] = useState(false);
+    const [botManageChannel, setBotManageChannel] = useState<Channel | null>(null);
+    const [bots, setBots] = useState<BotConfig[]>([]);
+    const [newBotName, setNewBotName] = useState("");
+    const [newBotDescription, setNewBotDescription] = useState("");
+    const [botError, setBotError] = useState("");
+    const [isDragging, setIsDragging] = useState(false);
+    const [uploadingFiles, setUploadingFiles] = useState<string[]>([]);
+    const [messageContextMenu, setMessageContextMenu] = useState<{ x: number; y: number; message: Message } | null>(null);
+    const [editMessageDialogOpen, setEditMessageDialogOpen] = useState(false);
+    const [editingMessage, setEditingMessage] = useState<Message | null>(null);
+    const [editMessageContent, setEditMessageContent] = useState("");
+    const messagesEndRef = useRef<HTMLDivElement>(null);
+    const contextMenuRef = useRef<HTMLDivElement>(null);
+    const messageContextMenuRef = useRef<HTMLDivElement>(null);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+
+    // Subscribe to selected channel
+    useEffect(() => {
+        if (selectedChannel && connected) {
+            subscribeToChannel(selectedChannel);
+        }
+    }, [selectedChannel, connected, subscribeToChannel]);
+
+    // Auto-scroll to bottom when new messages arrive
+    useEffect(() => {
+        if (!selectedChannel) return;
+        const currentMessages = messages.get(selectedChannel);
+        if (currentMessages && currentMessages.length > 0) {
+            messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+        }
+    }, [messages, selectedChannel]);
+
+    // Close context menu when clicking outside
+    useEffect(() => {
+        const handleClick = (e: MouseEvent) => {
+            if (contextMenuRef.current && !contextMenuRef.current.contains(e.target as Node)) {
+                setContextMenu(null);
+            }
+            if (messageContextMenuRef.current && !messageContextMenuRef.current.contains(e.target as Node)) {
+                setMessageContextMenu(null);
+            }
+        };
+        document.addEventListener("click", handleClick);
+        return () => {
+            document.removeEventListener("click", handleClick);
+        };
+    }, []);
+
+    const handleSaveNickname = () => {
+        if (nickname.trim()) {
+            localStorage.setItem("chat_nickname", nickname.trim());
+            setNicknameDialogOpen(false);
+        }
+    };
+
+    const handleSendMessage = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!messageInput.trim() || !nickname || !selectedChannel) return;
+
+        try {
+            await publishMessage(selectedChannel, nickname, messageInput.trim());
+            setMessageInput("");
+        } catch (err) {
+            console.error("Failed to send message:", err);
+        }
+    };
+
+    const handleCreateChannel = async () => {
+        if (!newChannelName.trim()) {
+            setErrorMessage("Channel name is required");
+            return;
+        }
+
+        setErrorMessage("");
+        try {
+            await createChannel(newChannelName.trim(), newChannelDescription.trim(), persistMessages);
+            setNewChannelName("");
+            setNewChannelDescription("");
+            setPersistMessages(true);
+            setChannelDialogOpen(false);
+        } catch (err) {
+            const message = err instanceof Error ? err.message : "Failed to create channel";
+            setErrorMessage(message);
+            console.error("Failed to create channel:", err);
+        }
+    };
+
+    const openBotDialog = async (channel: Channel) => {
+        setBotManageChannel(channel);
+        setBotDialogOpen(true);
+        setContextMenu(null);
+        await fetchBots(channel.id);
+    };
+
+    const fetchBots = async (channelId: string) => {
+        try {
+            const response = await fetch(`/api/channels/${channelId}/bots`);
+            if (response.ok) {
+                const data = await response.json();
+                setBots(data);
+            }
+        } catch (err) {
+            console.error("Failed to fetch bots:", err);
+        }
+    };
+
+    const handleCreateBot = async () => {
+        if (!newBotName.trim() || !botManageChannel) {
+            setBotError("Bot name is required");
+            return;
+        }
+
+        setBotError("");
+        try {
+            const response = await fetch(`/api/channels/${botManageChannel.id}/bots`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    name: newBotName.trim(),
+                    description: newBotDescription.trim(),
+                }),
+            });
+
+            if (response.ok) {
+                setNewBotName("");
+                setNewBotDescription("");
+                await fetchBots(botManageChannel.id);
+            } else {
+                const error = await response.json();
+                setBotError(error.message || "Failed to create bot");
+            }
+        } catch (err) {
+            setBotError("Failed to create bot");
+            console.error("Failed to create bot:", err);
+        }
+    };
+
+    const handleDeleteBot = async (botId: string) => {
+        if (!botManageChannel) return;
+
+        try {
+            const response = await fetch(`/api/bots/${botId}`, {
+                method: "DELETE",
+            });
+
+            if (response.ok) {
+                await fetchBots(botManageChannel.id);
+            }
+        } catch (err) {
+            console.error("Failed to delete bot:", err);
+        }
+    };
+
+    const handleToggleBot = async (botId: string, enabled: boolean) => {
+        if (!botManageChannel) return;
+
+        try {
+            const response = await fetch(`/api/bots/${botId}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ enabled }),
+            });
+
+            if (response.ok) {
+                await fetchBots(botManageChannel.id);
+            }
+        } catch (err) {
+            console.error("Failed to toggle bot:", err);
+        }
+    };
+
+    const handleRegenerateToken = async (botId: string) => {
+        if (!botManageChannel) return;
+
+        try {
+            const response = await fetch(`/api/bots/${botId}/regenerate-token`, {
+                method: "POST",
+            });
+
+            if (response.ok) {
+                await fetchBots(botManageChannel.id);
+            }
+        } catch (err) {
+            console.error("Failed to regenerate token:", err);
+        }
+    };
+
+    const copyToClipboard = (text: string) => {
+        navigator.clipboard.writeText(text);
+    };
+
+    const handleUpdateChannel = async () => {
+        if (!editChannelId) return;
+
+        setErrorMessage("");
+        try {
+            await updateChannel(editChannelId, editChannelDescription.trim(), editPersistMessages);
+            setEditChannelId(null);
+            setEditChannelDescription("");
+            setEditPersistMessages(true);
+            setEditChannelDialogOpen(false);
+        } catch (err) {
+            const message = err instanceof Error ? err.message : "Failed to update channel";
+            setErrorMessage(message);
+            console.error("Failed to update channel:", err);
+        }
+    };
+
+    const handleDeleteChannel = async () => {
+        if (!channelToDelete) return;
+
+        try {
+            await deleteChannel(channelToDelete.id);
+
+            // If the deleted channel was selected, clear selection
+            if (selectedChannel === channelToDelete.id) {
+                setSelectedChannel(null);
+            }
+
+            setDeleteChannelDialogOpen(false);
+            setChannelToDelete(null);
+        } catch (err) {
+            const message = err instanceof Error ? err.message : "Failed to delete channel";
+            setErrorMessage(message);
+            console.error("Failed to delete channel:", err);
+            setDeleteChannelDialogOpen(false);
+            setChannelToDelete(null);
+        }
+    };
+
+    const openDeleteDialog = (channel: Channel) => {
+        setContextMenu(null);
+        setChannelToDelete(channel);
+        setDeleteChannelDialogOpen(true);
+    };
+
+    const openEditDialog = (channel: Channel) => {
+        setContextMenu(null);
+        setEditChannelId(channel.id);
+        setEditChannelDescription(channel.description);
+        setEditPersistMessages(channel.persist_messages);
+        setEditChannelDialogOpen(true);
+    };
+
+    const handleContextMenu = (e: React.MouseEvent, channel: Channel) => {
+        e.preventDefault();
+        setContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            channel
+        });
+    };
+
+    const currentMessages = selectedChannel ? messages.get(selectedChannel) || [] : [];
+    const totalMessages = Array.from(messages.values()).reduce((sum, msgs) => sum + msgs.length, 0);
+
+    // Get unique users from all messages
+    const activeUsers = new Set(
+        Array.from(messages.values()).flat().map(msg => msg.nickname)
+    ).size;
+
+    const selectedChannelInfo = selectedChannel ? channels.find(c => c.id === selectedChannel) : undefined;
+    const headerTitle = selectedChannelInfo?.name || selectedChannel || "Select a channel";
+    const headerDescription = selectedChannelInfo?.description || (!selectedChannel ? "Choose a channel from the left sidebar" : "");
+    const messagePlaceholder = selectedChannelInfo
+        ? `Message #${selectedChannelInfo.name}`
+        : selectedChannel
+            ? `Message #${selectedChannel}`
+            : "Select a channel to start chatting";
+
+    const getAvatarColor = (name: string) => {
+        const colors = [
+            "bg-blue-500",
+            "bg-green-500",
+            "bg-purple-500",
+            "bg-orange-500",
+            "bg-pink-500",
+            "bg-indigo-500",
+            "bg-yellow-500",
+            "bg-red-500",
+        ];
+        const index = name.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0) % colors.length;
+        return colors[index];
+    };
+
+    const formatTime = (timestamp: string) => {
+        const date = new Date(timestamp);
+        return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    };
+
+    // File upload handlers
+    const handleDragEnter = (e: React.DragEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!selectedChannel) return;
+        setIsDragging(true);
+    };
+
+    const handleDragLeave = (e: React.DragEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsDragging(false);
+    };
+
+    const handleDragOver = (e: React.DragEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+    };
+
+    const handleDrop = async (e: React.DragEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsDragging(false);
+
+        if (!selectedChannel) return;
+
+        const files = Array.from(e.dataTransfer.files);
+        await uploadFiles(files);
+    };
+
+    const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        if (!e.target.files || !selectedChannel) return;
+        const files = Array.from(e.target.files);
+        await uploadFiles(files);
+        e.target.value = ""; // Reset input
+    };
+
+    const uploadFiles = async (files: File[]) => {
+        if (!selectedChannel || !nickname) return;
+
+        for (const file of files) {
+            const fileName = file.name;
+            setUploadingFiles(prev => [...prev, fileName]);
+
+            try {
+                const formData = new FormData();
+                formData.append("file", file);
+
+                const response = await fetch("/api/attachments/upload", {
+                    method: "POST",
+                    body: formData,
+                });
+
+                if (response.ok) {
+                    // attachment successfully uploaded
+                    // Send message with attachment info
+                    const fileType = file.type.startsWith("image/") ? "Image" : "File";
+                    const fileSize = (file.size / 1024).toFixed(2);
+                    const message = `[${fileType}] ${fileName} (${fileSize} KB)`;
+                    
+                    await publishMessage(selectedChannel, nickname, message);
+                } else {
+                    console.error("Failed to upload file:", fileName);
+                }
+            } catch (err) {
+                console.error("Error uploading file:", err);
+            } finally {
+                setUploadingFiles(prev => prev.filter(f => f !== fileName));
+            }
+        }
+    };
+
+    // Message editing handlers
+    const handleMessageContextMenu = (e: React.MouseEvent, message: Message) => {
+        e.preventDefault();
+        
+        // Only show context menu for persistent channels
+        const channel = channels.find(c => c.id === selectedChannel);
+        if (!channel?.persist_messages) return;
+        
+        setMessageContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            message
+        });
+    };
+
+    const openEditMessageDialog = () => {
+        if (!messageContextMenu) return;
+        
+        setEditingMessage(messageContextMenu.message);
+        setEditMessageContent(messageContextMenu.message.content);
+        setEditMessageDialogOpen(true);
+        setMessageContextMenu(null);
+    };
+
+    const handleEditMessage = async () => {
+        if (!editingMessage || !editMessageContent.trim()) return;
+
+        try {
+            const response = await fetch(`/api/messages/${editingMessage.id}`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    content: editMessageContent.trim(),
+                    nickname: nickname, // Send current user's nickname for verification
+                }),
+            });
+
+            if (response.ok) {
+                // Close dialog - message will be updated via NATS update notice
+                setEditMessageDialogOpen(false);
+                setEditingMessage(null);
+                setEditMessageContent("");
+            } else {
+                const error = await response.json();
+                console.error("Failed to edit message:", error);
+                alert(error.message || "Failed to edit message");
+            }
+        } catch (err) {
+            console.error("Error editing message:", err);
+            alert("Error editing message");
+        }
+    };
+
+    const handleDeleteMessage = async (message: Message) => {
+        try {
+            const response = await fetch(`/api/messages/${message.id}`, {
+                method: "DELETE",
+                headers: {
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    nickname: nickname, // Send current user's nickname for verification
+                }),
+            });
+
+            if (response.ok) {
+                // Message will be removed via NATS delete notice
+                setMessageContextMenu(null);
+            } else {
+                const error = await response.json();
+                console.error("Failed to delete message:", error);
+                alert(error.message || "Failed to delete message");
+            }
+        } catch (err) {
+            console.error("Error deleting message:", err);
+            alert("Error deleting message");
+        }
+    };
+
+    return (
+        <>
+            {/* Nickname Dialog */}
+            <Dialog open={nicknameDialogOpen} onOpenChange={setNicknameDialogOpen}>
+                <DialogContent className="bg-card text-card-foreground border-border">
+                    <DialogHeader>
+                        <DialogTitle>Set Your Nickname</DialogTitle>
+                    </DialogHeader>
+                    <form
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            handleSaveNickname();
+                        }}
+                    >
+                        <div className="space-y-4">
+                            <div className="grid gap-3">
+                                <Label htmlFor="nickname">Nickname</Label>
+                                <Input
+                                    id="nickname"
+                                    name="nickname"
+                                    value={nickname}
+                                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => setNickname(e.target.value)}
+                                    placeholder="Enter your nickname"
+                                    className="bg-background border-input text-foreground"
+                                />
+                            </div>
+                            <Button type="submit" className="w-full">
+                                Save Nickname
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            <div className="flex h-full">
+                {/* Channel List Sidebar */}
+                <div className="w-60 bg-sidebar border-r border-sidebar-border flex flex-col">
+                    {/* Channel Categories */}
+                    <div className="p-4 border-b border-sidebar-border flex items-center justify-between">
+                        <h3 className="text-sidebar-foreground font-semibold text-sm uppercase tracking-wide">Channels</h3>
+                        <Dialog open={channelDialogOpen} onOpenChange={setChannelDialogOpen}>
+                            <DialogTrigger asChild>
+                                <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-muted-foreground hover:text-sidebar-foreground">
+                                    <Plus className="h-4 w-4" />
+                                </Button>
+                            </DialogTrigger>
+                            <DialogContent className="bg-card text-card-foreground border-border sm:max-w-[425px]">
+                                <DialogHeader>
+                                    <DialogTitle>Create New Channel</DialogTitle>
+                                    <DialogDescription>
+                                        Make changes to your channel here. Click create when you&apos;re done.
+                                    </DialogDescription>
+                                </DialogHeader>
+                                <form
+                                    onSubmit={(e: React.FormEvent<HTMLFormElement>) => {
+                                        e.preventDefault();
+                                        handleCreateChannel();
+                                    }}
+                                >
+                                    <div className="grid gap-4">
+                                        {errorMessage && (
+                                            <div className="bg-destructive/10 border border-destructive/50 text-destructive px-4 py-3 rounded">
+                                                {errorMessage}
+                                            </div>
+                                        )}
+                                        <div className="grid gap-3">
+                                            <Label htmlFor="channelName">Channel Name</Label>
+                                            <Input
+                                                id="channelName"
+                                                name="channelName"
+                                                value={newChannelName}
+                                                onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                                                    setNewChannelName(e.target.value);
+                                                    setErrorMessage("");
+                                                }}
+                                                placeholder="e.g., dev-team"
+                                                className="bg-background border-input text-foreground"
+                                            />
+                                        </div>
+                                        <div className="grid gap-3">
+                                            <Label htmlFor="channelDescription">Description (optional)</Label>
+                                            <Input
+                                                id="channelDescription"
+                                                name="channelDescription"
+                                                value={newChannelDescription}
+                                                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                                                    setNewChannelDescription(e.target.value)
+                                                }
+                                                placeholder="What's this channel about?"
+                                                className="bg-background border-input text-foreground"
+                                            />
+                                        </div>
+                                        <div className="flex items-center justify-between space-x-2">
+                                            <div className="flex-1">
+                                                <Label htmlFor="persistMessages" className="text-sm font-medium">
+                                                    Persist Messages to Database
+                                                </Label>
+                                                <p className="text-xs text-muted-foreground mt-1">
+                                                    {persistMessages
+                                                        ? "Messages will be saved permanently"
+                                                        : "Messages only in JetStream (temporary)"}
+                                                </p>
+                                            </div>
+                                            <Switch
+                                                id="persistMessages"
+                                                checked={persistMessages}
+                                                onCheckedChange={setPersistMessages}
+                                            />
+                                        </div>
+                                    </div>
+                                    <DialogFooter>
+                                        <DialogClose asChild>
+                                            <Button type="button" variant="outline">
+                                                Cancel
+                                            </Button>
+                                        </DialogClose>
+                                        <Button type="submit">Create Channel</Button>
+                                    </DialogFooter>
+                                </form>
+                            </DialogContent>
+                        </Dialog>
+
+                        {/* Delete Channel Confirmation Dialog */}
+                        <Dialog open={deleteChannelDialogOpen} onOpenChange={setDeleteChannelDialogOpen}>
+                            <DialogContent className="bg-card text-card-foreground border-border">
+                                <DialogHeader>
+                                    <DialogTitle>Delete Channel</DialogTitle>
+                                </DialogHeader>
+                                <div className="space-y-4">
+                                    <p className="text-muted-foreground">
+                                        Are you sure you want to delete the channel <span className="font-semibold text-foreground">#{channelToDelete?.name}</span>?
+                                    </p>
+                                    <p className="text-sm text-muted-foreground">
+                                        This will deactivate the channel. All existing messages will be preserved, but users won't be able to access this channel anymore.
+                                    </p>
+                                    <div className="flex gap-2 justify-end">
+                                        <Button
+                                            variant="outline"
+                                            onClick={() => {
+                                                setDeleteChannelDialogOpen(false);
+                                                setChannelToDelete(null);
+                                            }}
+                                            className="border-border text-muted-foreground hover:bg-accent"
+                                        >
+                                            Cancel
+                                        </Button>
+                                        <Button
+                                            onClick={handleDeleteChannel}
+                                            variant="destructive"
+                                        >
+                                            Delete Channel
+                                        </Button>
+                                    </div>
+                                </div>
+                            </DialogContent>
+                        </Dialog>
+
+                        {/* Bot Management Dialog */}
+                        <Dialog open={botDialogOpen} onOpenChange={setBotDialogOpen}>
+                            <DialogContent className="bg-card text-card-foreground border-border max-w-3xl">
+                                <DialogHeader>
+                                    <DialogTitle>Bot Management - #{botManageChannel?.name}</DialogTitle>
+                                    <DialogDescription>
+                                        Create and manage bots for this channel. Bots can send messages via API using their authentication token.
+                                    </DialogDescription>
+                                </DialogHeader>
+                                {/*
+                                   "Create New Bot" now opens a dialog popup for input.
+                                   We define newCreateBotDialogOpen state variable below.
+                                */}
+                                <div className="space-y-4">
+                                    {/* Create New Bot Button */}
+                                    <Button 
+                                        onClick={() => {
+                                            setCreateBotDialogOpen(true);
+                                            setNewBotName("");
+                                            setNewBotDescription("");
+                                            setBotError("");
+                                        }} 
+                                        className="mb-2"
+                                    >
+                                        <Plus className="mr-2 h-4 w-4" />
+                                        Create New Bot
+                                    </Button>
+
+                                    {/* Create New Bot Dialog */}
+                                    <Dialog open={createBotDialogOpen} onOpenChange={setCreateBotDialogOpen}>
+                                        <DialogContent className="bg-card text-card-foreground border-border">
+                                            <DialogHeader>
+                                                <DialogTitle>Create New Bot</DialogTitle>
+                                                <DialogDescription>
+                                                    Enter bot details to create a new bot for this channel.
+                                                </DialogDescription>
+                                            </DialogHeader>
+                                            <form 
+                                                onSubmit={e => {
+                                                    e.preventDefault();
+                                                    handleCreateBot();
+                                                }}
+                                            >
+                                                {botError && (
+                                                    <div className="bg-destructive/10 border border-destructive/50 text-destructive px-4 py-2 rounded text-sm mb-4">
+                                                        {botError}
+                                                    </div>
+                                                )}
+                                                <div className="grid gap-4">
+                                                    <div className="grid gap-3">
+                                                        <Label htmlFor="botName">Bot Name</Label>
+                                                        <Input
+                                                            id="botName"
+                                                            name="botName"
+                                                            value={newBotName}
+                                                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                                                                setNewBotName(e.target.value);
+                                                                setBotError("");
+                                                            }}
+                                                            placeholder="e.g., GitHub Notifier"
+                                                            className="bg-background border-input text-foreground"
+                                                        />
+                                                    </div>
+                                                    <div className="grid gap-3">
+                                                        <Label htmlFor="botDescription">Description (optional)</Label>
+                                                        <Input
+                                                            id="botDescription"
+                                                            name="botDescription"
+                                                            value={newBotDescription}
+                                                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setNewBotDescription(e.target.value)}
+                                                            placeholder="What does this bot do?"
+                                                            className="bg-background border-input text-foreground"
+                                                        />
+                                                    </div>
+                                                </div>
+                                                <DialogFooter className="mt-6">
+                                                    <DialogClose asChild>
+                                                        <Button type="button" variant="outline">
+                                                            Cancel
+                                                        </Button>
+                                                    </DialogClose>
+                                                    <Button type="submit">
+                                                        <Plus className="mr-2 h-4 w-4" />
+                                                        Create Bot
+                                                    </Button>
+                                                </DialogFooter>
+                                            </form>
+                                        </DialogContent>
+                                    </Dialog>
+
+                                    {/* Bot List */}
+                                    <div className="space-y-2">
+                                        <h3 className="font-semibold text-sm">Existing Bots</h3>
+                                        {bots.length === 0 ? (
+                                            <p className="text-sm text-muted-foreground py-4 text-center">No bots created yet</p>
+                                        ) : (
+                                            <div className="space-y-2 max-h-96 overflow-y-auto">
+                                                {bots.map((bot) => (
+                                                    <div key={bot.id} className="border border-border rounded-lg p-4 space-y-3">
+                                                        <div className="flex items-start justify-between">
+                                                            <div className="flex-1">
+                                                                <div className="flex items-center gap-2">
+                                                                    <Bot className="h-4 w-4 text-muted-foreground" />
+                                                                    <h4 className="font-semibold">{bot.name}</h4>
+                                                                    <Switch
+                                                                        checked={bot.enabled}
+                                                                        onCheckedChange={(checked) => handleToggleBot(bot.id, checked)}
+                                                                    />
+                                                                </div>
+                                                                {bot.description && (
+                                                                    <p className="text-sm text-muted-foreground mt-1">{bot.description}</p>
+                                                                )}
+                                                            </div>
+                                                            <Button
+                                                                variant="ghost"
+                                                                size="sm"
+                                                                onClick={() => handleDeleteBot(bot.id)}
+                                                                className="text-destructive hover:text-destructive"
+                                                            >
+                                                                <Trash2 className="h-4 w-4" />
+                                                            </Button>
+                                                        </div>
+                                                        
+                                                        <div className="space-y-2">
+                                                            <Label className="text-xs text-muted-foreground">Authentication Token</Label>
+                                                            <div className="flex gap-2">
+                                                                <Input
+                                                                    value={bot.token}
+                                                                    readOnly
+                                                                    className="bg-background border-input text-foreground font-mono text-xs"
+                                                                />
+                                                                <Button
+                                                                    variant="outline"
+                                                                    size="sm"
+                                                                    onClick={() => copyToClipboard(bot.token)}
+                                                                    title="Copy token"
+                                                                >
+                                                                    <Copy className="h-4 w-4" />
+                                                                </Button>
+                                                                <Button
+                                                                    variant="outline"
+                                                                    size="sm"
+                                                                    onClick={() => handleRegenerateToken(bot.id)}
+                                                                    title="Regenerate token"
+                                                                >
+                                                                    <RefreshCw className="h-4 w-4" />
+                                                                </Button>
+                                                            </div>
+                                                            <div className="bg-muted/50 rounded p-3 text-xs font-mono space-y-2">
+                                                                <p className="text-muted-foreground">Example API Request:</p>
+                                                                <code className="block text-foreground">
+                                                                    curl -X POST http://localhost:8090/api/bot/message \<br />
+                                                                    &nbsp;&nbsp;-H "Authorization: Bearer {bot.token}" \<br />
+                                                                    &nbsp;&nbsp;-H "Content-Type: application/json" \<br />
+                                                                    &nbsp;&nbsp;-d '{"{"}"content": "Hello from bot!"{"}"}' 
+                                                                </code>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            </DialogContent>
+                        </Dialog>
+
+                        {/* Edit Message Dialog */}
+                        <Dialog open={editMessageDialogOpen} onOpenChange={setEditMessageDialogOpen}>
+                            <DialogContent className="bg-card text-card-foreground border-border">
+                                <DialogHeader>
+                                    <DialogTitle>Edit Message</DialogTitle>
+                                    <DialogDescription>
+                                        Edit your message content. Click save when you&apos;re done.
+                                    </DialogDescription>
+                                </DialogHeader>
+                                <form
+                                    onSubmit={(e) => {
+                                        e.preventDefault();
+                                        handleEditMessage();
+                                    }}
+                                >
+                                    <div className="grid gap-4">
+                                        <div className="grid gap-3">
+                                            <Label htmlFor="editMessageContent">Message Content</Label>
+                                            <Input
+                                                id="editMessageContent"
+                                                name="editMessageContent"
+                                                value={editMessageContent}
+                                                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEditMessageContent(e.target.value)}
+                                                placeholder="Enter message content"
+                                                className="bg-background border-input text-foreground"
+                                            />
+                                        </div>
+                                    </div>
+                                    <DialogFooter className="mt-6">
+                                        <DialogClose asChild>
+                                            <Button type="button" variant="outline">
+                                                Cancel
+                                            </Button>
+                                        </DialogClose>
+                                        <Button type="submit" disabled={!editMessageContent.trim()}>
+                                            Save Changes
+                                        </Button>
+                                    </DialogFooter>
+                                </form>
+                            </DialogContent>
+                        </Dialog>
+
+                        {/* Message Context Menu */}
+                        {messageContextMenu && (
+                            <div
+                                ref={messageContextMenuRef}
+                                className="fixed z-50 w-48 rounded-md border border-border bg-popover shadow-lg py-1"
+                                style={{ top: messageContextMenu.y, left: messageContextMenu.x }}
+                            >
+                                <button
+                                    onClick={() => {
+                                        if (messageContextMenu.message.nickname === nickname) {
+                                            openEditMessageDialog();
+                                        }
+                                    }}
+                                    disabled={messageContextMenu.message.nickname !== nickname}
+                                    className={`flex w-full items-center px-4 py-2 text-sm ${
+                                        messageContextMenu.message.nickname === nickname
+                                            ? 'text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer'
+                                            : 'text-muted-foreground cursor-not-allowed opacity-50'
+                                    }`}
+                                >
+                                    <Edit className="mr-2 h-4 w-4" />
+                                    Edit Message
+                                </button>
+                                <button
+                                    onClick={() => {
+                                        if (messageContextMenu.message.nickname === nickname) {
+                                            handleDeleteMessage(messageContextMenu.message);
+                                        }
+                                    }}
+                                    disabled={messageContextMenu.message.nickname !== nickname}
+                                    className={`flex w-full items-center px-4 py-2 text-sm ${
+                                        messageContextMenu.message.nickname === nickname
+                                            ? 'text-destructive hover:bg-destructive/10 cursor-pointer'
+                                            : 'text-muted-foreground cursor-not-allowed opacity-50'
+                                    }`}
+                                >
+                                    <Trash2 className="mr-2 h-4 w-4" />
+                                    Delete Message
+                                </button>
+                            </div>
+                        )}
+
+                        {/* Edit Channel Dialog */}
+                        <Dialog open={editChannelDialogOpen} onOpenChange={setEditChannelDialogOpen}>
+                            <DialogContent className="bg-card text-card-foreground border-border">
+                                <DialogHeader>
+                                    <DialogTitle>Edit Channel Settings</DialogTitle>
+                                    <DialogDescription>
+                                        Make changes to your channel here. Click save when you&apos;re done.
+                                    </DialogDescription>
+                                </DialogHeader>
+                                <form
+                                    onSubmit={(e) => {
+                                        e.preventDefault();
+                                        handleUpdateChannel();
+                                    }}
+                                >
+                                    {errorMessage && (
+                                        <div className="bg-destructive/10 border border-destructive/50 text-destructive px-4 py-3 rounded mb-4">
+                                            {errorMessage}
+                                        </div>
+                                    )}
+                                    <div className="grid gap-4">
+                                        <div className="grid gap-3">
+                                            <Label htmlFor="editChannelName">Channel Name</Label>
+                                            <div id="editChannelName" className="text-sm text-muted-foreground">
+                                                #{channels.find(c => c.id === editChannelId)?.name}
+                                            </div>
+                                        </div>
+                                        <div className="grid gap-3">
+                                            <Label htmlFor="editChannelDescription">Description</Label>
+                                            <Input
+                                                id="editChannelDescription"
+                                                name="editChannelDescription"
+                                                value={editChannelDescription}
+                                                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setEditChannelDescription(e.target.value)}
+                                                placeholder="What's this channel about?"
+                                                className="bg-background border-input text-foreground"
+                                            />
+                                        </div>
+                                        <div className="flex items-center justify-between space-x-2">
+                                            <div className="flex-1">
+                                                <Label htmlFor="editPersistMessages" className="text-sm font-medium">
+                                                    Persist Messages to Database
+                                                </Label>
+                                                <p className="text-xs text-muted-foreground mt-1">
+                                                    {editPersistMessages
+                                                        ? "Messages will be saved permanently"
+                                                        : "Messages only in JetStream (temporary)"}
+                                                </p>
+                                            </div>
+                                            <Switch
+                                                id="editPersistMessages"
+                                                checked={editPersistMessages}
+                                                onCheckedChange={setEditPersistMessages}
+                                            />
+                                        </div>
+                                    </div>
+                                    <DialogFooter className="mt-6">
+                                        <DialogClose asChild>
+                                            <Button variant="outline" type="button">Cancel</Button>
+                                        </DialogClose>
+                                        <Button type="submit">Save changes</Button>
+                                    </DialogFooter>
+                                </form>
+                            </DialogContent>
+                        </Dialog>
+
+                        {/* Context Menu */}
+                        {contextMenu && (
+                            <div
+                                ref={contextMenuRef}
+                                className="fixed z-50 w-48 rounded-md border border-border bg-popover shadow-lg py-1"
+                                style={{ top: contextMenu.y, left: contextMenu.x }}
+                            >
+                                <button
+                                    onClick={() => openEditDialog(contextMenu.channel)}
+                                    className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
+                                >
+                                    <Settings className="mr-2 h-4 w-4" />
+                                    Settings
+                                </button>
+                                <button
+                                    onClick={() => openBotDialog(contextMenu.channel)}
+                                    className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
+                                >
+                                    <Bot className="mr-2 h-4 w-4" />
+                                    Bot Management
+                                </button>
+                                <button
+                                    onClick={() => openDeleteDialog(contextMenu.channel)}
+                                    className="flex w-full items-center px-4 py-2 text-sm text-destructive hover:bg-destructive/10"
+                                >
+                                    <Trash2 className="mr-2 h-4 w-4" />
+                                    Delete Channel
+                                </button>
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto">
+                        {channels.map((channel) => {
+                            const isSelected = selectedChannel === channel.id;
+                            return (
+                                <button
+                                    key={channel.id}
+                                    onClick={() => setSelectedChannel(channel.id)}
+                                    onContextMenu={(e) => handleContextMenu(e, channel)}
+                                    className={`w-full flex items-center gap-2 px-4 py-2 text-left transition-colors ${isSelected ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground'
+                                        }`}
+                                    title={channel.persist_messages ? "Messages persisted to DB" : "Temporary messages only"}
+                                >
+                                    <Hash className="h-4 w-4" />
+                                    <div className="flex-1 flex items-center justify-between">
+                                        <span className="text-sm">{channel.name}</span>
+                                        {channel.persist_messages ? (
+                                            <Database className="h-3 w-3 text-blue-400" />
+                                        ) : (
+                                            <Zap className="h-3 w-3 text-yellow-400" />
+                                        )}
+                                    </div>
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    {/* User Info */}
+                    <div className="p-4 border-t border-sidebar-border bg-sidebar">
+                        <div className="flex items-center gap-3">
+                            <div className={`w-8 h-8 rounded-full ${getAvatarColor(nickname)} flex items-center justify-center text-white font-semibold text-xs`}>
+                                {nickname.charAt(0).toUpperCase()}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                                <div className="text-sidebar-foreground text-sm font-medium truncate">{nickname}</div>
+                                <div className="text-xs text-muted-foreground">
+                                    {connected ? "Connected" : "Disconnected"}
+                                </div>
+                            </div>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setNicknameDialogOpen(true)}
+                                className="h-8 w-8 p-0 text-muted-foreground hover:text-sidebar-foreground"
+                            >
+                                <User className="h-4 w-4" />
+                            </Button>
+                        </div>
+                    </div>
+                </div>
+
+                {/* Main Content Area */}
+                <div className="flex-1 flex flex-col bg-background">
+                    {/* Channel Header */}
+                    <div className="h-12 bg-card border-b border-border flex items-center px-4">
+                        <Hash className="h-5 w-5 text-muted-foreground mr-2" />
+                        <h2 className="text-card-foreground font-semibold">
+                            {headerTitle}
+                        </h2>
+                        {headerDescription && (
+                            <div className="ml-2 text-xs text-muted-foreground">
+                                {headerDescription}
+                            </div>
+                        )}
+                        <div className="ml-auto flex items-center gap-2 text-xs">
+                            {selectedChannelInfo && (
+                                <>
+                                    {selectedChannelInfo.persist_messages ? (
+                                        <span className="flex items-center gap-1 bg-blue-500/20 text-blue-300 px-2 py-1 rounded">
+                                            <Database className="h-3 w-3" />
+                                            Persistent
+                                        </span>
+                                    ) : (
+                                        <span className="flex items-center gap-1 bg-yellow-500/20 text-yellow-300 px-2 py-1 rounded">
+                                            <Zap className="h-3 w-3" />
+                                            Temporary
+                                        </span>
+                                    )}
+                                </>
+                            )}
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setShowServerStats(prev => !prev)}
+                                className={`h-7 px-3 text-xs font-semibold border border-transparent ${showServerStats ? 'bg-primary text-primary-foreground hover:bg-primary/90' : 'text-muted-foreground hover:text-foreground hover:bg-accent'}`}
+                                type="button"
+                            >
+                                <Activity className="h-4 w-4 mr-1" />
+                                Server Stats
+                            </Button>
+                        </div>
+                    </div>
+
+                    {/* Content */}
+                    <div className="flex-1 overflow-hidden">
+                        <div className="h-full flex">
+                            {/* Chat Area */}
+                            <div 
+                                className="flex-1 flex flex-col bg-background relative"
+                                onDragEnter={handleDragEnter}
+                                onDragLeave={handleDragLeave}
+                                onDragOver={handleDragOver}
+                                onDrop={handleDrop}
+                            >
+                                {/* Drag Overlay */}
+                                {isDragging && selectedChannel && (
+                                    <div className="absolute inset-0 z-50 bg-primary/10 border-4 border-dashed border-primary flex items-center justify-center">
+                                        <div className="text-center">
+                                            <Upload className="h-16 w-16 mx-auto mb-4 text-primary" />
+                                            <p className="text-xl font-semibold text-foreground">Drop files to upload</p>
+                                            <p className="text-sm text-muted-foreground mt-2">Release to upload files to this channel</p>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Messages */}
+                                <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                                    {!selectedChannel ? (
+                                        <div className="flex items-center justify-center h-full">
+                                            <div className="text-center text-muted-foreground">
+                                                <Hash className="h-12 w-12 mx-auto mb-2 opacity-50" />
+                                                <p>Select a channel from the left to start chatting.</p>
+                                            </div>
+                                        </div>
+                                    ) : currentMessages.length === 0 ? (
+                                        <div className="flex items-center justify-center h-full">
+                                            <div className="text-center text-muted-foreground">
+                                                <Hash className="h-12 w-12 mx-auto mb-2 opacity-50" />
+                                                <p>No messages yet. Start the conversation!</p>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        currentMessages.map((message) => (
+                                            <div 
+                                                key={message.id} 
+                                                className="flex items-start gap-3 group"
+                                                onContextMenu={(e) => handleMessageContextMenu(e, message)}
+                                            >
+                                                <div className={`w-10 h-10 rounded-full ${getAvatarColor(message.nickname)} flex items-center justify-center text-white font-semibold text-sm flex-shrink-0`}>
+                                                    {message.nickname.charAt(0).toUpperCase()}
+                                                </div>
+                                                <div className="flex-1 min-w-0">
+                                                    <div className="flex items-baseline gap-2 mb-1">
+                                                        <span className="text-foreground font-semibold text-sm">{message.nickname}</span>
+                                                        <span className="text-muted-foreground text-xs">{formatTime(message.timestamp)}</span>
+                                                        {message.edited && (
+                                                            <span className="text-xs text-muted-foreground">(edited)</span>
+                                                        )}
+                                                    </div>
+                                                    <p className="text-foreground text-sm break-words">{message.content}</p>
+                                                </div>
+                                            </div>
+                                        ))
+                                    )}
+                                    
+                                    {/* Uploading Files Indicator */}
+                                    {uploadingFiles.length > 0 && (
+                                        <div className="space-y-2">
+                                            {uploadingFiles.map((fileName) => (
+                                                <div key={fileName} className="flex items-center gap-2 text-muted-foreground text-sm">
+                                                    <FileIcon className="h-4 w-4 animate-pulse" />
+                                                    <span>Uploading {fileName}...</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                    <div ref={messagesEndRef} />
+                                </div>
+
+                                {/* Message Input */}
+                                <div className="p-4 border-t border-border">
+                                    <form onSubmit={handleSendMessage} className="flex gap-2">
+                                        <input
+                                            ref={fileInputRef}
+                                            type="file"
+                                            multiple
+                                            onChange={handleFileSelect}
+                                            className="hidden"
+                                        />
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="icon"
+                                            onClick={() => fileInputRef.current?.click()}
+                                            disabled={!connected || !nickname || !selectedChannel}
+                                            title="Upload files"
+                                        >
+                                            <Upload className="h-4 w-4" />
+                                        </Button>
+                                        <Input
+                                            type="text"
+                                            value={messageInput}
+                                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setMessageInput(e.target.value)}
+                                            placeholder={messagePlaceholder}
+                                            className="flex-1 bg-background border-input text-foreground placeholder:text-muted-foreground"
+                                            disabled={!connected || !nickname || !selectedChannel}
+                                        />
+                                        <Button type="submit" disabled={!connected || !nickname || !selectedChannel || !messageInput.trim()}>
+                                            <Send className="h-4 w-4" />
+                                        </Button>
+                                    </form>
+                                </div>
+                            </div>
+
+                            {/* Stats Sidebar */}
+                            {showServerStats && (
+                                <div className="w-80 bg-card border-l border-border p-4 overflow-y-auto">
+                                    <div className="flex items-center justify-between mb-4">
+                                        <h3 className="text-card-foreground font-semibold">Server Stats</h3>
+                                        <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                                            onClick={() => setShowServerStats(false)}
+                                        >
+                                            <X className="h-4 w-4" />
+                                        </Button>
+                                    </div>
+                                    <div className="space-y-4">
+                                        <Card className="bg-card border-border">
+                                            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                                                <CardTitle className="text-sm font-medium text-card-foreground">
+                                                    Total Messages
+                                                </CardTitle>
+                                                <MessageSquare className="h-4 w-4 text-muted-foreground" />
+                                            </CardHeader>
+                                            <CardContent>
+                                                <div className="text-2xl font-bold text-card-foreground">{totalMessages}</div>
+                                                <p className="text-xs text-muted-foreground">
+                                                    {currentMessages.length} in this channel
+                                                </p>
+                                            </CardContent>
+                                        </Card>
+
+                                        <Card className="bg-card border-border">
+                                            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                                                <CardTitle className="text-sm font-medium text-card-foreground">
+                                                    Active Users
+                                                </CardTitle>
+                                                <User className="h-4 w-4 text-muted-foreground" />
+                                            </CardHeader>
+                                            <CardContent>
+                                                <div className="text-2xl font-bold text-card-foreground">{activeUsers}</div>
+                                                <p className="text-xs text-muted-foreground">
+                                                    Unique participants
+                                                </p>
+                                            </CardContent>
+                                        </Card>
+
+                                        <Card className="bg-card border-border">
+                                            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                                                <CardTitle className="text-sm font-medium text-card-foreground">
+                                                    Connection
+                                                </CardTitle>
+                                                <Activity className="h-4 w-4 text-muted-foreground" />
+                                            </CardHeader>
+                                            <CardContent>
+                                                <div className={`text-2xl font-bold ${connected ? 'text-green-400' : 'text-red-400'}`}>
+                                                    {connected ? 'Online' : 'Offline'}
+                                                </div>
+                                                <p className="text-xs text-muted-foreground">
+                                                    NATS WebSocket
+                                                </p>
+                                            </CardContent>
+                                        </Card>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </>
+    );
+}
+
