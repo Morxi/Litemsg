@@ -58,7 +58,7 @@
   "access_key_id": "YOUR_ACCESS_KEY",
   "secret_access_key": "YOUR_SECRET_KEY",
   "use_ssl": true,
-  "path_prefix": "litemsg/"
+  "path_prefix": "NiteChat/"
 }
 ```
 
@@ -300,7 +300,7 @@ github.com/studio-b12/gowebdav           // WebDAV支持
 
 ## 总结
 
-Durable Consumer系统为LiteMsg提供了可靠的消息持久化能力，确保：
+Durable Consumer系统为NiteChat提供了可靠的消息持久化能力，确保：
 - ✅ 消息不会丢失
 - ✅ 支持服务重启后继续消费
 - ✅ 预留了S3/WebDAV归档能力

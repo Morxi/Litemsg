@@ -1,6 +1,6 @@
 #!/bin/bash
 
-echo "🚀 Starting LiteMsg..."
+echo "🚀 Starting NiteChat..."
 
 # Build frontend if needed
 if [ ! -d "frontend/dist" ] || [ "frontend/src" -nt "frontend/dist" ]; then

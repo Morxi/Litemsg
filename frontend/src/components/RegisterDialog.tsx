@@ -366,7 +366,7 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
     }
   > = {
     welcome: {
-      title: "Welcome to LiteMsg",
+      title: "Welcome to NiteChat",
       description: (
         <>
           Choose a nickname to get started.

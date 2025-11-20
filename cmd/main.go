@@ -1,3 +1,5 @@
+//go:generate bash -c "export PATH=$PATH:$HOME/go/bin && swag init -g ../internal/api/routes/auth.go --output docs"
+
 package main
 
 import (
@@ -6,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/morxi/LiteMsg/internal/api"
-	"github.com/morxi/LiteMsg/internal/bootstrap"
-	"github.com/morxi/LiteMsg/internal/nats"
+	"github.com/morxi/NiteChat/internal/api"
+	"github.com/morxi/NiteChat/internal/bootstrap"
+	"github.com/morxi/NiteChat/internal/nats"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
@@ -64,9 +66,10 @@ func main() {
 		api.RegisterRoutes(se, natsManager, orchestrator)
 
 		// Serve static files (fallback for SPA)
-		// Only handle requests that don't start with /api/ or /_ (admin)
+		// Only handle requests that don't start with /api/ or /_/
 		se.Router.GET("/{path...}", func(e *core.RequestEvent) error {
-			if strings.HasPrefix(e.Request.URL.Path, "/api/") || strings.HasPrefix(e.Request.URL.Path, "/_/") {
+			if strings.HasPrefix(e.Request.URL.Path, "/api/") || 
+			   strings.HasPrefix(e.Request.URL.Path, "/_/") {
 				return e.Next()
 			}
 			return apis.Static(os.DirFS("./frontend/dist"), false)(e)

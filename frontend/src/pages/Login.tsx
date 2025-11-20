@@ -108,7 +108,7 @@ export default function Login({ isDialog = false, onSuccess }: LoginProps) {
         return (
             <>
                 <DialogHeader>
-                    <DialogTitle>Login to LiteMsg</DialogTitle>
+                    <DialogTitle>Login to NiteChat</DialogTitle>
                     <DialogDescription>
                         Enter your credentials to unlock configuration settings.
                     </DialogDescription>
@@ -122,7 +122,7 @@ export default function Login({ isDialog = false, onSuccess }: LoginProps) {
         <div className="flex min-h-screen items-center justify-center bg-background p-4">
             <Card className="w-full max-w-md">
                 <CardHeader>
-                    <CardTitle>Login to LiteMsg</CardTitle>
+                    <CardTitle>Login to NiteChat</CardTitle>
                     <CardDescription>Enter your credentials to access the control panel.</CardDescription>
                 </CardHeader>
                 <CardContent>

@@ -1,4 +1,6 @@
 import { ChannelMemberDialog } from "@/components/ChannelMemberDialog";
+import RegisterDialog from "@/components/RegisterDialog";
+import { ThemeCustomizer } from "@/components/theme-customizer";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -20,9 +22,12 @@ import { useCryptoAuth } from "@/context/CryptoAuthContext";
 import { useNatsClient, type Channel } from "@/hooks/useNatsClient";
 import { useUserMetadata } from "@/hooks/useUserMetadata";
 import { createChannel as apiCreateChannel, deleteChannel as apiDeleteChannel, deleteMessage as apiDeleteMessage, editMessage as apiEditMessage, sendMessage as apiSendMessage, updateChannel as apiUpdateChannel, uploadFile as apiUploadFile } from "@/lib/api";
+import { getPrivateKey } from "@/lib/crypto";
 import { signChatMessage } from "@/lib/message";
-import { Activity, Bot, CheckCircle2, Copy, Database, Edit, FileIcon, Hash, LogOut, Menu, MessageSquare, Plus, RefreshCw, Send, Settings, Trash2, Upload, User, Users, X, Zap } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Activity, AlertTriangle, Bot, CheckCircle2, Copy, Database, Download, Edit, FileIcon, Hash, Key, LayoutDashboard, LogOut, Menu, MessageSquare, Plus, RefreshCw, Send, Server, Settings, Trash2, Upload, User, Users, X, Zap } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 
 interface BotConfig {
     id: string;
@@ -207,9 +212,18 @@ const renderMessageContent = (content: string) => {
 };
 
 export default function Dashboard() {
-    const { isAuthenticated, isGuest, isAdmin, nickname, isLoading, logout } = useCryptoAuth();
+    const { isAuthenticated, isGuest, isAdmin, nickname, isLoading, logout, hasLocalKeys, refreshAuth } = useCryptoAuth();
     const { connected, channels, messages, subscribeToChannel, publishMessage, refreshChannels } = useNatsClient();
     const { getUserMetadata, prefetchUsers } = useUserMetadata();
+    const location = useLocation();
+
+    // Settings & User Info State
+    const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+    const [isExportKeyOpen, setIsExportKeyOpen] = useState(false);
+    const [showPrivateKey, setShowPrivateKey] = useState(false);
+    const [copySuccess, setCopySuccess] = useState(false);
+    const showRegisterDialog = !isAuthenticated && !isGuest;
+
     const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
     const [messageInput, setMessageInput] = useState("");
     const [channelDialogOpen, setChannelDialogOpen] = useState(false);
@@ -252,6 +266,45 @@ export default function Dashboard() {
     // Member Management State
     const [memberDialogOpen, setMemberDialogOpen] = useState(false);
     const [manageMemberChannel, setManageMemberChannel] = useState<Channel | null>(null);
+
+    const navItems = [
+        { href: "/", label: "Chat", icon: LayoutDashboard },
+        { href: "/nats", label: "NATS Settings", icon: Server },
+    ];
+
+    const handleCopyPrivateKey = async () => {
+        const privateKey = getPrivateKey();
+        if (!privateKey) {
+            alert("❌ Private key not found");
+            return;
+        }
+
+        try {
+            await navigator.clipboard.writeText(privateKey);
+            setCopySuccess(true);
+            setTimeout(() => setCopySuccess(false), 2000);
+        } catch {
+            alert("❌ Failed to copy private key. Please try downloading instead.");
+        }
+    };
+
+    const handleDownloadPrivateKey = () => {
+        const privateKey = getPrivateKey();
+        if (!privateKey) {
+            alert("❌ Private key not found");
+            return;
+        }
+
+        const blob = new Blob([privateKey], { type: "text/plain" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `NiteChat-private-key-${nickname}.txt`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    };
 
     // Note: Registration is now handled by RegisterDialog in DashboardLayout
     // No redirect needed here
@@ -412,8 +465,8 @@ export default function Dashboard() {
                 newChannelName.trim(),
                 newChannelDescription.trim(),
                 persistMessages,
-                persistMessages ? undefined : maxAge,
-                persistMessages ? undefined : maxMsgs
+                !persistMessages ? maxAge : undefined,
+                !persistMessages ? maxMsgs : undefined
             );
             setNewChannelName("");
             setNewChannelDescription("");
@@ -792,10 +845,6 @@ export default function Dashboard() {
         return <div className="flex items-center justify-center h-full">Loading...</div>;
     }
 
-    if (!isAuthenticated && !isGuest) {
-        return null; // Will redirect to register
-    }
-
     return (
         <>
             <div className="flex h-full">
@@ -814,7 +863,7 @@ export default function Dashboard() {
                     ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}
                 `}>
                     {/* Channel Categories */}
-                    <div className="p-4 border-b border-sidebar-border flex items-center justify-between">
+                    <div className="h-12 border-b border-sidebar-border flex items-center justify-between px-4">
                         <h3 className="text-sidebar-foreground font-semibold text-sm uppercase tracking-wide">Channels</h3>
                         <div className="flex items-center gap-1">
                             <Dialog open={channelDialogOpen} onOpenChange={setChannelDialogOpen}>
@@ -1312,38 +1361,212 @@ export default function Dashboard() {
                         })}
                     </div>
 
-                    {/* User Info */}
-                    {nickname && (
-                        <div className="p-4 border-t border-sidebar-border bg-sidebar">
-                            <div className="flex items-center gap-3">
-                                <div className="relative">
-                                    <div className={`w-8 h-8 rounded-full ${getAvatarColor(nickname)} flex items-center justify-center text-white font-semibold text-xs`}>
-                                        {nickname.charAt(0).toUpperCase()}
-                                    </div>
-                                    {/* Online status indicator */}
-                                    <div className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-sidebar ${connected ? 'bg-green-500' : 'bg-gray-400'}`}
-                                        title={connected ? 'Online' : 'Offline'} />
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                    <div className="text-sidebar-foreground text-sm font-medium truncate flex items-center gap-1.5">
-                                        {nickname}
-                                        <UserBadge
-                                            isAdmin={isAdmin}
-                                            isVerified={isAuthenticated}
-                                            verifiedVariant="check"
-                                            size="default"
-                                        />
-                                    </div>
-                                    <div className="text-xs flex items-center gap-1.5">
-                                        <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-green-500' : 'bg-gray-400'}`} />
-                                        <span className={connected ? 'text-green-400' : 'text-muted-foreground'}>
-                                            {connected ? "Online" : "Offline"}
+                    {/* User Info - Merged from DashboardLayout */}
+                    <div className="px-2 py-2.5 border-t border-sidebar-border bg-sidebar">
+                        <Dialog open={isSettingsOpen} onOpenChange={setIsSettingsOpen}>
+                            <DialogTrigger asChild>
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground gap-2 w-full justify-start h-auto py-2 px-2"
+                                >
+                                    {nickname ? (
+                                        <div className="relative flex-shrink-0">
+                                            <div className={`w-8 h-8 rounded-full ${getAvatarColor(nickname)} flex items-center justify-center text-white font-semibold text-xs`}>
+                                                {nickname.charAt(0).toUpperCase()}
+                                            </div>
+                                            <div className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-sidebar ${connected ? 'bg-green-500' : 'bg-gray-400'}`}
+                                                title={connected ? 'Online' : 'Offline'} />
+                                        </div>
+                                    ) : (
+                                        <User className="h-8 w-8 p-1 bg-muted rounded-full" />
+                                    )}
+
+                                    <div className="flex flex-col items-start overflow-hidden flex-1 min-w-0">
+                                        <div className="flex items-center gap-1 w-full">
+                                            <span className="text-sm font-medium leading-none truncate">{nickname || "Guest"}</span>
+                                            {isAuthenticated && (
+                                                <UserBadge
+                                                    isAdmin={isAdmin} 
+                                                    isVerified={true}
+                                                    verifiedVariant="check" 
+                                                    size="sm"
+                                                />
+                                            )}
+                                        </div>
+                                        <span className="text-xs text-muted-foreground truncate w-full text-left">
+                                            {isAuthenticated ? "Secure Account" : "Guest User"}
                                         </span>
                                     </div>
+                                    <Settings className="h-4 w-4 text-muted-foreground flex-shrink-0 ml-1" />
+                                </Button>
+                            </DialogTrigger>
+                            <DialogContent className="max-w-md bg-card text-card-foreground border-border">
+                                <DialogHeader>
+                                    <DialogTitle>Settings</DialogTitle>
+                                    <DialogDescription>Manage your account and preferences</DialogDescription>
+                                </DialogHeader>
+                                <div className="space-y-4">
+                                    <div className="space-y-2">
+                                        <div className="flex items-center gap-2">
+                                            <User className="h-4 w-4 text-muted-foreground" />
+                                            <p className="text-sm font-medium">{nickname}</p>
+                                        </div>
+                                        <p className="text-xs text-muted-foreground">
+                                            {isAuthenticated
+                                                ? "🔐 Anonymous account secured by Ed25519 keys"
+                                                : "👤 Guest account (temporary session)"}
+                                        </p>
+                                    </div>
+
+                                    <nav className="space-y-2">
+                                        <h4 className="text-sm font-semibold text-foreground">Navigation</h4>
+                                        {navItems.map((item) => {
+                                            const Icon = item.icon;
+                                            const isActive = location.pathname === item.href;
+
+                                            return (
+                                                <Link
+                                                    key={item.href}
+                                                    to={item.href}
+                                                    onClick={() => setIsSettingsOpen(false)}
+                                                    className={cn(
+                                                        "flex items-center gap-3 px-3 py-2 rounded-md transition-colors text-sm",
+                                                        isActive
+                                                            ? "bg-accent text-accent-foreground font-medium"
+                                                            : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                                                    )}
+                                                >
+                                                    <Icon className="h-4 w-4" />
+                                                    {item.label}
+                                                </Link>
+                                            );
+                                        })}
+                                    </nav>
+
+                                    <div className="pt-4 border-t border-border space-y-2">
+                                        <ThemeCustomizer>
+                                            <Button
+                                                variant="outline"
+                                                className="w-full justify-start gap-2"
+                                                onClick={() => {
+                                                    setIsSettingsOpen(false);
+                                                }}
+                                            >
+                                                <Settings className="h-4 w-4" />
+                                                Theme Settings
+                                            </Button>
+                                        </ThemeCustomizer>
+
+                                        {(isAuthenticated || hasLocalKeys) && (
+                                            <Button
+                                                variant="outline"
+                                                className="w-full justify-start gap-2 text-orange-600 hover:text-orange-700 hover:bg-orange-50 dark:hover:bg-orange-950"
+                                                onClick={() => {
+                                                    setIsExportKeyOpen(true);
+                                                    setIsSettingsOpen(false);
+                                                }}
+                                            >
+                                                <Key className="h-4 w-4" />
+                                                Export Private Key
+                                            </Button>
+                                        )}
+
+                                        <Button
+                                            variant="outline"
+                                            className="w-full justify-start gap-2 text-destructive hover:text-destructive hover:bg-destructive/10"
+                                            onClick={() => {
+                                                logout();
+                                                setIsSettingsOpen(false);
+                                            }}
+                                        >
+                                            <LogOut className="h-4 w-4" />
+                                            Logout
+                                        </Button>
+                                    </div>
                                 </div>
-                            </div>
-                        </div>
-                    )}
+                            </DialogContent>
+                        </Dialog>
+
+                        {/* Export Private Key Dialog */}
+                        <Dialog open={isExportKeyOpen} onOpenChange={(open) => {
+                            setIsExportKeyOpen(open);
+                            if (!open) setShowPrivateKey(false);
+                        }}>
+                            <DialogContent className="max-w-md bg-card text-card-foreground border-border">
+                                <DialogHeader>
+                                    <DialogTitle className="flex items-center gap-2 text-orange-600 dark:text-orange-400">
+                                        <AlertTriangle className="h-5 w-5" />
+                                        Export Private Key
+                                    </DialogTitle>
+                                    <DialogDescription>
+                                        Your private key is the only way to access your account. Keep it safe.
+                                    </DialogDescription>
+                                </DialogHeader>
+
+                                <div className="space-y-4">
+                                    <div className="bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-800 rounded-lg p-4 space-y-2">
+                                        <h4 className="text-sm font-semibold text-orange-800 dark:text-orange-300 flex items-center gap-2">
+                                            <AlertTriangle className="h-4 w-4" />
+                                            Security Warning
+                                        </h4>
+                                        <ul className="text-xs text-orange-700 dark:text-orange-400 space-y-1 list-disc list-inside">
+                                            <li>Anyone with your private key can access your account</li>
+                                            <li>Store it in a secure location</li>
+                                            <li>If you lose it, you cannot recover your account</li>
+                                        </ul>
+                                    </div>
+
+                                    {showPrivateKey && (
+                                        <div className="space-y-2">
+                                            <label className="text-sm font-medium">Your Private Key</label>
+                                            <div className="bg-muted p-3 rounded-md break-all font-mono text-xs border border-border">
+                                                {getPrivateKey()}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    <div className="space-y-2">
+                                        {!showPrivateKey && (
+                                            <Button
+                                                variant="outline"
+                                                className="w-full justify-start gap-2"
+                                                onClick={() => setShowPrivateKey(true)}
+                                            >
+                                                <Key className="h-4 w-4" />
+                                                Show Private Key
+                                            </Button>
+                                        )}
+
+                                        <Button
+                                            variant="outline"
+                                            className="w-full justify-start gap-2"
+                                            onClick={handleCopyPrivateKey}
+                                        >
+                                            <Copy className="h-4 w-4" />
+                                            {copySuccess ? "✓ Copied!" : "Copy to Clipboard"}
+                                        </Button>
+
+                                        <Button
+                                            variant="outline"
+                                            className="w-full justify-start gap-2"
+                                            onClick={handleDownloadPrivateKey}
+                                        >
+                                            <Download className="h-4 w-4" />
+                                            Download as File
+                                        </Button>
+                                    </div>
+                                </div>
+                            </DialogContent>
+                        </Dialog>
+
+                        <RegisterDialog
+                            open={showRegisterDialog}
+                            onSuccess={() => {
+                                refreshAuth();
+                            }}
+                        />
+                    </div>
                 </div>
 
                 {/* Main Content Area */}
@@ -1363,7 +1586,7 @@ export default function Dashboard() {
                             {headerTitle}
                         </h2>
                         {headerDescription && (
-                            <div className="ml-2 text-xs text-muted-foreground">
+                            <div className="ml-2 text-xs text-muted-foreground pt-1">
                                 {headerDescription}
                             </div>
                         )}
@@ -1383,29 +1606,6 @@ export default function Dashboard() {
                                     )}
                                 </>
                             )}
-                            <div className="flex items-center gap-2 ml-4 border-l border-border pl-4">
-                                <User className="h-4 w-4 text-muted-foreground" />
-                                <span className="text-foreground font-medium flex items-center gap-1">
-                                    {nickname}
-                                    {isAuthenticated ? (
-                                        <UserBadge isAdmin={isAdmin} isVerified={true} verifiedVariant="shield" />
-                                    ) : (
-                                        <span title="Guest Account" className="text-muted-foreground text-xs border border-border rounded px-1">
-                                            Guest
-                                        </span>
-                                    )}
-                                </span>
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={logout}
-                                    className="h-7 text-xs"
-                                    title="Logout"
-                                >
-                                    <LogOut className="h-3 w-3 mr-1" />
-                                    Logout
-                                </Button>
-                            </div>
                             <Button
                                 variant="ghost"
                                 size="sm"

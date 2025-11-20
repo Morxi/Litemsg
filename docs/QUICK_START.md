@@ -1,4 +1,4 @@
-# 🚀 LiteMsg 快速开始
+# 🚀 NiteChat 快速开始
 
 ## 生产模式（一键启动）
 
@@ -79,7 +79,7 @@ curl -X POST http://localhost:8090/api/messages \
 ## 目录结构
 
 ```
-LiteMsg/
+NiteChat/
 ├── cmd/main.go              # Go 入口
 ├── internal/api/routes.go   # API 路由
 ├── frontend/
@@ -118,10 +118,10 @@ cd frontend && pnpm run dev
 go run cmd/main.go serve
 
 # 编译后端
-go build -o bin/litemsg cmd/main.go
+go build -o bin/NiteChat cmd/main.go
 
 # 运行编译后的程序
-./bin/litemsg serve
+./bin/NiteChat serve
 ```
 
 ---

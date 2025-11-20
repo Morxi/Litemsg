@@ -1,7 +1,7 @@
 # Message Retention and Admin Badge Features
 
 ## Overview
-This document describes two new features added to LiteMsg:
+This document describes two new features added to NiteChat:
 1. **Message Retention Settings** for non-persistent channels (NATS Stream configuration)
 2. **Admin Badge System** to identify administrator users
 

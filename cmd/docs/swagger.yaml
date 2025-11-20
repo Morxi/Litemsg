@@ -1,0 +1,20 @@
+basePath: /
+host: localhost:8090
+info:
+  contact:
+    email: support@litmsg.com
+    name: API Support
+  description: A lightweight messaging application with ed25519 signature authentication
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+  termsOfService: http://swagger.io/terms/
+  title: NiteChat API
+  version: "1.0"
+paths: {}
+securityDefinitions:
+  ApiKeyAuth:
+    in: header
+    name: X-Timestamp
+    type: apiKey
+swagger: "2.0"

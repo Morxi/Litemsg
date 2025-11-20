@@ -14,8 +14,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'mask-icon.svg'],
       manifest: {
-        name: 'LiteMsg',
-        short_name: 'LiteMsg',
+        name: 'NiteChat',
+        short_name: 'NiteChat',
         description: 'A lightweight NATS-based chat application',
         theme_color: '#ffffff',
         icons: [

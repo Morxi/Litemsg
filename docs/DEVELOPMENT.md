@@ -1,4 +1,4 @@
-# LiteMsg 开发指南
+# NiteChat 开发指南
 
 ## 🎯 快速开始
 
@@ -46,7 +46,7 @@ pnpm run dev
 ## 📁 项目结构
 
 ```
-LiteMsg/
+NiteChat/
 ├── cmd/                        # Go 应用入口
 │   └── main.go
 ├── internal/                   # Go 内部包
@@ -290,10 +290,10 @@ pnpm run build
 
 # 2. 构建后端
 cd ..
-go build -o bin/litemsg cmd/main.go
+go build -o bin/NiteChat cmd/main.go
 
 # 3. 运行
-./bin/litemsg serve
+./bin/NiteChat serve
 ```
 
 ### Docker 部署（可选）
@@ -305,7 +305,7 @@ WORKDIR /app
 COPY go.* ./
 RUN go mod download
 COPY . .
-RUN go build -o litemsg cmd/main.go
+RUN go build -o NiteChat cmd/main.go
 
 FROM node:20-alpine AS frontend-builder
 WORKDIR /app
@@ -316,10 +316,10 @@ RUN npm run build
 
 FROM alpine:latest
 WORKDIR /app
-COPY --from=backend-builder /app/litemsg .
+COPY --from=backend-builder /app/NiteChat .
 COPY --from=frontend-builder /app/dist ./frontend/dist
 EXPOSE 8090 4222 8223
-CMD ["./litemsg", "serve"]
+CMD ["./NiteChat", "serve"]
 ```
 
 ## 📚 推荐阅读

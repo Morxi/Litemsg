@@ -1,4 +1,4 @@
-# LiteMsg 聊天功能完成报告
+# NiteChat 聊天功能完成报告
 
 ## ✅ 已实现的功能
 
@@ -164,7 +164,7 @@ nc.publish('chat.general', jc.encode(message));
 ## 📁 文件结构
 
 ```
-LiteMsg/
+NiteChat/
 ├── cmd/
 │   └── main.go              # 应用入口
 ├── internal/
@@ -333,7 +333,7 @@ go run cmd/main.go serve
 
 ## 🎉 总结
 
-LiteMsg 现在是一个功能完整的实时聊天应用，具有以下特点：
+NiteChat 现在是一个功能完整的实时聊天应用，具有以下特点：
 
 - **简单易用** - 无需注册，设置昵称即可开始
 - **实时通信** - 基于 NATS，低延迟高性能

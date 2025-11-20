@@ -1,4 +1,4 @@
-# LiteMsg
+# NiteChat
 
 A lightweight messaging application written in Go.
 
@@ -23,13 +23,13 @@ go run main.go
 ### Building
 
 ```bash
-go build -o bin/litemsg main.go
+go build -o bin/NiteChat main.go
 ```
 
 ## Project Structure
 
 ```
-LiteMsg/
+NiteChat/
 ├── cmd/          # Application entrypoints
 ├── internal/     # Private application code
 ├── pkg/          # Public library code

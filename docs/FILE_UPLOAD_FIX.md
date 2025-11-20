@@ -217,7 +217,7 @@ const url = pb.files.getURL(record, record.myPrivateFile, {'token': fileToken});
 ### 1. 启动应用
 ```bash
 # 后端
-cd D:\Projects\litemsg
+cd D:\Projects\NiteChat
 go run ./cmd/server
 
 # 前端

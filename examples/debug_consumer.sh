@@ -2,7 +2,7 @@
 
 # Debug script for diagnosing guest message persistence issues
 
-echo "=== LiteMsg Consumer Diagnostics ==="
+echo "=== NiteChat Consumer Diagnostics ==="
 echo ""
 
 # Check consumer status

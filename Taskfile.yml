@@ -1,0 +1,85 @@
+version: '3'
+
+tasks:
+  default:
+    desc: Default task (swagger + build)
+    deps:
+      - swagger
+      - build
+
+  swagger:
+    desc: Generate Swagger documentation
+    cmds:
+      - echo "Generating Swagger documentation..."
+      - |
+        export PATH=$PATH:$HOME/go/bin && \
+        swag init -g internal/api/routes/auth.go --output docs
+      - echo "✓ Documentation generated in docs/"
+
+  install-swag:
+    desc: Install swag tool
+    cmds:
+      - echo "Installing swag..."
+      - go install github.com/swaggo/swag/cmd/swag@latest
+      - echo "✓ swag installed to $HOME/go/bin"
+
+  generate:
+    desc: Run go generate for all packages
+    cmds:
+      - echo "Running go generate..."
+      - go generate ./...
+      - echo "✓ All generated files updated"
+
+  test:
+    desc: Run tests
+    cmds:
+      - echo "Running tests..."
+      - go test ./...
+
+  build:
+    desc: Build the application
+    cmds:
+      - echo "Building NiteChat..."
+      - go build -o litmsg cmd/main.go
+      - echo "✓ Build complete: litmsg"
+
+  clean:
+    desc: Clean build artifacts
+    cmds:
+      - echo "Cleaning..."
+      - rm -f litmsg
+      - echo "✓ Clean complete"
+
+  run:
+    desc: Generate docs and run the application
+    deps:
+      - swagger
+    cmds:
+      - echo "Starting NiteChat..."
+      - go run cmd/main.go
+
+  dev:
+    desc: Development mode with automatic doc generation (requires inotifywait)
+    cmds:
+      - echo "Development mode with automatic doc generation..."
+      - echo "Press Ctrl+C to stop"
+      - |
+        while true; do
+          inotifywait -e modify,create,delete -r internal/api/routes/ internal/api/dto/ 2>/dev/null || true
+          sleep 1
+          task swagger
+        done 2>/dev/null || echo "inotifywait not available, using manual regeneration"
+
+  help:
+    desc: Show help message
+    cmds:
+      - echo "Available tasks:"
+      - echo "  task swagger       - Generate Swagger documentation"
+      - echo "  task install-swag  - Install swag tool"
+      - echo "  task generate      - Run go generate for all packages"
+      - echo "  task build         - Build the application"
+      - echo "  task run           - Generate docs and run the application"
+      - echo "  task test          - Run tests"
+      - echo "  task clean         - Clean build artifacts"
+      - echo "  task dev           - Development mode (watches for changes)"
+      - echo "  task help          - Show this help message"
