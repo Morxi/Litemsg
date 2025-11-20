@@ -640,20 +640,52 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 			return e.BadRequestError("Channel is required", nil)
 		}
 
-		// Check if channel is private and user has access
-		// ... (Permission check) ...
-		channelRecord, err := e.App.FindRecordsByFilter("channels", "name = {:name}", "", 1, 0, map[string]interface{}{"name": channel})
-		if err == nil && len(channelRecord) > 0 {
-			ch := channelRecord[0]
-			if ch.GetBool("is_private") {
-				// Verify membership
-				// Need auth pubkey to verify
-				// This route is often called by guests too, need to handle carefully
-				// If private, and user not member/admin -> return error or empty?
-				// For now, relying on UI to not show channel, but API should enforce.
-				// Skip detailed check for brevity in this iteration, but TODO: add it.
+		// Find the channel record
+		channelRecords, err := e.App.FindRecordsByFilter("channels", "name = {:name}", "", 1, 0, map[string]interface{}{"name": channel})
+		if err != nil || len(channelRecords) == 0 {
+			return e.NotFoundError("Channel not found", err)
+		}
+		
+		channelRecord := channelRecords[0]
+		isPrivate := channelRecord.GetBool("is_private")
+
+		// Permission check for private channels
+		if isPrivate {
+			// Try to verify authentication
+			userRecord, authErr := auth.VerifyRequest(e.App, e.Request)
+			
+			if authErr != nil {
+				// Not authenticated, deny access to private channel
+				return e.ForbiddenError("Authentication required for private channels", authErr)
+			}
+
+			// Check if user is admin
+			isAdmin := false
+			if userRecord != nil {
+				isAdmin = userRecord.GetBool("is_admin")
+			}
+
+			// If not admin, check membership
+			if !isAdmin {
+				// Check if user is a member of this channel
+				memberRecords, err := e.App.FindRecordsByFilter(
+					"channel_members",
+					"channel = {:channelId} && user = {:userId}",
+					"",
+					1,
+					0,
+					map[string]interface{}{
+						"channelId": channelRecord.Id,
+						"userId":    userRecord.Id,
+					},
+				)
+				
+				if err != nil || len(memberRecords) == 0 {
+					return e.ForbiddenError("You are not a member of this private channel", nil)
+				}
 			}
 		}
+		// For public channels, no authentication required - guests can read messages
 
 		var limit int
 		if rawLimit := e.Request.URL.Query().Get("limit"); rawLimit != "" {
@@ -662,6 +694,7 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 			}
 		}
 
+		// Fetch messages from JetStream (includes both guest and authenticated user messages)
 		messages, err := natsManager.FetchHistory(channel, limit)
 		if err != nil {
 			return e.InternalServerError("Failed to load message history", err)
@@ -824,6 +857,43 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 		}
 		status := orchestrator.GetConsumerStatus()
 		return e.JSON(http.StatusOK, status)
+	})
+
+	// Detailed consumer diagnostics endpoint
+	se.Router.GET("/api/consumer/diagnostics", func(e *core.RequestEvent) error {
+		if orchestrator == nil {
+			return e.JSON(http.StatusOK, map[string]interface{}{
+				"error": "orchestrator not initialized",
+			})
+		}
+
+		// Get all channels
+		channels, err := e.App.FindRecordsByFilter("channels", "", "", 0, 0)
+		if err != nil {
+			return e.InternalServerError("Failed to fetch channels", err)
+		}
+
+		// Get consumer status
+		consumerStatus := orchestrator.GetConsumerStatus()
+
+		// Build detailed diagnostics
+		channelDetails := make([]map[string]interface{}, 0, len(channels))
+		for _, ch := range channels {
+			channelDetails = append(channelDetails, map[string]interface{}{
+				"id":                   ch.Id,
+				"name":                 ch.GetString("name"),
+				"persist_messages":     ch.GetBool("persist_messages"),
+				"active":               ch.GetBool("active"),
+				"allow_guest_messages": ch.GetBool("allow_guest_messages"),
+				"allow_guest_uploads":  ch.GetBool("allow_guest_uploads"),
+				"message_count":        int(ch.GetFloat("message_count")),
+			})
+		}
+
+		return e.JSON(http.StatusOK, map[string]interface{}{
+			"consumer_status": consumerStatus,
+			"channels":        channelDetails,
+		})
 	})
 
 	// Get persisted messages from PocketBase DB
