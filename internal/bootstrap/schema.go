@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"log"
+	"os"
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -77,11 +78,11 @@ func EnsureCollections(app core.App) error {
 		channelCollection.Fields.Add(
 			&core.TextField{Name: "name", Required: true},
 			&core.TextField{Name: "description"},
-			&core.BoolField{Name: "persist_messages"}, // Whether to persist messages to DB
-			&core.BoolField{Name: "active"},           // Whether channel is active
-			&core.NumberField{Name: "message_count"},  // Total messages sent
-			&core.NumberField{Name: "max_age_days"},   // Max age for non-persistent channels (days)
-			&core.NumberField{Name: "max_msgs"},       // Max messages for non-persistent channels
+			&core.BoolField{Name: "persist_messages"},     // Whether to persist messages to DB
+			&core.BoolField{Name: "active"},               // Whether channel is active
+			&core.NumberField{Name: "message_count"},      // Total messages sent
+			&core.NumberField{Name: "max_age_days"},       // Max age for non-persistent channels (days)
+			&core.NumberField{Name: "max_msgs"},           // Max messages for non-persistent channels
 			&core.BoolField{Name: "allow_guest_messages"}, // Whether guests can send messages
 			&core.BoolField{Name: "allow_guest_uploads"},  // Whether guests can upload files
 			&core.BoolField{Name: "is_private"},           // Whether channel is private (not listed for guests/non-members)
@@ -528,12 +529,12 @@ func EnsureCollections(app core.App) error {
 	totalChannels, err := app.CountRecords("channels")
 	if err == nil && totalChannels == 0 {
 		defaultChannels := []struct {
-			name                string
-			description         string
-			persistMessages     bool
-			allowGuestMessages  bool
-			allowGuestUploads   bool
-			isPrivate           bool
+			name               string
+			description        string
+			persistMessages    bool
+			allowGuestMessages bool
+			allowGuestUploads  bool
+			isPrivate          bool
 		}{
 			{"general", "General discussion", true, true, true, false},
 			{"random", "Random chat", true, true, true, false},
@@ -557,6 +558,35 @@ func EnsureCollections(app core.App) error {
 			} else {
 				log.Printf("Created default channel: %s (persist: %v)", ch.name, ch.persistMessages)
 			}
+		}
+	}
+
+	// Application configuration (frontend settings)
+	configCollection, err := app.FindCollectionByNameOrId("app_config")
+	if err != nil {
+		configCollection = core.NewBaseCollection("app_config")
+		configCollection.Fields.Add(
+			&core.TextField{Name: "key", Required: true},
+			&core.TextField{Name: "value"},
+		)
+		configCollection.Indexes = []string{
+			"CREATE UNIQUE INDEX idx_app_config_key ON app_config (key)",
+		}
+
+		if err := app.Save(configCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: app_config")
+	}
+
+	if _, err := app.FindFirstRecordByData("app_config", "key", "nats_ws_url"); err != nil {
+		record := core.NewRecord(configCollection)
+		record.Set("key", "nats_ws_url")
+		record.Set("value", os.Getenv("NATS_WS_PUBLIC_URL"))
+		if err := app.Save(record); err != nil {
+			log.Printf("Failed to create default app_config entry: %v", err)
+		} else {
+			log.Println("Created default nats_ws_url app_config entry")
 		}
 	}
 

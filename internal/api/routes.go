@@ -14,6 +14,9 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 	// Register Swagger UI route
 	routes.RegisterSwaggerRoute(se)
 
+	// Frontend config route
+	routes.RegisterConfigRoutes(se)
+
 	// Register authentication routes
 	routes.RegisterAuthRoutes(se)
 

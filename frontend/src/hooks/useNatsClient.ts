@@ -25,12 +25,12 @@ export interface Channel {
 
 const HISTORY_LIMIT = 50;
 
-const resolveNatsWsUrl = (): string => {
-    const explicitUrl = import.meta.env.VITE_NATS_WS_URL;
-    if (explicitUrl) {
-        return explicitUrl;
-    }
+interface NatsConfigResponse {
+    nats_ws_url?: string;
+    nats_ws_domain?: string;
+}
 
+const computeDefaultWsUrl = (): string => {
     if (typeof window !== "undefined") {
         const protocol = window.location.protocol === "https:" ? "wss" : "ws";
         const host = window.location.hostname || "localhost";
@@ -38,8 +38,47 @@ const resolveNatsWsUrl = (): string => {
         const portSegment = port ? `:${port}` : "";
         return `${protocol}://${host}${portSegment}`;
     }
-
     return "ws://localhost:8223";
+};
+
+const normalizeWsTarget = (value?: string | null): string | null => {
+    if (!value) return null;
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (/^wss?:\/\//i.test(trimmed)) {
+        return trimmed;
+    }
+    const protocol = typeof window !== "undefined" && window.location.protocol === "https:" ? "wss" : "ws";
+    if (trimmed.startsWith("//")) {
+        return `${protocol}:${trimmed}`;
+    }
+    return `${protocol}://${trimmed}`;
+};
+
+const resolveNatsWsUrl = async (): Promise<string> => {
+    const explicitUrl = import.meta.env.VITE_NATS_WS_URL;
+    if (explicitUrl) {
+        return explicitUrl;
+    }
+
+    try {
+        const response = await fetch("/api/config");
+        if (response.ok) {
+            const data: NatsConfigResponse = await response.json();
+            const direct = normalizeWsTarget(data.nats_ws_url);
+            if (direct) {
+                return direct;
+            }
+            const domainBased = normalizeWsTarget(data.nats_ws_domain);
+            if (domainBased) {
+                return domainBased;
+            }
+        }
+    } catch (error) {
+        console.warn("Failed to load NATS config from PocketBase:", error);
+    }
+
+    return computeDefaultWsUrl();
 };
 
 export const useNatsClient = () => {
@@ -51,46 +90,63 @@ export const useNatsClient = () => {
     const codecRef = useRef(JSONCodec<Message>());
 
     useEffect(() => {
-        const connectToNats = async () => {
-            try {
-                const nc = await connect({
-                    servers: resolveNatsWsUrl(),
-                    maxReconnectAttempts: -1,
-                });
-
-                ncRef.current = nc;
-                setConnected(true);
-                console.log('Connected to NATS WebSocket');
-
-                // Fetch available channels
-                fetchChannels();
-
-                // Handle connection closed
-                (async () => {
-                    await nc.closed();
-                    setConnected(false);
-                    console.log('NATS connection closed');
-                })();
-            } catch (err) {
-                console.error('Failed to connect to NATS:', err);
-                setConnected(false);
-                // Retry connection
-                setTimeout(connectToNats, 3000);
-            }
-        };
-
-        connectToNats();
-
+        let disposed = false;
+        let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
         const subs = subscriptionsRef.current;
 
+        const startConnection = async () => {
+            const serverUrl = await resolveNatsWsUrl();
+            if (disposed) {
+                return;
+            }
+
+            const connectToNats = async () => {
+                try {
+                    const nc = await connect({
+                        servers: serverUrl,
+                        maxReconnectAttempts: -1,
+                    });
+
+                    ncRef.current = nc;
+                    setConnected(true);
+                    console.log('Connected to NATS WebSocket', serverUrl);
+
+                    // Fetch available channels
+                    fetchChannels();
+
+                    // Handle connection closed
+                    (async () => {
+                        await nc.closed();
+                        if (!disposed) {
+                            setConnected(false);
+                            console.log('NATS connection closed');
+                        }
+                    })();
+                } catch (err) {
+                    if (!disposed) {
+                        console.error('Failed to connect to NATS:', err);
+                        setConnected(false);
+                        reconnectTimer = setTimeout(connectToNats, 3000);
+                    }
+                }
+            };
+
+            connectToNats();
+        };
+
+        startConnection();
+
         return () => {
-            // Cleanup subscriptions
+            disposed = true;
+            if (reconnectTimer) {
+                clearTimeout(reconnectTimer);
+            }
+
             subs.forEach((sub) => {
                 sub.unsubscribe();
             });
             subs.clear();
 
-            // Close connection
             if (ncRef.current) {
                 ncRef.current.close();
             }
