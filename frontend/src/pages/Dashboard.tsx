@@ -1,19 +1,23 @@
 import { ChannelMemberDialog } from "@/components/ChannelMemberDialog";
+import AttachmentItem from "@/components/dashboard/AttachmentItem";
+import ChannelHeader from "@/components/dashboard/ChannelHeader";
+import ChannelList from "@/components/dashboard/ChannelList";
+import CreateChannelDialog from "@/components/dashboard/CreateChannelDialog";
+import DeleteChannelDialog from "@/components/dashboard/DeleteChannelDialog";
+import MessageInput from "@/components/dashboard/MessageInput";
+import StatsSidebar from "@/components/dashboard/StatsSidebar";
+import {
+    collectAttachments,
+    parseAttachmentPayload,
+    renderMessageContent
+} from "@/components/dashboard/utils";
 import RegisterDialog from "@/components/RegisterDialog";
 import { ThemeCustomizer } from "@/components/theme-customizer";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
-    Item,
-    ItemActions,
-    ItemContent,
-    ItemDescription,
-    ItemGroup,
-    ItemHeader,
-    ItemMedia,
-    ItemTitle,
+    ItemGroup
 } from "@/components/ui/item";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -26,9 +30,11 @@ import { createChannel as apiCreateChannel, deleteChannel as apiDeleteChannel, d
 import { getPrivateKey } from "@/lib/crypto";
 import { signChatMessage } from "@/lib/message";
 import { cn } from "@/lib/utils";
-import { Activity, AlertTriangle, Bot, CheckCircle2, Copy, Database, Download, Edit, FileIcon, Hash, Key, LayoutDashboard, LogOut, Menu, MessageSquare, Plus, RefreshCw, Send, Server, Settings, Trash2, Upload, User, Users, Volume2, X, Zap } from "lucide-react";
+import { AlertTriangle, Bot, CheckCircle2, Copy, Download, Edit, FileIcon, Hash, Key, LayoutDashboard, LogOut, MessageSquare, Plus, RefreshCw, Server, Settings, Trash2, Upload, User, Users, Volume2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
+
+import type { AttachmentMeta, AttachmentPayload, BotConfig, Message } from "@/components/dashboard/types";
 
 interface BotConfig {
     id: string;
@@ -63,33 +69,8 @@ interface AttachmentPayload {
     attachments?: AttachmentMeta[];
 }
 
-const parseAttachmentPayload = (content: string): AttachmentPayload | null => {
-    try {
-        const data = JSON.parse(content);
-        if (typeof data === "object" && data !== null) {
-            return data as AttachmentPayload;
-        }
-    } catch {
-        // Ignore parsing errors for non-JSON messages
-    }
-    return null;
-};
 
-const collectAttachments = (payload: AttachmentPayload | null): AttachmentMeta[] => {
-    if (!payload) return [];
-    const list: AttachmentMeta[] = [];
-    if (payload.attachment) {
-        list.push(payload.attachment);
-    }
-    if (Array.isArray(payload.attachments)) {
-        payload.attachments.forEach((attachment) => {
-            if (attachment) {
-                list.push(attachment);
-            }
-        });
-    }
-    return list.filter((attachment) => attachment.url);
-};
+
 
 const formatFileSize = (size?: number) => {
     if (size === undefined || size === null) return "";
@@ -119,98 +100,6 @@ const getAttachmentName = (attachment: AttachmentMeta) => {
     return attachment.originalName ?? attachment.filename ?? "Attachment";
 };
 
-const AttachmentItem = ({ attachment }: { attachment: AttachmentMeta }) => {
-    const name = getAttachmentName(attachment);
-    const sizeLabel = formatFileSize(attachment.size);
-    const isImage = isImageAttachment(attachment);
-    const downloadUrl = attachment.url ?? "#";
-    const extension = getFileExtension(name);
-
-    return (
-        <Item variant="outline" className="flex w-full flex-col gap-3 border-border bg-background/70 p-4">
-            {isImage ? (
-                <div className="w-full overflow-hidden rounded-md border border-border bg-muted">
-                    <img
-                        src={downloadUrl}
-                        alt={name}
-                        className="h-48 w-full object-cover"
-                        loading="lazy"
-                    />
-                </div>
-            ) : (
-                <ItemMedia
-                    variant="icon"
-                    className="size-12 rounded-md border border-dashed border-border bg-muted text-xs font-semibold uppercase"
-                >
-                    {extension || "FILE"}
-                </ItemMedia>
-            )}
-            <ItemContent className="w-full">
-                <ItemHeader>
-                    <ItemTitle className="flex-1 truncate">{name}</ItemTitle>
-                    {sizeLabel && <span className="text-xs text-muted-foreground">{sizeLabel}</span>}
-                </ItemHeader>
-                {attachment.mimeType && (
-                    <ItemDescription>{attachment.mimeType}</ItemDescription>
-                )}
-            </ItemContent>
-            <ItemActions className="w-full justify-end gap-2">
-                <Button
-                    size="sm"
-                    variant="secondary"
-                    asChild
-                >
-                    <a href={downloadUrl} target="_blank" rel="noopener noreferrer" download={name}>
-                        下载
-                    </a>
-                </Button>
-                {isImage && (
-                    <Button
-                        size="sm"
-                        variant="outline"
-                        asChild
-                    >
-                        <a href={downloadUrl} target="_blank" rel="noopener noreferrer">
-                            预览
-                        </a>
-                    </Button>
-                )}
-            </ItemActions>
-        </Item>
-    );
-};
-
-// Helper function to render message content with clickable links
-const renderMessageContent = (content: string) => {
-    // URL regex pattern
-    const urlPattern = /(https?:\/\/[^\s]+|\/api\/files\/[^\s]+)/g;
-    const parts = content.split(urlPattern);
-
-    return parts.map((part, index) => {
-        // Check if this part is a URL
-        if (part.match(urlPattern)) {
-            return (
-                <a
-                    key={index}
-                    href={part}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-blue-500 hover:text-blue-600 underline break-all"
-                    onClick={(e) => e.stopPropagation()} // Prevent triggering parent click events
-                >
-                    {part}
-                </a>
-            );
-        }
-        // Regular text - preserve line breaks
-        return part.split('\n').map((line, lineIndex, array) => (
-            <span key={`${index}-${lineIndex}`}>
-                {line}
-                {lineIndex < array.length - 1 && <br />}
-            </span>
-        ));
-    });
-};
 
 export default function Dashboard() {
     const { isAuthenticated, isGuest, isAdmin, nickname, userId, isLoading, logout, hasLocalKeys, refreshAuth } = useCryptoAuth();
@@ -879,137 +768,24 @@ export default function Dashboard() {
                         <h3 className="text-sidebar-foreground font-semibold text-sm uppercase tracking-wide">Channels</h3>
                         <div className="flex items-center gap-1">
                             {isAdmin && (
-                                <Dialog open={channelDialogOpen} onOpenChange={setChannelDialogOpen}>
-                                    <DialogTrigger asChild>
-                                        <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-muted-foreground hover:text-sidebar-foreground">
-                                            <Plus className="h-4 w-4" />
-                                        </Button>
-                                    </DialogTrigger>
-                                    <DialogContent className="bg-card text-card-foreground border-border sm:max-w-[425px]">
-                                        <form
-                                            onSubmit={(e: React.FormEvent<HTMLFormElement>) => {
-                                                e.preventDefault();
-                                                handleCreateChannel();
-                                            }}
-                                        >
-                                            <DialogHeader>
-                                                <DialogTitle>Create New Channel</DialogTitle>
-                                                <DialogDescription>
-                                                    Make changes to your channel here. Click create when you&apos;re done.
-                                                </DialogDescription>
-                                            </DialogHeader>
-
-
-                                            <div className="grid gap-4">
-                                                {errorMessage && (
-                                                    <div className="bg-destructive/10 border border-destructive/50 text-destructive px-4 py-3 rounded">
-                                                        {errorMessage}
-                                                    </div>
-                                                )}
-                                                <div className="grid gap-3">
-                                                    <Label htmlFor="channelName">Channel Name</Label>
-                                                <Input
-                                                    id="channelName"
-                                                    name="channelName"
-                                                    value={newChannelName}
-                                                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                                                        setNewChannelName(e.target.value);
-                                                        setErrorMessage("");
-                                                    }}
-                                                    placeholder="e.g., dev-team"
-                                                    className="bg-background border-input text-foreground"
-                                                />
-                                            </div>
-                                            <div className="grid gap-3">
-                                                <Label htmlFor="channelDescription">Description (optional)</Label>
-                                                <Input
-                                                    id="channelDescription"
-                                                    name="channelDescription"
-                                                    value={newChannelDescription}
-                                                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                                                        setNewChannelDescription(e.target.value)
-                                                    }
-                                                    placeholder="What's this channel about?"
-                                                    className="bg-background border-input text-foreground"
-                                                />
-                                            </div>
-                                            <div className="flex items-center justify-between space-x-2">
-                                                <div className="flex-1">
-                                                    <Label htmlFor="persistMessages" className="text-sm font-medium">
-                                                        Persist Messages to Database
-                                                    </Label>
-                                                    <p className="text-xs text-muted-foreground mt-1">
-                                                        {persistMessages
-                                                            ? "Messages will be saved permanently"
-                                                            : "Messages only in JetStream (temporary)"}
-                                                    </p>
-                                                </div>
-                                                <Switch
-                                                    id="persistMessages"
-                                                    checked={persistMessages}
-                                                    onCheckedChange={setPersistMessages}
-                                                />
-                                            </div>
-
-                                            {/* Retention Settings for Non-Persistent Channels */}
-                                            {!persistMessages && (
-                                                <>
-                                                    <div className="grid gap-3 pt-2 border-t border-border">
-                                                        <Label htmlFor="maxAge" className="text-sm font-medium">
-                                                            Message Retention Time (days)
-                                                        </Label>
-                                                        <Input
-                                                            id="maxAge"
-                                                            name="maxAge"
-                                                            type="number"
-                                                            min="1"
-                                                            max="365"
-                                                            value={maxAge}
-                                                            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                                                                setMaxAge(parseInt(e.target.value) || 7)
-                                                            }
-                                                            placeholder="7"
-                                                            className="bg-background border-input text-foreground"
-                                                        />
-                                                        <p className="text-xs text-muted-foreground -mt-2">
-                                                            Messages older than this will be automatically deleted
-                                                        </p>
-                                                    </div>
-                                                    <div className="grid gap-3">
-                                                        <Label htmlFor="maxMsgs" className="text-sm font-medium">
-                                                            Maximum Messages
-                                                        </Label>
-                                                        <Input
-                                                            id="maxMsgs"
-                                                            name="maxMsgs"
-                                                            type="number"
-                                                            min="10"
-                                                            max="1000000"
-                                                            value={maxMsgs}
-                                                            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                                                                setMaxMsgs(parseInt(e.target.value) || 1000)
-                                                            }
-                                                            placeholder="1000"
-                                                            className="bg-background border-input text-foreground"
-                                                        />
-                                                        <p className="text-xs text-muted-foreground -mt-2">
-                                                            Maximum number of messages to retain in the stream
-                                                        </p>
-                                                    </div>
-                                                </>
-                                            )}
-                                        </div>
-                                            <DialogFooter className="mt-4">
-                                        <DialogClose asChild>
-                                            <Button type="button" variant="outline">
-                                                Cancel
-                                            </Button>
-                                        </DialogClose>
-                                        <Button type="submit">Create Channel</Button>
-                                    </DialogFooter>
-                                        </form>
-                                </DialogContent>
-                            </Dialog>
+                                <CreateChannelDialog
+                                    open={channelDialogOpen}
+                                    onOpenChange={setChannelDialogOpen}
+                                    newChannelName={newChannelName}
+                                    setNewChannelName={setNewChannelName}
+                                    newChannelDescription={newChannelDescription}
+                                    setNewChannelDescription={setNewChannelDescription}
+                                    persistMessages={persistMessages}
+                                    setPersistMessages={setPersistMessages}
+                                    maxAge={maxAge}
+                                    setMaxAge={setMaxAge}
+                                    maxMsgs={maxMsgs}
+                                    setMaxMsgs={setMaxMsgs}
+                                    errorMessage={errorMessage}
+                                    setErrorMessage={setErrorMessage}
+                                    onCreateChannel={handleCreateChannel}
+                                    isAdmin={isAdmin}
+                                />
                             )}
 
                             <Button
@@ -1023,39 +799,16 @@ export default function Dashboard() {
                         </div>
 
                         {/* Delete Channel Confirmation Dialog */}
-                        <Dialog open={deleteChannelDialogOpen} onOpenChange={setDeleteChannelDialogOpen}>
-                            <DialogContent className="bg-card text-card-foreground border-border">
-                                <DialogHeader>
-                                    <DialogTitle>Delete Channel</DialogTitle>
-                                </DialogHeader>
-                                <div className="space-y-4">
-                                    <p className="text-muted-foreground">
-                                        Are you sure you want to delete the channel <span className="font-semibold text-foreground">#{channelToDelete?.name}</span>?
-                                    </p>
-                                    <p className="text-sm text-muted-foreground">
-                                        This will deactivate the channel. All existing messages will be preserved, but users won't be able to access this channel anymore.
-                                    </p>
-                                    <div className="flex gap-2 justify-end">
-                                        <Button
-                                            variant="outline"
-                                            onClick={() => {
-                                                setDeleteChannelDialogOpen(false);
-                                                setChannelToDelete(null);
-                                            }}
-                                            className="border-border text-muted-foreground hover:bg-accent"
-                                        >
-                                            Cancel
-                                        </Button>
-                                        <Button
-                                            onClick={handleDeleteChannel}
-                                            variant="destructive"
-                                        >
-                                            Delete Channel
-                                        </Button>
-                                    </div>
-                                </div>
-                            </DialogContent>
-                        </Dialog>
+                        <DeleteChannelDialog
+                            open={deleteChannelDialogOpen}
+                            onOpenChange={setDeleteChannelDialogOpen}
+                            channelToDelete={channelToDelete}
+                            onDeleteChannel={handleDeleteChannel}
+                            onCancel={() => {
+                                setDeleteChannelDialogOpen(false);
+                                setChannelToDelete(null);
+                            }}
+                        />
 
                         {/* Channel Member Dialog */}
                         <ChannelMemberDialog
@@ -1340,45 +1093,18 @@ export default function Dashboard() {
                         </Dialog>
                     </div>
 
-                    <div className="flex-1 overflow-y-auto">
-                        {channels.map((channel) => {
-                            const isSelected = selectedChannel === channel.id;
-                            const unreadCount = unreadCounts.get(channel.id) || 0;
-                            return (
-                                <button
-                                    key={channel.id}
-                                    onClick={() => {
-                                        setSelectedChannel(channel.id);
-                                        setMobileMenuOpen(false);
-                                    }}
-                                    onContextMenu={(e) => handleContextMenu(e, channel)}
-                                    className={`w-full flex items-center gap-2 px-4 py-2 text-left transition-colors ${isSelected ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground'
-                                        }`}
-                                    title={channel.persist_messages ? "Messages persisted to DB" : "Temporary messages only"}
-                                >
-                                    <Hash className="h-4 w-4" />
-                                    <div className="flex-1 flex items-center justify-between gap-2">
-                                        <span className="text-sm truncate flex-1">{channel.name}</span>
-                                        <div className="flex items-center gap-1">
-                                            {isSubscribedTo(channel.id) && (
-                                                <Volume2 className="h-3 w-3 text-green-500" />
-                                            )}
-                                            {unreadCount > 0 && (
-                                                <span className="bg-red-500 text-white text-xs px-1.5 py-0.5 rounded-full min-w-[20px] text-center">
-                                                    {unreadCount > 99 ? '99+' : unreadCount}
-                                                </span>
-                                            )}
-                                            {channel.persist_messages ? (
-                                                <Database className="h-3 w-3 text-blue-400" />
-                                            ) : (
-                                                <Zap className="h-3 w-3 text-yellow-400" />
-                                            )}
-                                        </div>
-                                    </div>
-                                </button>
-                            );
-                        })}
-                    </div>
+
+                    <ChannelList
+                        channels={channels}
+                        selectedChannel={selectedChannel}
+                        onSelectChannel={(channelId) => setSelectedChannel(channelId)}
+                        onContextMenu={handleContextMenu}
+                        onMobileMenuClose={() => setMobileMenuOpen(false)}
+                        unreadCounts={unreadCounts}
+                        isSubscribedTo={isSubscribedTo}
+                    />
+
+
 
                     {/* User Info - Merged from DashboardLayout */}
                     <div className="px-2 py-2.5 border-t border-sidebar-border bg-sidebar">
@@ -1628,52 +1354,14 @@ export default function Dashboard() {
                 {/* Main Content Area */}
                 <div className="flex-1 flex flex-col bg-background min-w-0">
                     {/* Channel Header */}
-                    <div className="h-12 bg-card border-b border-border flex items-center px-4">
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            className="md:hidden mr-2 -ml-2 text-muted-foreground"
-                            onClick={() => setMobileMenuOpen(true)}
-                        >
-                            <Menu className="h-5 w-5" />
-                        </Button>
-                        <Hash className="h-5 w-5 text-muted-foreground mr-2" />
-                        <h2 className="text-card-foreground font-semibold">
-                            {headerTitle}
-                        </h2>
-                        {headerDescription && (
-                            <div className="ml-2 text-xs text-muted-foreground pt-1">
-                                {headerDescription}
-                            </div>
-                        )}
-                        <div className="ml-auto flex items-center gap-2 text-xs">
-                            {selectedChannelInfo && (
-                                <>
-                                    {selectedChannelInfo.persist_messages ? (
-                                        <span className="flex items-center gap-1 bg-blue-500/20 text-blue-300 px-2 py-1 rounded">
-                                            <Database className="h-3 w-3" />
-                                            Persistent
-                                        </span>
-                                    ) : (
-                                        <span className="flex items-center gap-1 bg-yellow-500/20 text-yellow-300 px-2 py-1 rounded">
-                                            <Zap className="h-3 w-3" />
-                                            Temporary
-                                        </span>
-                                    )}
-                                </>
-                            )}
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setShowServerStats(prev => !prev)}
-                                className={`h-7 px-3 text-xs font-semibold border border-transparent ${showServerStats ? 'bg-primary text-primary-foreground hover:bg-primary/90' : 'text-muted-foreground hover:text-foreground hover:bg-accent'}`}
-                                type="button"
-                            >
-                                <Activity className="h-4 w-4 mr-1" />
-                                Server Stats
-                            </Button>
-                        </div>
-                    </div>
+                    <ChannelHeader
+                        onMobileMenuClick={() => setMobileMenuOpen(true)}
+                        title={headerTitle}
+                        description={headerDescription}
+                        selectedChannelInfo={selectedChannelInfo}
+                        showServerStats={showServerStats}
+                        onToggleServerStats={() => setShowServerStats(prev => !prev)}
+                    />
 
                     {/* Content */}
                     <div className="flex-1 overflow-hidden">
@@ -1801,109 +1489,30 @@ export default function Dashboard() {
                                 </div>
 
                                 {/* Message Input */}
-                                <div className="p-4 border-t border-border">
-                                    <form onSubmit={handleSendMessage} className="flex gap-2">
-                                        {/* File upload */}
-                                        {(isAuthenticated || selectedChannelInfo?.allow_guest_uploads) && (
-                                            <>
-                                                <input
-                                                    ref={fileInputRef}
-                                                    type="file"
-                                                    multiple
-                                                    onChange={handleFileSelect}
-                                                    className="hidden"
-                                                />
-                                                <Button
-                                                    type="button"
-                                                    variant="outline"
-                                                    size="icon"
-                                                    onClick={() => fileInputRef.current?.click()}
-                                                    disabled={!connected || !nickname || !selectedChannel}
-                                                    title="Upload files"
-                                                >
-                                                    <Upload className="h-4 w-4" />
-                                                </Button>
-                                            </>
-                                        )}
-                                        <Input
-                                            type="text"
-                                            value={messageInput}
-                                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setMessageInput(e.target.value)}
-                                            placeholder={messagePlaceholder}
-                                            className="flex-1 bg-background border-input text-foreground placeholder:text-muted-foreground"
-                                            disabled={!connected || !nickname || !selectedChannel}
-                                        />
-                                        <Button type="submit" disabled={!connected || !nickname || !selectedChannel || !messageInput.trim()}>
-                                            <Send className="h-4 w-4" />
-                                        </Button>
-                                    </form>
-                                </div>
+                                <MessageInput
+                                    fileInputRef={fileInputRef}
+                                    onFileSelect={handleFileSelect}
+                                    onSendMessage={handleSendMessage}
+                                    messageInput={messageInput}
+                                    onMessageInputChange={setMessageInput}
+                                    placeholder={messagePlaceholder}
+                                    isAuthenticated={isAuthenticated}
+                                    selectedChannelInfo={selectedChannelInfo}
+                                    connected={connected}
+                                    nickname={nickname}
+                                    selectedChannel={selectedChannel}
+                                />
                             </div>
 
                             {/* Stats Sidebar */}
-                            {showServerStats && (
-                                <div className="w-80 bg-card border-l border-border p-4 overflow-y-auto">
-                                    <div className="flex items-center justify-between mb-4">
-                                        <h3 className="text-card-foreground font-semibold">Server Stats</h3>
-                                        <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                                            onClick={() => setShowServerStats(false)}
-                                        >
-                                            <X className="h-4 w-4" />
-                                        </Button>
-                                    </div>
-                                    <div className="space-y-4">
-                                        <Card className="bg-card border-border">
-                                            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                                                <CardTitle className="text-sm font-medium text-card-foreground">
-                                                    Total Messages
-                                                </CardTitle>
-                                                <MessageSquare className="h-4 w-4 text-muted-foreground" />
-                                            </CardHeader>
-                                            <CardContent>
-                                                <div className="text-2xl font-bold text-card-foreground">{totalMessages}</div>
-                                                <p className="text-xs text-muted-foreground">
-                                                    {currentMessages.length} in this channel
-                                                </p>
-                                            </CardContent>
-                                        </Card>
-
-                                        <Card className="bg-card border-border">
-                                            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                                                <CardTitle className="text-sm font-medium text-card-foreground">
-                                                    Active Users
-                                                </CardTitle>
-                                                <User className="h-4 w-4 text-muted-foreground" />
-                                            </CardHeader>
-                                            <CardContent>
-                                                <div className="text-2xl font-bold text-card-foreground">{activeUsers}</div>
-                                                <p className="text-xs text-muted-foreground">
-                                                    Unique participants
-                                                </p>
-                                            </CardContent>
-                                        </Card>
-
-                                        <Card className="bg-card border-border">
-                                            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                                                <CardTitle className="text-sm font-medium text-card-foreground">
-                                                    Connection
-                                                </CardTitle>
-                                                <Activity className="h-4 w-4 text-muted-foreground" />
-                                            </CardHeader>
-                                            <CardContent>
-                                                <div className={`text-2xl font-bold ${connected ? 'text-green-400' : 'text-red-400'}`}>
-                                                    {connected ? 'Online' : 'Offline'}
-                                                </div>
-                                                <p className="text-xs text-muted-foreground">
-                                                    NATS WebSocket
-                                                </p>
-                                            </CardContent>
-                                        </Card>
-                                    </div>
-                                </div>
-                            )}
+                            <StatsSidebar
+                                open={showServerStats}
+                                onClose={() => setShowServerStats(false)}
+                                totalMessages={totalMessages}
+                                currentChannelMessages={currentMessages.length}
+                                activeUsers={activeUsers}
+                                connected={connected}
+                            />
                         </div>
                     </div>
                 </div>

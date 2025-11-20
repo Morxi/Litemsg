@@ -1,0 +1,333 @@
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
+import { UserBadge } from "@/components/UserBadge";
+import { ThemeCustomizer } from "@/components/theme-customizer";
+import { AlertTriangle, Copy, Download, Key, LayoutDashboard, LogOut, MessageSquare, Server, Settings, User } from "lucide-react";
+import { Link } from "react-router-dom";
+import { cn } from "@/lib/utils";
+import type { Channel } from "@/hooks/useNatsClient";
+import { ChannelMemberDialog } from "@/components/ChannelMemberDialog";
+import RegisterDialog from "@/components/RegisterDialog";
+
+interface SidebarFooterProps {
+    isSettingsOpen: boolean;
+    setIsSettingsOpen: (open: boolean) => void;
+    isExportKeyOpen: boolean;
+    setIsExportKeyOpen: (open: boolean) => void;
+    showPrivateKey: boolean;
+    setShowPrivateKey: (show: boolean) => void;
+    copySuccess: boolean;
+    showRegisterDialog: boolean;
+    nickname?: string;
+    isAuthenticated: boolean;
+    isAdmin: boolean;
+    userId?: string;
+    hasLocalKeys: boolean;
+    connected: boolean;
+    selectedChannel?: string | null;
+    selectedChannelInfo?: Channel | null;
+    isPushSupported: boolean;
+    isSubscribedTo: (channelId: string) => boolean;
+    subscribePush: (channelId: string) => void;
+    unsubscribePush: (channelId: string) => void;
+    isPushLoading: boolean;
+    location: any;
+    refreshAuth: () => void;
+    logout: () => void;
+    getPrivateKey: () => string | null;
+    handleCopyPrivateKey: () => Promise<void>;
+    handleDownloadPrivateKey: () => void;
+    navItems: { href: string; label: string; icon: any }[];
+}
+
+export default function SidebarFooter({
+    isSettingsOpen,
+    setIsSettingsOpen,
+    isExportKeyOpen,
+    setIsExportKeyOpen,
+    showPrivateKey,
+    setShowPrivateKey,
+    copySuccess,
+    showRegisterDialog,
+    nickname,
+    isAuthenticated,
+    isAdmin,
+    userId,
+    hasLocalKeys,
+    connected,
+    selectedChannel,
+    selectedChannelInfo,
+    isPushSupported,
+    isSubscribedTo,
+    subscribePush,
+    unsubscribePush,
+    isPushLoading,
+    location,
+    refreshAuth,
+    logout,
+    getPrivateKey,
+    handleCopyPrivateKey,
+    handleDownloadPrivateKey,
+    navItems
+}: SidebarFooterProps) {
+    const getAvatarColor = (name: string) => {
+        const colors = [
+            "bg-blue-500",
+            "bg-green-500",
+            "bg-purple-500",
+            "bg-orange-500",
+            "bg-pink-500",
+            "bg-indigo-500",
+            "bg-yellow-500",
+            "bg-red-500",
+        ];
+        const index = name.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0) % colors.length;
+        return colors[index];
+    };
+
+    return (
+        <div className="px-2 py-2.5 border-t border-sidebar-border bg-sidebar">
+            <Dialog open={isSettingsOpen} onOpenChange={setIsSettingsOpen}>
+                <DialogTrigger asChild>
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground gap-2 w-full justify-start h-auto py-2 px-2"
+                    >
+                        {nickname ? (
+                            <div className="relative flex-shrink-0">
+                                <div className={`w-8 h-8 rounded-full ${getAvatarColor(nickname!)} flex items-center justify-center text-white font-semibold text-xs`}>
+                                    {nickname.charAt(0).toUpperCase()}
+                                </div>
+                                <div className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-sidebar ${connected ? 'bg-green-500' : 'bg-gray-400'}`}
+                                    title={connected ? 'Online' : 'Offline'} />
+                            </div>
+                        ) : (
+                            <User className="h-8 w-8 p-1 bg-muted rounded-full" />
+                        )}
+
+                        <div className="flex flex-col items-start overflow-hidden flex-1 min-w-0">
+                            <div className="flex items-center gap-1 w-full">
+                                <span className="text-sm font-medium leading-none truncate">{nickname || "Guest"}</span>
+                                {isAuthenticated && (
+                                    <UserBadge
+                                        isAdmin={isAdmin}
+                                        isVerified={true}
+                                        verifiedVariant="check"
+                                        size="sm"
+                                    />
+                                )}
+                            </div>
+                            <span className="text-xs text-muted-foreground truncate w-full text-left">
+                                {isAuthenticated ? "Secure Account" : "Guest User"}
+                            </span>
+                        </div>
+                        <Settings className="h-4 w-4 text-muted-foreground flex-shrink-0 ml-1" />
+                    </Button>
+                </DialogTrigger>
+                <DialogContent className="max-w-md bg-card text-card-foreground border-border">
+                    <DialogHeader>
+                        <DialogTitle>Settings</DialogTitle>
+                        <DialogDescription>Manage your account and preferences</DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-4">
+                        <div className="space-y-2">
+                            <div className="flex items-center gap-2">
+                                <User className="h-4 w-4 text-muted-foreground" />
+                                <div>
+                                    <p className="text-sm font-medium">{nickname}</p>
+                                    {isAuthenticated && (
+                                        <p className="text-xs text-muted-foreground font-mono mt-0.5">
+                                            UID: {userId}
+                                        </p>
+                                    )}
+                                </div>
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                                {isAuthenticated
+                                    ? "🔐 Anonymous account secured by Ed25519 keys"
+                                    : "👤 Guest account (temporary session)"}
+                            </p>
+                        </div>
+
+                        <nav className="space-y-2">
+                            <h4 className="text-sm font-semibold text-foreground">Navigation</h4>
+                            {navItems.map((item) => {
+                                const Icon = item.icon;
+                                const isActive = location.pathname === item.href;
+
+                                return (
+                                    <Link
+                                        key={item.href}
+                                        to={item.href}
+                                        onClick={() => setIsSettingsOpen(false)}
+                                        className={cn(
+                                            "flex items-center gap-3 px-3 py-2 rounded-md transition-colors text-sm",
+                                            isActive
+                                                ? "bg-accent text-accent-foreground font-medium"
+                                                : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                                        )}
+                                    >
+                                        <Icon className="h-4 w-4" />
+                                        {item.label}
+                                    </Link>
+                                );
+                            })}
+                        </nav>
+
+                        <div className="pt-4 border-t border-border space-y-2">
+                            {/* Push Notification Toggle */}
+                            {isPushSupported && selectedChannel && (
+                                <div className="flex items-center justify-between px-3 py-2 rounded-md border border-border bg-muted/30">
+                                    <div className="flex items-center gap-2">
+                                        <div className="bg-blue-500/10 p-1.5 rounded-md">
+                                            <MessageSquare className="h-4 w-4 text-blue-500" />
+                                        </div>
+                                        <div className="flex flex-col">
+                                            <span className="text-sm font-medium">Notifications</span>
+                                            <span className="text-xs text-muted-foreground">
+                                                Push for #{selectedChannelInfo?.name || "channel"}
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <Switch
+                                        checked={selectedChannelInfo ? isSubscribedTo(selectedChannelInfo.id) : false}
+                                        onCheckedChange={(checked) => {
+                                            if (selectedChannelInfo) {
+                                                if (checked) {
+                                                    subscribePush(selectedChannelInfo.id);
+                                                } else {
+                                                    unsubscribePush(selectedChannelInfo.id);
+                                                }
+                                            }
+                                        }}
+                                        disabled={isPushLoading || !selectedChannelInfo}
+                                    />
+                                </div>
+                            )}
+
+                            <ThemeCustomizer>
+                                <Button
+                                    variant="outline"
+                                    className="w-full justify-start gap-2"
+                                    onClick={() => {
+                                        setIsSettingsOpen(false);
+                                    }}
+                                >
+                                    <Settings className="h-4 w-4" />
+                                    Theme Settings
+                                </Button>
+                            </ThemeCustomizer>
+
+                            {(isAuthenticated || hasLocalKeys) && (
+                                <Button
+                                    variant="outline"
+                                    className="w-full justify-start gap-2 text-orange-600 hover:text-orange-700 hover:bg-orange-50 dark:hover:bg-orange-950"
+                                    onClick={() => {
+                                        setIsExportKeyOpen(true);
+                                        setIsSettingsOpen(false);
+                                    }}
+                                >
+                                    <Key className="h-4 w-4" />
+                                    Export Private Key
+                                </Button>
+                            )}
+
+                            <Button
+                                variant="outline"
+                                className="w-full justify-start gap-2 text-destructive hover:text-destructive hover:bg-destructive/10"
+                                onClick={() => {
+                                    logout();
+                                    setIsSettingsOpen(false);
+                                }}
+                            >
+                                <LogOut className="h-4 w-4" />
+                                Logout
+                            </Button>
+                        </div>
+                    </div>
+                </DialogContent>
+            </Dialog>
+
+            {/* Export Private Key Dialog */}
+            <Dialog open={isExportKeyOpen} onOpenChange={(open) => {
+                setIsExportKeyOpen(open);
+                if (!open) setShowPrivateKey(false);
+            }}>
+                <DialogContent className="max-w-md bg-card text-card-foreground border-border">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2 text-orange-600 dark:text-orange-400">
+                            <AlertTriangle className="h-5 w-5" />
+                            Export Private Key
+                        </DialogTitle>
+                        <DialogDescription>
+                            Your private key is the only way to access your account. Keep it safe.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="space-y-4">
+                        <div className="bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-800 rounded-lg p-4 space-y-2">
+                            <h4 className="text-sm font-semibold text-orange-800 dark:text-orange-300 flex items-center gap-2">
+                                <AlertTriangle className="h-4 w-4" />
+                                Security Warning
+                            </h4>
+                            <ul className="text-xs text-orange-700 dark:text-orange-400 space-y-1 list-disc list-inside">
+                                <li>Anyone with your private key can access your account</li>
+                                <li>Store it in a secure location</li>
+                                <li>If you lose it, you cannot recover your account</li>
+                            </ul>
+                        </div>
+
+                        {showPrivateKey && (
+                            <div className="space-y-2">
+                                <label className="text-sm font-medium">Your Private Key</label>
+                                <div className="bg-muted p-2 rounded text-xs font-mono break-all">
+                                    {getPrivateKey()}
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="space-y-2">
+                            {!showPrivateKey && (
+                                <Button
+                                    variant="outline"
+                                    className="w-full justify-start gap-2"
+                                    onClick={() => setShowPrivateKey(true)}
+                                >
+                                    <Key className="h-4 w-4" />
+                                    Show Private Key
+                                </Button>
+                            )}
+
+                            <Button
+                                variant="outline"
+                                className="w-full justify-start gap-2"
+                                onClick={handleCopyPrivateKey}
+                            >
+                                <Copy className="h-4 w-4" />
+                                {copySuccess ? "✓ Copied!" : "Copy to Clipboard"}
+                            </Button>
+
+                            <Button
+                                variant="outline"
+                                className="w-full justify-start gap-2"
+                                onClick={handleDownloadPrivateKey}
+                            >
+                                <Download className="h-4 w-4" />
+                                Download as File
+                            </Button>
+                        </div>
+                    </div>
+                </DialogContent>
+            </Dialog>
+
+            <RegisterDialog
+                open={showRegisterDialog}
+                onSuccess={() => {
+                    refreshAuth();
+                }}
+            />
+        </div>
+    );
+}

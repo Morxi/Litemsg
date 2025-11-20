@@ -1,0 +1,34 @@
+export interface BotConfig {
+    id: string;
+    name: string;
+    description: string;
+    token: string;
+    enabled: boolean;
+    created: string;
+}
+
+export interface Message {
+    id: string;
+    channel: string;
+    nickname: string;
+    content: string;
+    timestamp: string;
+    pubkey?: string;
+    edited?: boolean;
+}
+
+export interface AttachmentMeta {
+    id?: string;
+    filename?: string;
+    originalName?: string;
+    mimeType?: string;
+    size?: number;
+    url?: string;
+}
+
+export interface AttachmentPayload {
+    type?: string;
+    text?: string;
+    attachment?: AttachmentMeta;
+    attachments?: AttachmentMeta[];
+}
