@@ -212,7 +212,7 @@ const renderMessageContent = (content: string) => {
 };
 
 export default function Dashboard() {
-    const { isAuthenticated, isGuest, isAdmin, nickname, isLoading, logout, hasLocalKeys, refreshAuth } = useCryptoAuth();
+    const { isAuthenticated, isGuest, isAdmin, nickname, userId, isLoading, logout, hasLocalKeys, refreshAuth } = useCryptoAuth();
     const { connected, channels, messages, subscribeToChannel, publishMessage, refreshChannels } = useNatsClient();
     const { getUserMetadata, prefetchUsers } = useUserMetadata();
     const location = useLocation();
@@ -256,7 +256,7 @@ export default function Dashboard() {
     const [editMessageContent, setEditMessageContent] = useState("");
     const [unreadCounts, setUnreadCounts] = useState<Map<string, number>>(new Map());
     const [lastReadTimestamp, setLastReadTimestamp] = useState<Map<string, string>>(new Map());
-    const [userMetadataMap, setUserMetadataMap] = useState<Map<string, { is_admin: boolean; avatar?: string }>>(new Map());
+    const [userMetadataMap, setUserMetadataMap] = useState<Map<string, { is_admin: boolean; avatar?: string; id?: string }>>(new Map());
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const contextMenuRef = useRef<HTMLDivElement>(null);
@@ -397,6 +397,7 @@ export default function Dashboard() {
                     setUserMetadataMap(prev => new Map(prev).set(pubkey, {
                         is_admin: metadata.is_admin,
                         avatar: metadata.avatar,
+                        id: metadata.id,
                     }));
                 }
             });
@@ -454,6 +455,8 @@ export default function Dashboard() {
     };
 
     const handleCreateChannel = async () => {
+        console.log("handleCreateChannel", newChannelName, newChannelDescription, persistMessages, maxAge, maxMsgs);
+
         if (!newChannelName.trim()) {
             setErrorMessage("Channel name is required");
             return;
@@ -866,33 +869,36 @@ export default function Dashboard() {
                     <div className="h-12 border-b border-sidebar-border flex items-center justify-between px-4">
                         <h3 className="text-sidebar-foreground font-semibold text-sm uppercase tracking-wide">Channels</h3>
                         <div className="flex items-center gap-1">
-                            <Dialog open={channelDialogOpen} onOpenChange={setChannelDialogOpen}>
-                                <DialogTrigger asChild>
-                                    <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-muted-foreground hover:text-sidebar-foreground">
-                                        <Plus className="h-4 w-4" />
-                                    </Button>
-                                </DialogTrigger>
-                                <DialogContent className="bg-card text-card-foreground border-border sm:max-w-[425px]">
-                                    <DialogHeader>
-                                        <DialogTitle>Create New Channel</DialogTitle>
-                                        <DialogDescription>
-                                            Make changes to your channel here. Click create when you&apos;re done.
-                                        </DialogDescription>
-                                    </DialogHeader>
-                                    <form
-                                        onSubmit={(e: React.FormEvent<HTMLFormElement>) => {
-                                            e.preventDefault();
-                                            handleCreateChannel();
-                                        }}
-                                    >
-                                        <div className="grid gap-4">
-                                            {errorMessage && (
-                                                <div className="bg-destructive/10 border border-destructive/50 text-destructive px-4 py-3 rounded">
-                                                    {errorMessage}
-                                                </div>
-                                            )}
-                                            <div className="grid gap-3">
-                                                <Label htmlFor="channelName">Channel Name</Label>
+                            {isAdmin && (
+                                <Dialog open={channelDialogOpen} onOpenChange={setChannelDialogOpen}>
+                                    <DialogTrigger asChild>
+                                        <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-muted-foreground hover:text-sidebar-foreground">
+                                            <Plus className="h-4 w-4" />
+                                        </Button>
+                                    </DialogTrigger>
+                                    <DialogContent className="bg-card text-card-foreground border-border sm:max-w-[425px]">
+                                        <form
+                                            onSubmit={(e: React.FormEvent<HTMLFormElement>) => {
+                                                e.preventDefault();
+                                                handleCreateChannel();
+                                            }}
+                                        >
+                                            <DialogHeader>
+                                                <DialogTitle>Create New Channel</DialogTitle>
+                                                <DialogDescription>
+                                                    Make changes to your channel here. Click create when you&apos;re done.
+                                                </DialogDescription>
+                                            </DialogHeader>
+
+
+                                            <div className="grid gap-4">
+                                                {errorMessage && (
+                                                    <div className="bg-destructive/10 border border-destructive/50 text-destructive px-4 py-3 rounded">
+                                                        {errorMessage}
+                                                    </div>
+                                                )}
+                                                <div className="grid gap-3">
+                                                    <Label htmlFor="channelName">Channel Name</Label>
                                                 <Input
                                                     id="channelName"
                                                     name="channelName"
@@ -984,8 +990,7 @@ export default function Dashboard() {
                                                 </>
                                             )}
                                         </div>
-                                    </form>
-                                    <DialogFooter>
+                                            <DialogFooter className="mt-4">
                                         <DialogClose asChild>
                                             <Button type="button" variant="outline">
                                                 Cancel
@@ -993,8 +998,10 @@ export default function Dashboard() {
                                         </DialogClose>
                                         <Button type="submit">Create Channel</Button>
                                     </DialogFooter>
+                                        </form>
                                 </DialogContent>
                             </Dialog>
+                            )}
 
                             <Button
                                 variant="ghost"
@@ -1410,7 +1417,14 @@ export default function Dashboard() {
                                     <div className="space-y-2">
                                         <div className="flex items-center gap-2">
                                             <User className="h-4 w-4 text-muted-foreground" />
-                                            <p className="text-sm font-medium">{nickname}</p>
+                                            <div>
+                                                <p className="text-sm font-medium">{nickname}</p>
+                                                {isAuthenticated && (
+                                                    <p className="text-xs text-muted-foreground font-mono mt-0.5">
+                                                        ID: {userId}
+                                                    </p>
+                                                )}
+                                            </div>
                                         </div>
                                         <p className="text-xs text-muted-foreground">
                                             {isAuthenticated
@@ -1520,7 +1534,7 @@ export default function Dashboard() {
                                     {showPrivateKey && (
                                         <div className="space-y-2">
                                             <label className="text-sm font-medium">Your Private Key</label>
-                                            <div className="bg-muted p-3 rounded-md break-all font-mono text-xs border border-border">
+                                            <div className="bg-muted p-2 rounded text-xs font-mono break-all">
                                                 {getPrivateKey()}
                                             </div>
                                         </div>
@@ -1682,10 +1696,16 @@ export default function Dashboard() {
                                                         )}
                                                     </div>
                                                     <div className="flex-1 min-w-0">
-                                                        <div className="flex items-baseline gap-2 mb-1">
-                                                            <span className="text-foreground font-semibold text-sm flex items-center gap-1">
+                                                        <div className="flex items-baseline gap-2 mb-1 relative">
+                                                            <span className="text-foreground font-semibold text-sm flex items-center gap-1 group/author cursor-default">
                                                                 {message.nickname}
                                                                 <UserBadge isAdmin={isUserAdmin} isVerified={!!msgPubkey} verifiedVariant="shield" />
+
+                                                                {/* User ID and full timestamp tooltip on hover */}
+                                                                <div className="absolute left-0 -top-8 bg-popover text-popover-foreground text-xs px-2 py-1 rounded shadow-md border border-border opacity-0 group-hover/author:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10 flex flex-col gap-0.5">
+                                                                    {userMeta?.id && <span>ID: {userMeta.id}</span>}
+                                                                    <span>{new Date(message.timestamp).toLocaleString()}</span>
+                                                                </div>
                                                             </span>
                                                             <span className="text-muted-foreground text-xs">{formatTime(message.timestamp)}</span>
                                                             {message.edited && (
@@ -1860,27 +1880,31 @@ export default function Dashboard() {
                         <Settings className="mr-2 h-4 w-4" />
                         Settings
                     </button>
-                    <button
-                        onClick={() => openMemberDialog(contextMenu.channel)}
-                        className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
-                    >
-                        <Users className="mr-2 h-4 w-4" />
-                        Manage Members
-                    </button>
-                    <button
-                        onClick={() => openBotDialog(contextMenu.channel)}
-                        className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
-                    >
-                        <Bot className="mr-2 h-4 w-4" />
-                        Bot Management
-                    </button>
-                    <button
-                        onClick={() => openDeleteDialog(contextMenu.channel)}
-                        className="flex w-full items-center px-4 py-2 text-sm text-destructive hover:bg-destructive/10"
-                    >
-                        <Trash2 className="mr-2 h-4 w-4" />
-                        Delete Channel
-                    </button>
+                    {isAdmin && (
+                        <>
+                            <button
+                                onClick={() => openMemberDialog(contextMenu.channel)}
+                                className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
+                            >
+                                <Users className="mr-2 h-4 w-4" />
+                                Manage Members
+                            </button>
+                            <button
+                                onClick={() => openBotDialog(contextMenu.channel)}
+                                className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
+                            >
+                                <Bot className="mr-2 h-4 w-4" />
+                                Bot Management
+                            </button>
+                            <button
+                                onClick={() => openDeleteDialog(contextMenu.channel)}
+                                className="flex w-full items-center px-4 py-2 text-sm text-destructive hover:bg-destructive/10"
+                            >
+                                <Trash2 className="mr-2 h-4 w-4" />
+                                Delete Channel
+                            </button>
+                        </>
+                    )}
                 </div>
             )}
 

@@ -34,22 +34,6 @@ func Register(e *core.RequestEvent) error {
 		return e.BadRequestError("Nickname is required", nil)
 	}
 
-	// Check if nickname already exists
-	existing, err := e.App.FindRecordsByFilter(
-		"chat_users",
-		"nickname = {:nickname}",
-		"",
-		1,
-		0,
-		map[string]interface{}{"nickname": req.Nickname},
-	)
-	if err != nil {
-		return e.InternalServerError("Failed to check existing user", err)
-	}
-	if len(existing) > 0 {
-		return e.BadRequestError("Nickname already taken", nil)
-	}
-
 	// Generate ed25519 key pair
 	pubkey, privkey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -129,25 +113,6 @@ func UpdateNickname(e *core.RequestEvent) error {
 
 	if req.Nickname == "" {
 		return e.BadRequestError("Nickname is required", nil)
-	}
-
-	// Check if new nickname already exists
-	existing, err := e.App.FindRecordsByFilter(
-		"chat_users",
-		"nickname = {:nickname} && id != {:id}",
-		"",
-		1,
-		0,
-		map[string]interface{}{
-			"nickname": req.Nickname,
-			"id":       user.Id,
-		},
-	)
-	if err != nil {
-		return e.InternalServerError("Failed to check existing nickname", err)
-	}
-	if len(existing) > 0 {
-		return e.BadRequestError("Nickname already taken", nil)
 	}
 
 	user.Set("nickname", req.Nickname)

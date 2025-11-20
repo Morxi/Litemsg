@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"log"
+	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
@@ -141,10 +142,9 @@ func EnsureCollections(app core.App) error {
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
 
-		// Add unique index for public key and nickname
+		// Add unique index for public key only
 		chatUserCollection.Indexes = []string{
 			"CREATE UNIQUE INDEX idx_chat_users_pubkey ON chat_users (pubkey)",
-			"CREATE UNIQUE INDEX idx_chat_users_nickname ON chat_users (nickname)",
 		}
 
 		if err := app.Save(chatUserCollection); err != nil {
@@ -158,11 +158,27 @@ func EnsureCollections(app core.App) error {
 			chatUserCollection.Fields.Add(&core.TextField{Name: "avatar"})
 			needsUpdate = true
 		}
+
+		// Check if we need to remove the unique index on nickname
+		newIndexes := []string{}
+		indexChanged := false
+		for _, idx := range chatUserCollection.Indexes {
+			if strings.Contains(idx, "idx_chat_users_nickname") {
+				indexChanged = true
+				continue
+			}
+			newIndexes = append(newIndexes, idx)
+		}
+		if indexChanged {
+			chatUserCollection.Indexes = newIndexes
+			needsUpdate = true
+		}
+
 		if needsUpdate {
 			if err := app.Save(chatUserCollection); err != nil {
 				return err
 			}
-			log.Println("Updated collection: chat_users (added avatar field)")
+			log.Println("Updated collection: chat_users (schema updated)")
 		}
 	}
 
@@ -320,7 +336,8 @@ func EnsureCollections(app core.App) error {
 		messageCollection.Fields.Add(
 			&core.TextField{Name: "message_id", Required: true},
 			&core.TextField{Name: "channel", Required: true},
-			&core.TextField{Name: "nickname", Required: true},
+			&core.TextField{Name: "nickname"}, // Required only for guest users
+			&core.TextField{Name: "user_id"},  // Required for registered users
 			&core.TextField{Name: "content", Required: true},
 			&core.DateField{Name: "timestamp", Required: true},
 			&core.NumberField{Name: "nats_sequence"},
@@ -380,11 +397,23 @@ func EnsureCollections(app core.App) error {
 			})
 			needsUpdate = true
 		}
+		if messageCollection.Fields.GetByName("user_id") == nil {
+			messageCollection.Fields.Add(&core.TextField{Name: "user_id"})
+			needsUpdate = true
+		}
+		// Make nickname optional if it was required
+		if nicknameField := messageCollection.Fields.GetByName("nickname"); nicknameField != nil {
+			if tf, ok := nicknameField.(*core.TextField); ok && tf.Required {
+				tf.Required = false
+				needsUpdate = true
+			}
+		}
+
 		if needsUpdate {
 			if err := app.Save(messageCollection); err != nil {
 				return err
 			}
-			log.Println("Updated collection: chat_messages (added pubkey, signature, editing and attachment fields)")
+			log.Println("Updated collection: chat_messages (added pubkey, signature, editing, user_id and attachment fields)")
 		}
 	}
 

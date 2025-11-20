@@ -51,10 +51,19 @@ func fetchPersistedMessages(app core.App, channelId string, limit int) ([]nats.M
 	for i := len(records) - 1; i >= 0; i-- {
 		record := records[i]
 		timestamp := record.GetDateTime("timestamp")
+		// If user_id is present, fetch latest nickname
+		nickname := record.GetString("nickname")
+		userID := record.GetString("user_id")
+		if userID != "" {
+			if user, err := app.FindRecordById("chat_users", userID); err == nil {
+				nickname = user.GetString("nickname")
+			}
+		}
+
 		messages = append(messages, nats.Message{
 			ID:        record.GetString("message_id"),
 			Channel:   record.GetString("channel"),
-			Nickname:  record.GetString("nickname"),
+			Nickname:  nickname,
 			Content:   record.GetString("content"),
 			Timestamp: timestamp.Time(),
 			Pubkey:    record.GetString("pubkey"),

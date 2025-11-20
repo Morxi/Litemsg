@@ -407,13 +407,34 @@ func (mc *MessageConsumer) persistMessage(msg *Message, sequence uint64) error {
 	record := core.NewRecord(collection)
 	record.Set("message_id", msg.ID)
 	record.Set("channel", msg.Channel)
-	record.Set("nickname", msg.Nickname)
 	record.Set("content", msg.Content)
 	record.Set("timestamp", msg.Timestamp)
 	record.Set("nats_sequence", sequence)
 	record.Set("pubkey", msg.Pubkey)
 	record.Set("signature", msg.Signature)
 	record.Set("archived", false)
+
+	// Resolve user ID from pubkey if available
+	if msg.Pubkey != "" {
+		users, err := mc.app.FindRecordsByFilter(
+			"chat_users",
+			"pubkey = {:pubkey}",
+			"",
+			1,
+			0,
+			map[string]interface{}{"pubkey": msg.Pubkey},
+		)
+		if err == nil && len(users) > 0 {
+			record.Set("user_id", users[0].Id)
+			// Don't save nickname for registered users to ensure we always fetch fresh one
+		} else {
+			// Fallback to nickname if user not found (shouldn't happen for verified msgs)
+			record.Set("nickname", msg.Nickname)
+		}
+	} else {
+		// Guest user - use nickname
+		record.Set("nickname", msg.Nickname)
+	}
 
 	if err := mc.app.Save(record); err != nil {
 		return fmt.Errorf("failed to save message: %w", err)
