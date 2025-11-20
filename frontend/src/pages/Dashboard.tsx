@@ -1,5 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import {
     Item,
     ItemActions,
@@ -10,16 +12,15 @@ import {
     ItemMedia,
     ItemTitle,
 } from "@/components/ui/item";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { useNatsClient, type Channel } from "@/hooks/useNatsClient";
+import { UserBadge } from "@/components/UserBadge";
 import { useCryptoAuth } from "@/context/CryptoAuthContext";
-import { sendMessage as apiSendMessage, createChannel as apiCreateChannel, updateChannel as apiUpdateChannel, deleteChannel as apiDeleteChannel, editMessage as apiEditMessage, deleteMessage as apiDeleteMessage, uploadFile as apiUploadFile } from "@/lib/api";
+import { useNatsClient, type Channel } from "@/hooks/useNatsClient";
 import { useUserMetadata } from "@/hooks/useUserMetadata";
+import { createChannel as apiCreateChannel, deleteChannel as apiDeleteChannel, deleteMessage as apiDeleteMessage, editMessage as apiEditMessage, sendMessage as apiSendMessage, updateChannel as apiUpdateChannel, uploadFile as apiUploadFile } from "@/lib/api";
 import { signChatMessage } from "@/lib/message";
-import { Activity, Bot, Copy, Crown, Database, Edit, FileIcon, Hash, MessageSquare, Plus, RefreshCw, Send, Settings, Trash2, Upload, User, X, Zap, LogOut, CheckCircle2, Shield } from "lucide-react";
+import { Activity, Bot, CheckCircle2, Copy, Database, Edit, FileIcon, Hash, LogOut, MessageSquare, Plus, RefreshCw, Send, Settings, Trash2, Upload, User, X, Zap } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 interface BotConfig {
@@ -1348,16 +1349,12 @@ export default function Dashboard() {
                                 <div className="flex-1 min-w-0">
                                     <div className="text-sidebar-foreground text-sm font-medium truncate flex items-center gap-1.5">
                                         {nickname}
-                                        {isAdmin && (
-                                            <span title="Administrator" className="text-yellow-500">
-                                                <Crown className="h-3.5 w-3.5 fill-yellow-500" />
-                                            </span>
-                                        )}
-                                        {isAuthenticated && (
-                                            <span title="Verified Account">
-                                                <CheckCircle2 className="h-3.5 w-3.5 text-green-500" />
-                                            </span>
-                                        )}
+                                        <UserBadge
+                                            isAdmin={isAdmin}
+                                            isVerified={isAuthenticated}
+                                            verifiedVariant="check"
+                                            size="default"
+                                        />
                                     </div>
                                     <div className="text-xs flex items-center gap-1.5">
                                         <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-green-500' : 'bg-gray-400'}`} />
@@ -1404,15 +1401,8 @@ export default function Dashboard() {
                                 <User className="h-4 w-4 text-muted-foreground" />
                                 <span className="text-foreground font-medium flex items-center gap-1">
                                     {nickname}
-                                    {isAdmin && (
-                                        <span title="Administrator" className="text-yellow-500">
-                                            <Crown className="h-3 w-3 fill-yellow-500" />
-                                        </span>
-                                    )}
                                     {isAuthenticated ? (
-                                        <span title="Secure Account" className="text-green-500">
-                                            <Shield className="h-3 w-3" />
-                                        </span>
+                                        <UserBadge isAdmin={isAdmin} isVerified={true} verifiedVariant="shield" />
                                     ) : (
                                         <span title="Guest Account" className="text-muted-foreground text-xs border border-border rounded px-1">
                                             Guest
@@ -1509,16 +1499,7 @@ export default function Dashboard() {
                                                         <div className="flex items-baseline gap-2 mb-1">
                                                             <span className="text-foreground font-semibold text-sm flex items-center gap-1">
                                                                 {message.nickname}
-                                                                {isUserAdmin && (
-                                                                    <span title="Administrator" className="text-yellow-500">
-                                                                        <Crown className="h-3 w-3 fill-yellow-500" />
-                                                                    </span>
-                                                                )}
-                                                                {msgPubkey && (
-                                                                    <span title="Verified User" className="text-green-500">
-                                                                        <Shield className="h-3 w-3" />
-                                                                    </span>
-                                                                )}
+                                                                <UserBadge isAdmin={isUserAdmin} isVerified={!!msgPubkey} verifiedVariant="shield" />
                                                             </span>
                                                             <span className="text-muted-foreground text-xs">{formatTime(message.timestamp)}</span>
                                                             {message.edited && (
