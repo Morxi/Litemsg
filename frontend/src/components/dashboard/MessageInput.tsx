@@ -2,10 +2,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Send, Upload } from "lucide-react";
 import type { Channel } from "@/hooks/useNatsClient";
-import { ChangeEvent, FormEvent, RefObject } from "react";
+import type { ChangeEvent, FormEvent, RefObject } from "react";
 
 interface MessageInputProps {
-    fileInputRef: RefObject<HTMLInputElement>;
+    fileInputRef: RefObject<HTMLInputElement | null>;
     onFileSelect: (e: ChangeEvent<HTMLInputElement>) => void;
     onSendMessage: (e: FormEvent) => void;
     messageInput: string;
@@ -14,7 +14,7 @@ interface MessageInputProps {
     isAuthenticated: boolean;
     selectedChannelInfo?: Channel | null;
     connected: boolean;
-    nickname?: string;
+    nickname?: string | null;
     selectedChannel?: string | null;
 }
 

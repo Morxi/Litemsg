@@ -1,13 +1,12 @@
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { UserBadge } from "@/components/UserBadge";
 import { ThemeCustomizer } from "@/components/theme-customizer";
-import { AlertTriangle, Copy, Download, Key, LayoutDashboard, LogOut, MessageSquare, Server, Settings, User } from "lucide-react";
+import { AlertTriangle, Copy, Download, Key, LogOut, MessageSquare, Settings, User } from "lucide-react";
 import { Link } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import type { Channel } from "@/hooks/useNatsClient";
-import { ChannelMemberDialog } from "@/components/ChannelMemberDialog";
 import RegisterDialog from "@/components/RegisterDialog";
 
 interface SidebarFooterProps {
@@ -19,10 +18,10 @@ interface SidebarFooterProps {
     setShowPrivateKey: (show: boolean) => void;
     copySuccess: boolean;
     showRegisterDialog: boolean;
-    nickname?: string;
+    nickname?: string | null;
     isAuthenticated: boolean;
     isAdmin: boolean;
-    userId?: string;
+    userId?: string | null;
     hasLocalKeys: boolean;
     connected: boolean;
     selectedChannel?: string | null;

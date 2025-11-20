@@ -1,4 +1,4 @@
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -141,10 +141,10 @@ export default function BotManagementDialog({
                                                 <div className="bg-muted/50 rounded p-3 text-xs font-mono space-y-2">
                                                     <p className="text-muted-foreground">Example API Request:</p>
                                                     <code className="block text-foreground">
-                                                        curl -X POST http://localhost:8090/api/bot/message \u003cbr />
-                                                        &nbsp;&nbsp;-H "Authorization: Bearer {bot.token}" \u003cbr />
-                                                        &nbsp;&nbsp;-H "Content-Type: application/json" \u003cbr />
-                                                        &nbsp;&nbsp;-d '{'"'"'{'"'"'content"'"'"': "'"'"'Hello from bot!'"'"'}'"'"'}'
+                                                        curl -X POST http://localhost:8090/api/bot/message <br />
+                                                        &nbsp;&nbsp;-H "Authorization: Bearer {bot.token}" <br />
+                                                        &nbsp;&nbsp;-H "Content-Type: application/json" <br />
+                                                        &nbsp;&nbsp;-d '{'{"content": "Hello from bot!"}'}'
                                                     </code>
                                                 </div>
                                             </div>

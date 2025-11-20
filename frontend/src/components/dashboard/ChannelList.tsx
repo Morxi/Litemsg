@@ -1,6 +1,6 @@
 import { Database, Hash, Volume2, Zap } from "lucide-react";
 import type { Channel } from "@/hooks/useNatsClient";
-import { MouseEvent } from "react";
+import type { MouseEvent } from "react";
 
 interface ChannelListProps {
     channels: Channel[];
