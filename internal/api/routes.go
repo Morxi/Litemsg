@@ -5,11 +5,12 @@ package api
 import (
 	"github.com/morxi/NiteChat/internal/api/routes"
 	"github.com/morxi/NiteChat/internal/nats"
+	"github.com/morxi/NiteChat/internal/notifications"
 	"github.com/pocketbase/pocketbase/core"
 )
 
 // RegisterRoutes registers all API routes
-func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator routes.OrchestratorInterface) {
+func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator routes.OrchestratorInterface, notifManager *notifications.Manager) {
 	// Register Swagger UI route
 	routes.RegisterSwaggerRoute(se)
 
@@ -33,6 +34,9 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 
 	// Register NATS integration routes
 	routes.RegisterNatsRoutes(se, natsManager, orchestrator)
+
+	// Register Notification routes
+	routes.RegisterNotificationRoutes(se, notifManager)
 
 	// Register file upload hook
 	registerFileUploadHook(se, natsManager)

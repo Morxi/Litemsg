@@ -35,6 +35,9 @@
     "tailwindcss": "^4.1.17",
     "uuid": "^13.0.0",
     "vite-plugin-pwa": "^1.1.0",
+    "workbox-core": "^7.4.0",
+    "workbox-precaching": "^7.4.0",
+    "workbox-routing": "^7.4.0",
     "zod": "^4.1.12"
   },
   "devDependencies": {

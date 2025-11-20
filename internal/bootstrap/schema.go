@@ -260,6 +260,57 @@ func EnsureCollections(app core.App) error {
 		log.Println("Created collection: channel_invitations")
 	}
 
+	// 10. push_subscriptions (for Web Push)
+	pushSubCollection, err := app.FindCollectionByNameOrId("push_subscriptions")
+	if err != nil {
+		pushSubCollection = core.NewBaseCollection("push_subscriptions")
+		pushSubCollection.Fields.Add(
+			&core.TextField{Name: "endpoint", Required: true}, // Push endpoint URL
+			&core.TextField{Name: "p256dh", Required: true},   // User public key
+			&core.TextField{Name: "auth", Required: true},     // User auth secret
+			&core.RelationField{
+				Name:         "channels",
+				CollectionId: channelCollection.Id,
+				MaxSelect:    100, // Allow many channels
+			},
+			&core.RelationField{
+				Name:          "user",
+				CollectionId:  chatUserCollection.Id,
+				CascadeDelete: true,
+				MaxSelect:     1,
+				Required:      false, // Could be a guest user? No, let's require user for now or optional
+			},
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		// Add unique index for endpoint
+		pushSubCollection.Indexes = []string{
+			"CREATE UNIQUE INDEX idx_push_subscriptions_endpoint ON push_subscriptions (endpoint)",
+		}
+
+		if err := app.Save(pushSubCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: push_subscriptions")
+	}
+
+	// 11. push_settings (for VAPID keys)
+	pushSettingsCollection, err := app.FindCollectionByNameOrId("push_settings")
+	if err != nil {
+		pushSettingsCollection = core.NewBaseCollection("push_settings")
+		pushSettingsCollection.Fields.Add(
+			&core.TextField{Name: "private_key", Required: true},
+			&core.TextField{Name: "public_key", Required: true},
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+		if err := app.Save(pushSettingsCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: push_settings")
+	}
+
 	// 4. chat_attachments (for file/image attachments)
 	attachmentCollection, err := app.FindCollectionByNameOrId("chat_attachments")
 	if err != nil {

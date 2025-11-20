@@ -20,12 +20,13 @@ import { Switch } from "@/components/ui/switch";
 import { UserBadge } from "@/components/UserBadge";
 import { useCryptoAuth } from "@/context/CryptoAuthContext";
 import { useNatsClient, type Channel } from "@/hooks/useNatsClient";
+import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { useUserMetadata } from "@/hooks/useUserMetadata";
 import { createChannel as apiCreateChannel, deleteChannel as apiDeleteChannel, deleteMessage as apiDeleteMessage, editMessage as apiEditMessage, sendMessage as apiSendMessage, updateChannel as apiUpdateChannel, uploadFile as apiUploadFile } from "@/lib/api";
 import { getPrivateKey } from "@/lib/crypto";
 import { signChatMessage } from "@/lib/message";
 import { cn } from "@/lib/utils";
-import { Activity, AlertTriangle, Bot, CheckCircle2, Copy, Database, Download, Edit, FileIcon, Hash, Key, LayoutDashboard, LogOut, Menu, MessageSquare, Plus, RefreshCw, Send, Server, Settings, Trash2, Upload, User, Users, X, Zap } from "lucide-react";
+import { Activity, AlertTriangle, Bot, CheckCircle2, Copy, Database, Download, Edit, FileIcon, Hash, Key, LayoutDashboard, LogOut, Menu, MessageSquare, Plus, RefreshCw, Send, Server, Settings, Trash2, Upload, User, Users, Volume2, X, Zap } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 
@@ -266,6 +267,14 @@ export default function Dashboard() {
     // Member Management State
     const [memberDialogOpen, setMemberDialogOpen] = useState(false);
     const [manageMemberChannel, setManageMemberChannel] = useState<Channel | null>(null);
+
+    const {
+        isSupported: isPushSupported,
+        isSubscribedTo,
+        subscribe: subscribePush,
+        unsubscribe: unsubscribePush,
+        isLoading: isPushLoading
+    } = usePushNotifications();
 
     const navItems = [
         { href: "/", label: "Chat", icon: LayoutDashboard },
@@ -1351,6 +1360,9 @@ export default function Dashboard() {
                                     <div className="flex-1 flex items-center justify-between gap-2">
                                         <span className="text-sm truncate flex-1">{channel.name}</span>
                                         <div className="flex items-center gap-1">
+                                            {isSubscribedTo(channel.id) && (
+                                                <Volume2 className="h-3 w-3 text-green-500" />
+                                            )}
                                             {unreadCount > 0 && (
                                                 <span className="bg-red-500 text-white text-xs px-1.5 py-0.5 rounded-full min-w-[20px] text-center">
                                                     {unreadCount > 99 ? '99+' : unreadCount}
@@ -1421,7 +1433,7 @@ export default function Dashboard() {
                                                 <p className="text-sm font-medium">{nickname}</p>
                                                 {isAuthenticated && (
                                                     <p className="text-xs text-muted-foreground font-mono mt-0.5">
-                                                        ID: {userId}
+                                                        UID: {userId}
                                                     </p>
                                                 )}
                                             </div>
@@ -1459,6 +1471,36 @@ export default function Dashboard() {
                                     </nav>
 
                                     <div className="pt-4 border-t border-border space-y-2">
+                                        {/* Push Notification Toggle */}
+                                        {isPushSupported && selectedChannel && (
+                                            <div className="flex items-center justify-between px-3 py-2 rounded-md border border-border bg-muted/30">
+                                                <div className="flex items-center gap-2">
+                                                    <div className="bg-blue-500/10 p-1.5 rounded-md">
+                                                        <MessageSquare className="h-4 w-4 text-blue-500" />
+                                                    </div>
+                                                    <div className="flex flex-col">
+                                                        <span className="text-sm font-medium">Notifications</span>
+                                                        <span className="text-xs text-muted-foreground">
+                                                            Push for #{selectedChannelInfo?.name || "channel"}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                                <Switch
+                                                    checked={selectedChannelInfo ? isSubscribedTo(selectedChannelInfo.id) : false}
+                                                    onCheckedChange={(checked) => {
+                                                        if (selectedChannelInfo) {
+                                                            if (checked) {
+                                                                subscribePush(selectedChannelInfo.id);
+                                                            } else {
+                                                                unsubscribePush(selectedChannelInfo.id);
+                                                            }
+                                                        }
+                                                    }}
+                                                    disabled={isPushLoading || !selectedChannelInfo}
+                                                />
+                                            </div>
+                                        )}
+
                                         <ThemeCustomizer>
                                             <Button
                                                 variant="outline"
@@ -1697,17 +1739,24 @@ export default function Dashboard() {
                                                     </div>
                                                     <div className="flex-1 min-w-0">
                                                         <div className="flex items-baseline gap-2 mb-1 relative">
-                                                            <span className="text-foreground font-semibold text-sm flex items-center gap-1 group/author cursor-default">
+                                                            <span className="text-foreground font-semibold text-sm flex items-center gap-1">
                                                                 {message.nickname}
                                                                 <UserBadge isAdmin={isUserAdmin} isVerified={!!msgPubkey} verifiedVariant="shield" />
-
-                                                                {/* User ID and full timestamp tooltip on hover */}
-                                                                <div className="absolute left-0 -top-8 bg-popover text-popover-foreground text-xs px-2 py-1 rounded shadow-md border border-border opacity-0 group-hover/author:opacity-100 transition-opacity pointer-events-none whitespace-nowrap z-10 flex flex-col gap-0.5">
-                                                                    {userMeta?.id && <span>ID: {userMeta.id}</span>}
-                                                                    <span>{new Date(message.timestamp).toLocaleString()}</span>
-                                                                </div>
                                                             </span>
-                                                            <span className="text-muted-foreground text-xs">{formatTime(message.timestamp)}</span>
+
+                                                            {/* Standard timestamp (hidden on hover) */}
+                                                            <span className="text-muted-foreground text-xs group-hover:hidden">
+                                                                {formatTime(message.timestamp)}
+                                                            </span>
+
+                                                            {/* Full details (shown on hover) */}
+                                                            <span className="hidden group-hover:flex items-center gap-2 text-xs text-muted-foreground">
+                                                                {userMeta?.id && (
+                                                                    <span className="font-mono opacity-75">UID: {userMeta.id}</span>
+                                                                )}
+                                                                <span>{new Date(message.timestamp).toLocaleString()}</span>
+                                                            </span>
+
                                                             {message.edited && (
                                                                 <span className="text-xs text-muted-foreground">(edited)</span>
                                                             )}
@@ -1867,43 +1916,91 @@ export default function Dashboard() {
             {contextMenu && (
                 <div
                     ref={contextMenuRef}
-                    className="fixed z-50 w-48 rounded-md border border-border bg-popover shadow-lg py-1"
+                    className="fixed z-50 w-56 min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md animate-in fade-in-0 zoom-in-95"
                     style={{
                         top: contextMenu.y,
-                        left: contextMenu.x,
+                        left: contextMenu.x
                     }}
                 >
-                    <button
-                        onClick={() => openEditDialog(contextMenu.channel)}
-                        className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
-                    >
-                        <Settings className="mr-2 h-4 w-4" />
-                        Settings
-                    </button>
+                    <div className="px-2 py-1.5 text-sm font-semibold text-foreground">
+                        #{contextMenu.channel.name}
+                    </div>
+                    <div className="h-px bg-border my-1" />
+
+                    {isPushSupported && (
+                        <>
+                            {isSubscribedTo(contextMenu.channel.id) ? (
+                                <button
+                                    className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground w-full text-left"
+                                    onClick={() => {
+                                        unsubscribePush(contextMenu.channel.id);
+                                        setContextMenu(null);
+                                    }}
+                                    disabled={isPushLoading}
+                                >
+                                    <Volume2 className="mr-2 h-4 w-4 opacity-50" />
+                                    Unsubscribe
+                                </button>
+                            ) : (
+                                    <button
+                                        className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground w-full text-left"
+                                        onClick={() => {
+                                            subscribePush(contextMenu.channel.id);
+                                            setContextMenu(null);
+                                        }}
+                                        disabled={isPushLoading}
+                                    >
+                                        <Volume2 className="mr-2 h-4 w-4" />
+                                        Subscribe
+                                    </button>
+                            )}
+                            <div className="h-px bg-border my-1" />
+                        </>
+                    )}
+
                     {isAdmin && (
                         <>
                             <button
+                                className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground w-full text-left"
+                                onClick={() => openEditDialog(contextMenu.channel)}
+                            >
+                                <Edit className="mr-2 h-4 w-4" />
+                                Edit Channel
+                            </button>
+
+                            <button
+                                className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground w-full text-left"
+                                onClick={() => openBotDialog(contextMenu.channel)}
+                            >
+                                <Bot className="mr-2 h-4 w-4" />
+                                Manage Bots
+                            </button>
+
+                            <button
+                                className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground w-full text-left"
                                 onClick={() => openMemberDialog(contextMenu.channel)}
-                                className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
                             >
                                 <Users className="mr-2 h-4 w-4" />
                                 Manage Members
                             </button>
+
+                            <div className="h-px bg-border my-1" />
                             <button
-                                onClick={() => openBotDialog(contextMenu.channel)}
-                                className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
-                            >
-                                <Bot className="mr-2 h-4 w-4" />
-                                Bot Management
-                            </button>
-                            <button
+                                className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-destructive hover:text-destructive-foreground text-destructive w-full text-left"
                                 onClick={() => openDeleteDialog(contextMenu.channel)}
-                                className="flex w-full items-center px-4 py-2 text-sm text-destructive hover:bg-destructive/10"
                             >
                                 <Trash2 className="mr-2 h-4 w-4" />
                                 Delete Channel
                             </button>
                         </>
+                    )}
+                    {!isAdmin && !isPushSupported && (
+                        <button
+                            className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground w-full text-left text-muted-foreground cursor-not-allowed"
+                            disabled
+                        >
+                            No actions available
+                        </button>
                     )}
                 </div>
             )}

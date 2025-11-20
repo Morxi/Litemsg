@@ -11,6 +11,7 @@ import (
 	"github.com/morxi/NiteChat/internal/api"
 	"github.com/morxi/NiteChat/internal/bootstrap"
 	"github.com/morxi/NiteChat/internal/nats"
+	"github.com/morxi/NiteChat/internal/notifications"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
@@ -29,6 +30,12 @@ func main() {
 		// 1. Ensure Database Schema
 		if err := bootstrap.EnsureCollections(app); err != nil {
 			return err
+		}
+
+		// Initialize Notifications Manager
+		notifManager, err := notifications.NewManager(app)
+		if err != nil {
+			log.Printf("Warning: Failed to initialize notification manager: %v", err)
 		}
 
 		// 2. Start NATS Instances from DB
@@ -58,12 +65,19 @@ func main() {
 					continue
 				}
 				log.Printf("API Manager: Connected to NATS")
+				
+				// Start Notification Consumer
+				if notifManager != nil {
+					if err := notifManager.StartConsumer("nats://127.0.0.1:4222"); err != nil {
+						log.Printf("Failed to start notification consumer: %v", err)
+					}
+				}
 				break
 			}
 		}()
 
 		// Register API routes
-		api.RegisterRoutes(se, natsManager, orchestrator)
+		api.RegisterRoutes(se, natsManager, orchestrator, notifManager)
 
 		// Serve static files (fallback for SPA)
 		// Only handle requests that don't start with /api/ or /_/
