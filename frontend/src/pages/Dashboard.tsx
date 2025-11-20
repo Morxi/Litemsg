@@ -611,18 +611,9 @@ export default function Dashboard() {
     const handleContextMenu = (e: React.MouseEvent, channel: Channel) => {
         e.preventDefault();
 
-        let x = e.clientX;
-        let y = e.clientY;
+        const x = e.pageX;
+        const y = e.pageY;
 
-        const menuWidth = 192; // approx width
-        const menuHeight = 200; // approx height
-
-        if (x + menuWidth > window.innerWidth) {
-            x = window.innerWidth - menuWidth - 10;
-        }
-        if (y + menuHeight > window.innerHeight) {
-            y = window.innerHeight - menuHeight - 10;
-        }
 
         setContextMenu({
             x,
@@ -1326,8 +1317,12 @@ export default function Dashboard() {
                         {contextMenu && (
                             <div
                                 ref={contextMenuRef}
-                                className="fixed z-50 w-48 rounded-md border border-border bg-popover shadow-lg py-1"
-                                style={{ top: contextMenu.y, left: contextMenu.x }}
+                                className="absolute z-50 w-48 rounded-md border border-border bg-popover shadow-lg py-1"
+                                style={{
+                                    position: 'fixed',
+                                    top: contextMenu.y,
+                                    left: contextMenu.x,
+                                }}
                             >
                                 <button
                                     onClick={() => openEditDialog(contextMenu.channel)}
