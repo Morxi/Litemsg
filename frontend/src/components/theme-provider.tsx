@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useState } from "react"
 import type { Theme } from "@/lib/themes"
+import { createContext, useContext, useEffect, useState } from "react"
 
 type Mode = "dark" | "light" | "system"
 
@@ -42,7 +42,7 @@ export function ThemeProvider({
 
   useEffect(() => {
     const root = window.document.documentElement
-    const body = window.document.body
+    // const body = window.document.body
 
     // Handle Mode
     root.classList.remove("light", "dark")

@@ -1,13 +1,13 @@
 import DashboardLayout from "@/components/DashboardLayout";
-import { CryptoAuthProvider } from "@/context/CryptoAuthContext";
 import { ThemeProvider } from "@/components/theme-provider";
+import { CryptoAuthProvider } from "@/context/CryptoAuthContext";
 import Dashboard from "@/pages/Dashboard";
 import NatsSettings from "@/pages/NatsSettings";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
 function App() {
   return (
-    <ThemeProvider defaultTheme="light" storageKey="vite-ui-theme">
+    <ThemeProvider defaultTheme="zinc" storageKey="vite-ui-theme">
       <CryptoAuthProvider>
         <BrowserRouter>
           <Routes>

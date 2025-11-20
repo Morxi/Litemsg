@@ -116,7 +116,19 @@ export const useNatsClient = () => {
     const fetchChannelHistory = useCallback(async (channelId: string, limit = HISTORY_LIMIT) => {
         try {
             console.log(`[NATS] Fetching history for channel: ${channelId}`);
-            const response = await fetch(`/api/channels/${channelId}/messages?limit=${limit}`);
+
+            // Find the channel to determine if it's persisted
+            const channel = channels.find(ch => ch.id === channelId);
+            const isPersisted = channel?.persist_messages ?? false;
+
+            // Use the appropriate endpoint based on persistence setting
+            const endpoint = isPersisted
+                ? `/api/channels/${channelId}/messages/persisted?limit=${limit}`
+                : `/api/channels/${channelId}/messages?limit=${limit}`;
+
+            console.log(`[NATS] Using endpoint: ${endpoint} (persisted: ${isPersisted})`);
+
+            const response = await fetch(endpoint);
             if (!response.ok) {
                 console.error(`Failed to fetch history for ${channelId}:`, response.statusText);
                 return;
@@ -144,7 +156,7 @@ export const useNatsClient = () => {
         } catch (err) {
             console.error(`Failed to fetch history for ${channelId}:`, err);
         }
-    }, []);
+    }, [channels]);
 
     const appendMessage = useCallback((channelId: string, incoming: Message) => {
         console.log(`[NATS] Received message for ${channelId}:`, incoming);
