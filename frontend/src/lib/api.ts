@@ -212,42 +212,48 @@ export async function deleteMessage(messageId: string): Promise<any> {
 }
 
 // File upload API (requires authentication)
-export async function uploadFile(file: File): Promise<any> {
+export async function uploadFile(file: File, channelId?: string): Promise<any> {
   const formData = new FormData();
   formData.append('file', file);
   
-  // Get authentication headers
+  // Include channel ID if provided (for permission checks)
+  if (channelId) {
+    formData.append('channel_id', channelId);
+  }
+  
+  // Get authentication credentials (optional for guest users)
   const timestamp = Math.floor(Date.now() / 1000).toString(); // Unix timestamp in seconds
   const publicKey = getPublicKey();
   const privateKey = getPrivateKey();
   
-  if (!publicKey || !privateKey) {
-    throw new Error('Not authenticated');
+  // Prepare headers object
+  const headers: Record<string, string> = {};
+  
+  // If authenticated, add signature headers
+  if (publicKey && privateKey) {
+    // Sign the request
+    // For standard create, the path is /api/collections/chat_attachments/records
+    // Method is POST.
+    // Body is treated as empty string for multipart signature verification (as agreed in backend).
+    
+    const method = 'POST';
+    const path = '/api/collections/chat_attachments/records';
+    const body = ''; // Empty body for multipart/form-data signature
+    const message = `${method}|${path}|${body}|${timestamp}`;
+    
+    // Sign the message
+    const signature = await signMessage(message, privateKey);
+    
+    headers['X-Pubkey'] = publicKey;
+    headers['X-Timestamp'] = timestamp;
+    headers['X-Signature'] = signature;
   }
-  
-  // Sign the request
-  // For standard create, the path is /api/collections/chat_attachments/records
-  // But we can't easily get the exact path PB SDK uses internally?
-  // It is /api/collections/chat_attachments/records
-  // Method is POST.
-  // Body is treated as empty string for multipart signature verification (as agreed in backend).
-  
-  const method = 'POST';
-  const path = '/api/collections/chat_attachments/records';
-  const body = ''; // Empty body for multipart/form-data signature
-  const message = `${method}|${path}|${body}|${timestamp}`;
-  
-  // Sign the message
-  const signature = await signMessage(message, privateKey);
+  // If not authenticated (guest user), headers remain empty and backend will handle accordingly
   
   try {
     // Use PocketBase SDK to upload
     const record = await pb.collection('chat_attachments').create(formData, {
-      headers: {
-        'X-Pubkey': publicKey,
-        'X-Timestamp': timestamp,
-        'X-Signature': signature,
-      },
+      headers: Object.keys(headers).length > 0 ? headers : undefined,
     });
 
     // Construct the download URL

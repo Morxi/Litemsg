@@ -608,19 +608,16 @@ export default function Dashboard() {
         setEditChannelDialogOpen(true);
     };
 
+
     const handleContextMenu = (e: React.MouseEvent, channel: Channel) => {
         e.preventDefault();
-
-        const x = e.pageX;
-        const y = e.pageY;
-
-
         setContextMenu({
-            x,
-            y,
+            x: e.clientX,
+            y: e.clientY,
             channel
         });
     };
+
 
     const currentMessages = selectedChannel ? messages.get(selectedChannel) || [] : [];
     const totalMessages = Array.from(messages.values()).reduce((sum, msgs) => sum + msgs.length, 0);
@@ -663,7 +660,8 @@ export default function Dashboard() {
     const handleDragEnter = (e: React.DragEvent) => {
         e.preventDefault();
         e.stopPropagation();
-        if (!selectedChannel || !isAuthenticated) return;
+        const canUpload = isAuthenticated || selectedChannelInfo?.allow_guest_uploads;
+        if (!selectedChannel || !canUpload) return;
         setIsDragging(true);
     };
 
@@ -683,29 +681,32 @@ export default function Dashboard() {
         e.stopPropagation();
         setIsDragging(false);
 
-        if (!selectedChannel || !isAuthenticated) return;
+        const canUpload = isAuthenticated || selectedChannelInfo?.allow_guest_uploads;
+        if (!selectedChannel || !canUpload) return;
 
         const files = Array.from(e.dataTransfer.files);
         await uploadFiles(files);
     };
 
     const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        if (!e.target.files || !selectedChannel || !isAuthenticated) return;
+        const canUpload = isAuthenticated || selectedChannelInfo?.allow_guest_uploads;
+        if (!e.target.files || !selectedChannel || !canUpload) return;
         const files = Array.from(e.target.files);
         await uploadFiles(files);
         e.target.value = ""; // Reset input
     };
 
     const uploadFiles = async (files: File[]) => {
-        if (!selectedChannel || !nickname || !isAuthenticated) return;
+        const canUpload = isAuthenticated || selectedChannelInfo?.allow_guest_uploads;
+        if (!selectedChannel || !nickname || !canUpload) return;
 
         for (const file of files) {
             const fileName = file.name;
             setUploadingFiles(prev => [...prev, fileName]);
 
             try {
-                // Upload file with authentication
-                const uploadResult = await apiUploadFile(file);
+                // Upload file with channel context
+                const uploadResult = await apiUploadFile(file, selectedChannel);
 
                 const fileType = file.type.startsWith("image/") ? "Image" : "File";
                 const fileSizeLabel = (file.size / 1024).toFixed(2);
@@ -797,7 +798,7 @@ export default function Dashboard() {
 
     return (
         <>
-            <div className="flex h-full relative">
+            <div className="flex h-full">
                 {/* Mobile Backdrop */}
                 {mobileMenuOpen && (
                     <div
@@ -1207,46 +1208,6 @@ export default function Dashboard() {
                             </DialogContent>
                         </Dialog>
 
-                        {/* Message Context Menu */}
-                        {messageContextMenu && (
-                            <div
-                                ref={messageContextMenuRef}
-                                className="fixed z-50 w-48 rounded-md border border-border bg-popover shadow-lg py-1"
-                                style={{ top: messageContextMenu.y, left: messageContextMenu.x }}
-                            >
-                                <button
-                                    onClick={() => {
-                                        if (messageContextMenu.message.nickname === nickname) {
-                                            openEditMessageDialog();
-                                        }
-                                    }}
-                                    disabled={messageContextMenu.message.nickname !== nickname}
-                                    className={`flex w-full items-center px-4 py-2 text-sm ${messageContextMenu.message.nickname === nickname
-                                            ? 'text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer'
-                                            : 'text-muted-foreground cursor-not-allowed opacity-50'
-                                        }`}
-                                >
-                                    <Edit className="mr-2 h-4 w-4" />
-                                    Edit Message
-                                </button>
-                                <button
-                                    onClick={() => {
-                                        if (messageContextMenu.message.nickname === nickname) {
-                                            handleDeleteMessage(messageContextMenu.message);
-                                        }
-                                    }}
-                                    disabled={messageContextMenu.message.nickname !== nickname}
-                                    className={`flex w-full items-center px-4 py-2 text-sm ${messageContextMenu.message.nickname === nickname
-                                            ? 'text-destructive hover:bg-destructive/10 cursor-pointer'
-                                            : 'text-muted-foreground cursor-not-allowed opacity-50'
-                                        }`}
-                                >
-                                    <Trash2 className="mr-2 h-4 w-4" />
-                                    Delete Message
-                                </button>
-                            </div>
-                        )}
-
                         {/* Edit Channel Dialog */}
                         <Dialog open={editChannelDialogOpen} onOpenChange={setEditChannelDialogOpen}>
                             <DialogContent className="bg-card text-card-foreground border-border">
@@ -1312,48 +1273,6 @@ export default function Dashboard() {
                                 </form>
                             </DialogContent>
                         </Dialog>
-
-                        {/* Context Menu */}
-                        {contextMenu && (
-                            <div
-                                ref={contextMenuRef}
-                                className="absolute z-50 w-48 rounded-md border border-border bg-popover shadow-lg py-1"
-                                style={{
-                                    position: 'fixed',
-                                    top: contextMenu.y,
-                                    left: contextMenu.x,
-                                }}
-                            >
-                                <button
-                                    onClick={() => openEditDialog(contextMenu.channel)}
-                                    className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
-                                >
-                                    <Settings className="mr-2 h-4 w-4" />
-                                    Settings
-                                </button>
-                                <button
-                                    onClick={() => openMemberDialog(contextMenu.channel)}
-                                    className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
-                                >
-                                    <Users className="mr-2 h-4 w-4" />
-                                    Manage Members
-                                </button>
-                                <button
-                                    onClick={() => openBotDialog(contextMenu.channel)}
-                                    className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
-                                >
-                                    <Bot className="mr-2 h-4 w-4" />
-                                    Bot Management
-                                </button>
-                                <button
-                                    onClick={() => openDeleteDialog(contextMenu.channel)}
-                                    className="flex w-full items-center px-4 py-2 text-sm text-destructive hover:bg-destructive/10"
-                                >
-                                    <Trash2 className="mr-2 h-4 w-4" />
-                                    Delete Channel
-                                </button>
-                            </div>
-                        )}
                     </div>
 
                     <div className="flex-1 overflow-y-auto">
@@ -1511,8 +1430,8 @@ export default function Dashboard() {
                                 onDragOver={handleDragOver}
                                 onDrop={handleDrop}
                             >
-                                {/* Drag Overlay (only for authenticated users) */}
-                                {isDragging && selectedChannel && isAuthenticated && (
+                                {/* Drag Overlay */}
+                                {isDragging && selectedChannel && (isAuthenticated || selectedChannelInfo?.allow_guest_uploads) && (
                                     <div className="absolute inset-0 z-50 bg-primary/10 border-4 border-dashed border-primary flex items-center justify-center">
                                         <div className="text-center">
                                             <Upload className="h-16 w-16 mx-auto mb-4 text-primary" />
@@ -1615,8 +1534,8 @@ export default function Dashboard() {
                                 {/* Message Input */}
                                 <div className="p-4 border-t border-border">
                                     <form onSubmit={handleSendMessage} className="flex gap-2">
-                                        {/* File upload (only for authenticated users) */}
-                                        {isAuthenticated && (
+                                        {/* File upload */}
+                                        {(isAuthenticated || selectedChannelInfo?.allow_guest_uploads) && (
                                             <>
                                                 <input
                                                     ref={fileInputRef}
@@ -1721,6 +1640,89 @@ export default function Dashboard() {
                 </div>
 
             </div>
+
+            {/* Context Menus - Positioned at root level to avoid transform/positioning issues */}
+
+            {/* Channel Context Menu */}
+            {contextMenu && (
+                <div
+                    ref={contextMenuRef}
+                    className="fixed z-50 w-48 rounded-md border border-border bg-popover shadow-lg py-1"
+                    style={{
+                        top: contextMenu.y,
+                        left: contextMenu.x,
+                    }}
+                >
+                    <button
+                        onClick={() => openEditDialog(contextMenu.channel)}
+                        className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
+                    >
+                        <Settings className="mr-2 h-4 w-4" />
+                        Settings
+                    </button>
+                    <button
+                        onClick={() => openMemberDialog(contextMenu.channel)}
+                        className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
+                    >
+                        <Users className="mr-2 h-4 w-4" />
+                        Manage Members
+                    </button>
+                    <button
+                        onClick={() => openBotDialog(contextMenu.channel)}
+                        className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
+                    >
+                        <Bot className="mr-2 h-4 w-4" />
+                        Bot Management
+                    </button>
+                    <button
+                        onClick={() => openDeleteDialog(contextMenu.channel)}
+                        className="flex w-full items-center px-4 py-2 text-sm text-destructive hover:bg-destructive/10"
+                    >
+                        <Trash2 className="mr-2 h-4 w-4" />
+                        Delete Channel
+                    </button>
+                </div>
+            )}
+
+            {/* Message Context Menu */}
+            {messageContextMenu && (
+                <div
+                    ref={messageContextMenuRef}
+                    className="fixed z-50 w-48 rounded-md border border-border bg-popover shadow-lg py-1"
+                    style={{ top: messageContextMenu.y, left: messageContextMenu.x }}
+                >
+                    <button
+                        onClick={() => {
+                            if (messageContextMenu.message.nickname === nickname) {
+                                openEditMessageDialog();
+                            }
+                        }}
+                        disabled={messageContextMenu.message.nickname !== nickname}
+                        className={`flex w-full items-center px-4 py-2 text-sm ${messageContextMenu.message.nickname === nickname
+                            ? 'text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer'
+                            : 'text-muted-foreground cursor-not-allowed opacity-50'
+                            }`}
+                    >
+                        <Edit className="mr-2 h-4 w-4" />
+                        Edit Message
+                    </button>
+                    <button
+                        onClick={() => {
+                            if (messageContextMenu.message.nickname === nickname) {
+                                handleDeleteMessage(messageContextMenu.message);
+                            }
+                        }}
+                        disabled={messageContextMenu.message.nickname !== nickname}
+                        className={`flex w-full items-center px-4 py-2 text-sm ${messageContextMenu.message.nickname === nickname
+                            ? 'text-destructive hover:bg-destructive/10 cursor-pointer'
+                            : 'text-muted-foreground cursor-not-allowed opacity-50'
+                            }`}
+                    >
+                        <Trash2 className="mr-2 h-4 w-4" />
+                        Delete Message
+                    </button>
+                </div>
+            )}
         </>
     );
 }

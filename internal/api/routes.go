@@ -1109,21 +1109,29 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 
 	// Hook to handle chat_attachments creation (auth + metadata)
 	se.App.OnRecordCreateRequest("chat_attachments").BindFunc(func(e *core.RecordRequestEvent) error {
-		// 1. Verify authentication using custom signature
-		if _, err := auth.VerifyRequest(e.App, e.Request); err != nil {
-			return err
+		// 1. Check if channel_id is provided in the request
+		channelID := e.Request.FormValue("channel_id")
+		requireAuth := true
+
+		// If channel_id is provided, check if the channel allows guest uploads
+		if channelID != "" {
+			channelRecord, err := e.App.FindFirstRecordByData("channels", "id", channelID)
+			if err == nil {
+				// Check if allow_guest_uploads is true
+				if channelRecord.GetBool("allow_guest_uploads") {
+					requireAuth = false
+				}
+			}
 		}
 
-		// CHECK PERMISSIONS: Check if guests are allowed to upload files
-		// Note: File uploads are generic here, we might not know which channel they are intended for yet
-		// BUT, we can check if the user is admin or not.
-		// If we want per-channel checks, we'd need the channel ID in the request.
-		// For now, let's assume if strict guest controls are needed, we might need to enforce this at a higher level
-		// or pass context. However, since we don't have channel context here easily, we might skip this check or
-		// require channel ID in upload metadata.
-		// LIMITATION: We can't easily check channel permission here without channel ID.
+		// 2. Verify authentication if required
+		if requireAuth {
+			if _, err := auth.VerifyRequest(e.App, e.Request); err != nil {
+				return err
+			}
+		}
 
-		// 2. Extract file metadata and populate record fields
+		// 3. Extract file metadata and populate record fields
 		// PocketBase handles the file upload to "file" field automatically.
 		// We just need to populate the extra metadata fields we added.
 		file, header, err := e.Request.FormFile("file")
