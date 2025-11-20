@@ -1,4 +1,4 @@
-import { getMe } from "@/lib/api";
+import { getMe, updateAvatar as updateAvatarApi } from "@/lib/api";
 import { clearKeys, getPublicKey, hasKeys } from "@/lib/crypto";
 import type { ReactNode } from "react";
 import { createContext, useContext, useEffect, useState } from "react";
@@ -15,6 +15,7 @@ interface CryptoAuthContextType {
   hasLocalKeys: boolean;
   logout: () => void;
   refreshAuth: () => void;
+  updateAvatar: (avatarUrl: string | null) => Promise<void>;
 }
 
 const CryptoAuthContext = createContext<CryptoAuthContextType | undefined>(undefined);
@@ -32,6 +33,7 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
 
   const loadAuth = async () => {
     const hasAuth = hasKeys();
+    setHasLocalKeys(hasAuth);
     // Check for guest mode (only nickname stored)
     const storedNickname = localStorage.getItem("chat_nickname");
     const isGuestMode = !hasAuth && !!storedNickname;
@@ -64,6 +66,7 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
         setPublicKey(null);
         setUserId(null);
         setAvatar(null);
+        setHasLocalKeys(false);
       }
     } else if (isGuestMode) {
       setIsAuthenticated(false);
@@ -73,6 +76,7 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
       setUserId(null);
       setIsAdmin(false);
       setAvatar(null);
+      setHasLocalKeys(false);
     } else {
       setIsAuthenticated(false);
       setIsGuest(false);
@@ -81,6 +85,7 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
       setUserId(null);
       setIsAdmin(false);
       setAvatar(null);
+      setHasLocalKeys(false);
     }
   };
 
@@ -116,6 +121,16 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
     loadAuth();
   };
 
+  const updateAvatar = async (avatarUrl: string | null) => {
+    try {
+      const response = await updateAvatarApi(avatarUrl);
+      setAvatar(response.avatar || null);
+    } catch (error) {
+      console.error("Failed to update avatar:", error);
+      throw (error instanceof Error ? error : new Error(String(error)));
+    }
+  };
+
   return (
     <CryptoAuthContext.Provider
       value={{
@@ -130,6 +145,7 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
         isLoading,
         logout,
         refreshAuth,
+        updateAvatar,
       }}
     >
       {children}

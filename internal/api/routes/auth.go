@@ -47,6 +47,14 @@ func RegisterAuthRoutes(se *core.ServeEvent) {
 		return auth.UpdateNickname(e)
 	})
 
+	// Update avatar
+	se.Router.PATCH("/api/auth/avatar", func(e *core.RequestEvent) error {
+		if err := auth.VerifySignature(e.App)(e); err != nil {
+			return err
+		}
+		return auth.UpdateAvatar(e)
+	})
+
 	// Public user info endpoint - get user by pubkey (no auth required)
 	se.Router.GET("/api/users/{pubkey}", GetUserByPubkey)
 }

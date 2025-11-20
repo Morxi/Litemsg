@@ -18,7 +18,20 @@ import { useLocation } from "react-router-dom";
 import type { AttachmentMeta, AttachmentPayload, BotConfig, Message } from "@/components/dashboard/types";
 
 export default function Dashboard() {
-    const { isAuthenticated, isGuest, isAdmin, nickname, userId, isLoading, logout, hasLocalKeys, refreshAuth } = useCryptoAuth();
+    const {
+        isAuthenticated,
+        isGuest,
+        isAdmin,
+        nickname,
+        userId,
+        publicKey,
+        avatar,
+        isLoading,
+        logout,
+        hasLocalKeys,
+        refreshAuth,
+        updateAvatar
+    } = useCryptoAuth();
     const { connected, channels, messages, subscribeToChannel, publishMessage, refreshChannels } = useNatsClient();
     const { getUserMetadata, prefetchUsers } = useUserMetadata();
     const location = useLocation();
@@ -62,7 +75,7 @@ export default function Dashboard() {
     const [editMessageContent, setEditMessageContent] = useState("");
     const [unreadCounts, setUnreadCounts] = useState<Map<string, number>>(new Map());
     const [lastReadTimestamp, setLastReadTimestamp] = useState<Map<string, string>>(new Map());
-    const [userMetadataMap, setUserMetadataMap] = useState<Map<string, { is_admin: boolean; avatar?: string; id?: string }>>(new Map());
+    const [userMetadataMap, setUserMetadataMap] = useState<Map<string, { is_admin: boolean; avatar?: string | null; id?: string }>>(new Map());
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const contextMenuRef = useRef<HTMLDivElement>(null);
     const messageContextMenuRef = useRef<HTMLDivElement>(null);
@@ -200,13 +213,28 @@ export default function Dashboard() {
                 if (metadata) {
                     setUserMetadataMap(prev => new Map(prev).set(pubkey, {
                         is_admin: metadata.is_admin,
-                        avatar: metadata.avatar,
+                        avatar: metadata.avatar ?? null,
                         id: metadata.id,
                     }));
                 }
             });
         }
     }, [messages, selectedChannel, getUserMetadata, prefetchUsers]);
+
+    useEffect(() => {
+        if (!publicKey) return;
+        setUserMetadataMap(prev => {
+            const next = new Map(prev);
+            const existing = next.get(publicKey) ?? { is_admin: isAdmin, id: userId ?? undefined, avatar: avatar ?? null };
+            next.set(publicKey, {
+                ...existing,
+                is_admin: isAdmin,
+                avatar: avatar ?? null,
+                id: userId ?? existing.id,
+            });
+            return next;
+        });
+    }, [publicKey, avatar, isAdmin, userId]);
 
     // Close context menu when clicking outside
     useEffect(() => {
@@ -506,6 +534,7 @@ export default function Dashboard() {
         copySuccess,
         showRegisterDialog,
         nickname,
+        avatar,
         isAuthenticated,
         isAdmin,
         userId,
@@ -524,7 +553,8 @@ export default function Dashboard() {
         getPrivateKey,
         handleCopyPrivateKey,
         handleDownloadPrivateKey,
-        navItems
+        navItems,
+        updateAvatar
     };
 
     // File upload handlers (only for authenticated users)
@@ -810,7 +840,7 @@ export default function Dashboard() {
 
             <MessageContextMenu
                 contextMenu={messageContextMenu}
-                contextMenuRef={messageContextMenuRef}
+                contextMenuRef={messageContextMenuRef as RefObject<HTMLDivElement>}
                 nickname={nickname}
                 openEditMessageDialog={openEditMessageDialog}
                 onDeleteMessage={handleDeleteMessage}

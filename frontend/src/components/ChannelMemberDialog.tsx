@@ -13,6 +13,7 @@ import { useCryptoAuth } from "@/context/CryptoAuthContext";
 import { type Channel } from "@/hooks/useNatsClient";
 import { Check, Copy, Loader2, Trash2, UserPlus, Users } from "lucide-react";
 import { useEffect, useState } from "react";
+import { UserAvatar } from "@/components/UserAvatar";
 
 interface ChannelMemberDialogProps {
     open: boolean;
@@ -159,9 +160,11 @@ export function ChannelMemberDialog({ open, onOpenChange, channel }: ChannelMemb
                                                 className="flex items-center justify-between p-3"
                                             >
                                                 <div className="flex items-center gap-3">
-                                                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary">
-                                                        {member.expand?.user?.nickname?.substring(0, 2).toUpperCase() || "??"}
-                                                    </div>
+                                                    <UserAvatar
+                                                        name={member.expand?.user?.nickname || "Unknown User"}
+                                                        src={member.expand?.user?.avatar ?? null}
+                                                        size="sm"
+                                                    />
                                                     <div>
                                                         <p className="text-sm font-medium">
                                                             {member.expand?.user?.nickname || "Unknown User"}

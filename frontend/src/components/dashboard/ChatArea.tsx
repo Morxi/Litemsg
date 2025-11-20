@@ -16,7 +16,7 @@ interface ChatAreaProps {
     onDrop: (e: DragEvent) => void;
     currentMessages: Message[];
     uploadingFiles: string[];
-    userMetadataMap: Map<string, { is_admin: boolean; avatar?: string; id?: string }>;
+    userMetadataMap: Map<string, { is_admin: boolean; avatar?: string | null; id?: string }>;
     onMessageContextMenu: (e: MouseEvent, message: Message) => void;
     fileInputRef: RefObject<HTMLInputElement | null>;
     onFileSelect: (e: ChangeEvent<HTMLInputElement>) => void;
@@ -82,15 +82,15 @@ export default function ChatArea({
             <MessageInput
                 fileInputRef={fileInputRef}
                 onFileSelect={onFileSelect}
-                onSendMessage={onSendMessage}
+                onSendMessage={onSendMessage as (e: FormEvent<Element>) => void}
                 messageInput={messageInput}
                 onMessageInputChange={onMessageInputChange}
                 placeholder={messagePlaceholder}
-                isAuthenticated={isAuthenticated}
-                selectedChannelInfo={selectedChannelInfo}
-                connected={connected}
-                nickname={nickname}
-                selectedChannel={selectedChannel}
+                isAuthenticated={isAuthenticated as boolean}
+                selectedChannelInfo={selectedChannelInfo as Channel | null}
+                connected={connected as boolean}
+                nickname={nickname as string | null}
+                selectedChannel={selectedChannel as string | null}
             />
         </div>
     );

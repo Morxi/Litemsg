@@ -64,6 +64,10 @@ export interface UploadFileResponse extends PocketBaseAttachmentRecord {
   url: string;
 }
 
+export interface UpdateAvatarResponse {
+  avatar: string | null;
+}
+
 /**
  * Make an authenticated API request
  */
@@ -178,6 +182,14 @@ export async function updateNickname(nickname: string): Promise<AuthUser> {
     method: 'PATCH',
     path: '/auth/nickname',
     body: { nickname },
+  });
+}
+
+export async function updateAvatar(avatarUrl: string | null): Promise<UpdateAvatarResponse> {
+  return apiRequest<UpdateAvatarResponse>({
+    method: 'PATCH',
+    path: '/auth/avatar',
+    body: { avatar: avatarUrl },
   });
 }
 

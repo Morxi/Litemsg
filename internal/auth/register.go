@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
 )
@@ -124,5 +125,44 @@ func UpdateNickname(e *core.RequestEvent) error {
 
 	return e.JSON(http.StatusOK, map[string]interface{}{
 		"nickname": req.Nickname,
+	})
+}
+
+// UpdateAvatar allows users to update their avatar URL or clear it
+func UpdateAvatar(e *core.RequestEvent) error {
+	authUser := e.Get("authUser")
+	if authUser == nil {
+		return e.UnauthorizedError("Not authenticated", nil)
+	}
+
+	user, ok := authUser.(*core.Record)
+	if !ok {
+		return e.InternalServerError("Invalid user context", nil)
+	}
+
+	var req struct {
+		Avatar *string `json:"avatar"`
+	}
+	if err := e.BindBody(&req); err != nil {
+		return e.BadRequestError("Invalid request body", err)
+	}
+
+	avatarValue := ""
+	if req.Avatar != nil {
+		avatarValue = strings.TrimSpace(*req.Avatar)
+		if len(avatarValue) > 1024 {
+			return e.BadRequestError("Avatar URL is too long", nil)
+		}
+	}
+
+	user.Set("avatar", avatarValue)
+	if err := e.App.Save(user); err != nil {
+		return e.InternalServerError("Failed to update avatar", err)
+	}
+
+	log.Printf("[Auth] User updated avatar (set: %t)", avatarValue != "")
+
+	return e.JSON(http.StatusOK, map[string]interface{}{
+		"avatar": avatarValue,
 	})
 }

@@ -5,18 +5,18 @@ import { UserBadge } from "@/components/UserBadge";
 import AttachmentItem from "@/components/dashboard/AttachmentItem";
 import {
     collectAttachments,
-    getAvatarColor,
     parseAttachmentPayload,
     renderMessageContent,
     formatTime
 } from "@/components/dashboard/utils";
+import { UserAvatar } from "@/components/UserAvatar";
 import type { Message } from "@/components/dashboard/types";
 
 interface MessageListProps {
     messages: Message[];
     uploadingFiles: string[];
     selectedChannel?: string | null;
-    userMetadataMap: Map<string, { is_admin: boolean; avatar?: string; id?: string }>;
+    userMetadataMap: Map<string, { is_admin: boolean; avatar?: string | null; id?: string }>;
     onMessageContextMenu: (e: React.MouseEvent, message: Message) => void;
 }
 
@@ -67,14 +67,13 @@ export default function MessageList({
                             className="flex items-start gap-3 group"
                             onContextMenu={(e) => onMessageContextMenu(e, message)}
                         >
-                            <div className={`w-10 h-10 rounded-full ${getAvatarColor(message.nickname)} flex items-center justify-center text-white font-semibold text-sm flex-shrink-0 relative`}>
-                                {message.nickname.charAt(0).toUpperCase()}
+                            <UserAvatar name={message.nickname} src={userMeta?.avatar ?? null}>
                                 {msgPubkey && (
                                     <div className="absolute -bottom-1 -right-1 bg-background rounded-full p-0.5">
                                         <CheckCircle2 className="h-3 w-3 text-green-500 fill-green-500/20" />
                                     </div>
                                 )}
-                            </div>
+                            </UserAvatar>
                             <div className="flex-1 min-w-0">
                                 <div className="flex items-baseline gap-2 mb-1 relative">
                                     <span className="text-foreground font-semibold text-sm flex items-center gap-1">

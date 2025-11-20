@@ -3,7 +3,11 @@ import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from
 import { NavigationRoute, registerRoute } from 'workbox-routing'
 
 // Use web worker types
-declare let self: ServiceWorkerGlobalScope
+self: ServiceWorkerGlobalScope;
+self = self || (typeof self === 'object' && self.constructor === ServiceWorkerGlobalScope ? self : new ServiceWorkerGlobalScope());
+if (!self) {
+    throw new Error('ServiceWorkerGlobalScope is not available');
+}
 
 // Self-destruct old caches
 cleanupOutdatedCaches()

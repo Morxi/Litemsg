@@ -10,6 +10,9 @@ import type { Location } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import type { Channel } from "@/hooks/useNatsClient";
 import RegisterDialog from "@/components/RegisterDialog";
+import { useState } from "react";
+import { UserAvatar } from "@/components/UserAvatar";
+import AvatarSettingsDialog from "@/components/dashboard/AvatarSettingsDialog";
 
 interface SidebarFooterProps {
     isSettingsOpen: boolean;
@@ -21,6 +24,7 @@ interface SidebarFooterProps {
     copySuccess: boolean;
     showRegisterDialog: boolean;
     nickname?: string | null;
+    avatar?: string | null;
     isAuthenticated: boolean;
     isAdmin: boolean;
     userId?: string | null;
@@ -40,6 +44,7 @@ interface SidebarFooterProps {
     handleCopyPrivateKey: () => Promise<void>;
     handleDownloadPrivateKey: () => void;
     navItems: { href: string; label: string; icon: LucideIcon }[];
+    updateAvatar: (avatarUrl: string | null) => Promise<void>;
 }
 
 export default function SidebarFooter({
@@ -52,6 +57,7 @@ export default function SidebarFooter({
     copySuccess,
     showRegisterDialog,
     nickname,
+    avatar,
     isAuthenticated,
     isAdmin,
     userId,
@@ -70,22 +76,10 @@ export default function SidebarFooter({
     getPrivateKey,
     handleCopyPrivateKey,
     handleDownloadPrivateKey,
-    navItems
+    navItems,
+    updateAvatar
 }: SidebarFooterProps) {
-    const getAvatarColor = (name: string) => {
-        const colors = [
-            "bg-blue-500",
-            "bg-green-500",
-            "bg-purple-500",
-            "bg-orange-500",
-            "bg-pink-500",
-            "bg-indigo-500",
-            "bg-yellow-500",
-            "bg-red-500",
-        ];
-        const index = name.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0) % colors.length;
-        return colors[index];
-    };
+    const [isAvatarDialogOpen, setIsAvatarDialogOpen] = useState(false);
 
     return (
         <div className="px-2 py-2.5 border-t border-sidebar-border bg-sidebar">
@@ -97,13 +91,12 @@ export default function SidebarFooter({
                         className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground gap-2 w-full justify-start h-auto py-2 px-2"
                     >
                         {nickname ? (
-                            <div className="relative flex-shrink-0">
-                                <div className={`w-8 h-8 rounded-full ${getAvatarColor(nickname!)} flex items-center justify-center text-white font-semibold text-xs`}>
-                                    {nickname.charAt(0).toUpperCase()}
-                                </div>
-                                <div className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-sidebar ${connected ? 'bg-green-500' : 'bg-gray-400'}`}
-                                    title={connected ? 'Online' : 'Offline'} />
-                            </div>
+                            <UserAvatar name={nickname} src={avatar ?? null} size="sm">
+                                <div
+                                    className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-sidebar ${connected ? 'bg-green-500' : 'bg-gray-400'}`}
+                                    title={connected ? 'Online' : 'Offline'}
+                                />
+                            </UserAvatar>
                         ) : (
                             <User className="h-8 w-8 p-1 bg-muted rounded-full" />
                         )}
@@ -150,6 +143,25 @@ export default function SidebarFooter({
                                     ? "🔐 Anonymous account secured by Ed25519 keys"
                                     : "👤 Guest account (temporary session)"}
                             </p>
+                        </div>
+
+                        <div className="rounded-md border border-border p-3 space-y-3">
+                            <div className="flex items-center gap-3">
+                                <UserAvatar name={nickname || "Guest"} src={avatar ?? null} size="sm" />
+                                <div>
+                                    <p className="text-sm font-medium">Avatar</p>
+                                    <p className="text-xs text-muted-foreground">
+                                        Customize how other users see you in chat
+                                    </p>
+                                </div>
+                            </div>
+                            <Button
+                                variant="outline"
+                                className="w-full"
+                                onClick={() => setIsAvatarDialogOpen(true)}
+                            >
+                                Manage Avatar
+                            </Button>
                         </div>
 
                         <nav className="space-y-2">
@@ -328,6 +340,14 @@ export default function SidebarFooter({
                 onSuccess={() => {
                     refreshAuth();
                 }}
+            />
+
+            <AvatarSettingsDialog
+                open={isAvatarDialogOpen}
+                onOpenChange={setIsAvatarDialogOpen}
+                currentAvatar={avatar ?? null}
+                nickname={nickname ?? undefined}
+                updateAvatar={updateAvatar}
             />
         </div>
     );
