@@ -1,14 +1,7 @@
 import { useState, useCallback, useRef } from 'react';
-import { getUserByPubkey } from '@/lib/api';
+import { getUserByPubkey, type UserProfile } from '@/lib/api';
 
-export interface UserMetadata {
-  id: string;
-  nickname: string;
-  pubkey: string;
-  is_admin: boolean;
-  avatar?: string;
-  created: string;
-}
+export type UserMetadata = UserProfile;
 
 interface CacheEntry {
   data: UserMetadata;

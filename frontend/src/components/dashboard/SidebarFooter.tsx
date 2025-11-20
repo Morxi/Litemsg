@@ -4,7 +4,9 @@ import { Switch } from "@/components/ui/switch";
 import { UserBadge } from "@/components/UserBadge";
 import { ThemeCustomizer } from "@/components/theme-customizer";
 import { AlertTriangle, Copy, Download, Key, LogOut, MessageSquare, Settings, User } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { Link } from "react-router-dom";
+import type { Location } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import type { Channel } from "@/hooks/useNatsClient";
 import RegisterDialog from "@/components/RegisterDialog";
@@ -31,13 +33,13 @@ interface SidebarFooterProps {
     subscribePush: (channelId: string) => void;
     unsubscribePush: (channelId: string) => void;
     isPushLoading: boolean;
-    location: any;
+    location: Location;
     refreshAuth: () => void;
     logout: () => void;
     getPrivateKey: () => string | null;
     handleCopyPrivateKey: () => Promise<void>;
     handleDownloadPrivateKey: () => void;
-    navItems: { href: string; label: string; icon: any }[];
+    navItems: { href: string; label: string; icon: LucideIcon }[];
 }
 
 export default function SidebarFooter({

@@ -2,20 +2,72 @@
 
 import { getPrivateKey, getPublicKey, signMessage } from './crypto';
 import { pb } from './pocketbase';
+import type { Channel } from '@/hooks/useNatsClient';
 
 const API_BASE = '/api';
 
 interface RequestOptions {
   method: string;
   path: string;
-  body?: any;
+  body?: unknown;
   requiresAuth?: boolean;
+}
+
+export interface AuthUser {
+  id: string;
+  nickname: string;
+  is_admin: boolean;
+  avatar?: string | null;
+  public_key?: string;
+}
+
+export interface UserProfile {
+  id: string;
+  nickname: string;
+  pubkey: string;
+  is_admin: boolean;
+  avatar?: string;
+  created: string;
+}
+
+export interface UpdateChannelPayload {
+  description?: string;
+  persist_messages?: boolean;
+  allow_guest_messages?: boolean;
+  allow_guest_uploads?: boolean;
+  is_private?: boolean;
+  max_age_days?: number;
+  max_msgs?: number;
+}
+
+export interface ApiSuccessResponse {
+  success: boolean;
+  message?: string;
+  [key: string]: unknown;
+}
+
+interface PocketBaseAttachmentRecord {
+  id: string;
+  collectionId?: string;
+  collectionName?: string;
+  created?: string;
+  updated?: string;
+  file: string;
+  original_filename?: string;
+  mime_type?: string;
+  size?: number;
+  [key: string]: unknown;
+}
+
+export interface UploadFileResponse extends PocketBaseAttachmentRecord {
+  filename: string;
+  url: string;
 }
 
 /**
  * Make an authenticated API request
  */
-export async function apiRequest<T = any>(options: RequestOptions): Promise<T> {
+export async function apiRequest<T = unknown>(options: RequestOptions): Promise<T> {
   const { method, path, body, requiresAuth = true } = options;
   
   const headers: Record<string, string> = {
@@ -105,24 +157,24 @@ export async function register(nickname: string): Promise<RegisterResponse> {
   });
 }
 
-export async function getMe(): Promise<any> {
-  return apiRequest({
+export async function getMe(): Promise<AuthUser> {
+  return apiRequest<AuthUser>({
     method: 'GET',
     path: '/auth/me',
   });
 }
 
 // Get user info by public key (no auth required)
-export async function getUserByPubkey(pubkey: string): Promise<any> {
-  return apiRequest({
+export async function getUserByPubkey(pubkey: string): Promise<UserProfile> {
+  return apiRequest<UserProfile>({
     method: 'GET',
     path: `/users/${pubkey}`,
     requiresAuth: false,
   });
 }
 
-export async function updateNickname(nickname: string): Promise<any> {
-  return apiRequest({
+export async function updateNickname(nickname: string): Promise<AuthUser> {
+  return apiRequest<AuthUser>({
     method: 'PATCH',
     path: '/auth/nickname',
     body: { nickname },
@@ -130,8 +182,8 @@ export async function updateNickname(nickname: string): Promise<any> {
 }
 
 // Channels API
-export async function getChannels(): Promise<any[]> {
-  return apiRequest({
+export async function getChannels(): Promise<Channel[]> {
+  return apiRequest<Channel[]>({
     method: 'GET',
     path: '/channels',
     requiresAuth: false,
@@ -144,8 +196,8 @@ export async function createChannel(
   persistMessages: boolean,
   maxAge?: number,
   maxMsgs?: number
-): Promise<any> {
-  return apiRequest({
+): Promise<Channel> {
+  return apiRequest<Channel>({
     method: 'POST',
     path: '/channels',
     body: { 
@@ -158,16 +210,16 @@ export async function createChannel(
   });
 }
 
-export async function updateChannel(id: string, data: any): Promise<any> {
-  return apiRequest({
+export async function updateChannel(id: string, data: UpdateChannelPayload): Promise<Channel> {
+  return apiRequest<Channel>({
     method: 'PATCH',
     path: `/channels/${id}`,
     body: data,
   });
 }
 
-export async function deleteChannel(id: string): Promise<any> {
-  return apiRequest({
+export async function deleteChannel(id: string): Promise<ApiSuccessResponse> {
+  return apiRequest<ApiSuccessResponse>({
     method: 'DELETE',
     path: `/channels/${id}`,
   });
@@ -181,8 +233,8 @@ export async function sendMessage(
   timestamp: number,
   messagePubkey: string,
   messageSignature: string
-): Promise<any> {
-  return apiRequest({
+): Promise<ApiSuccessResponse> {
+  return apiRequest<ApiSuccessResponse>({
     method: 'POST',
     path: '/messages',
     body: {
@@ -196,23 +248,23 @@ export async function sendMessage(
   });
 }
 
-export async function editMessage(messageId: string, content: string): Promise<any> {
-  return apiRequest({
+export async function editMessage(messageId: string, content: string): Promise<ApiSuccessResponse> {
+  return apiRequest<ApiSuccessResponse>({
     method: 'PATCH',
     path: `/messages/${messageId}`,
     body: { content },
   });
 }
 
-export async function deleteMessage(messageId: string): Promise<any> {
-  return apiRequest({
+export async function deleteMessage(messageId: string): Promise<ApiSuccessResponse> {
+  return apiRequest<ApiSuccessResponse>({
     method: 'DELETE',
     path: `/messages/${messageId}`,
   });
 }
 
 // File upload API (requires authentication)
-export async function uploadFile(file: File, channelId?: string): Promise<any> {
+export async function uploadFile(file: File, channelId?: string): Promise<UploadFileResponse> {
   const formData = new FormData();
   formData.append('file', file);
   
@@ -252,7 +304,7 @@ export async function uploadFile(file: File, channelId?: string): Promise<any> {
   
   try {
     // Use PocketBase SDK to upload
-    const record = await pb.collection('chat_attachments').create(formData, {
+    const record = await pb.collection<PocketBaseAttachmentRecord>('chat_attachments').create(formData, {
       headers: Object.keys(headers).length > 0 ? headers : undefined,
     });
 
@@ -266,7 +318,7 @@ export async function uploadFile(file: File, channelId?: string): Promise<any> {
       url: url,
       filename: filename, // Ensure filename is available at top level if needed
     };
-  } catch (err) {
+  } catch (err: unknown) {
     console.error("Upload error:", err);
     const message = err instanceof Error ? err.message : 'Unknown error';
     throw new Error(`Upload failed: ${message}`);

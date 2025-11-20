@@ -12,7 +12,7 @@ import { createChannel as apiCreateChannel, deleteChannel as apiDeleteChannel, d
 import { getPrivateKey } from "@/lib/crypto";
 import { signChatMessage } from "@/lib/message";
 import { LayoutDashboard, Server } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useLocation } from "react-router-dom";
 
 import type { AttachmentMeta, AttachmentPayload, BotConfig, Message } from "@/components/dashboard/types";
@@ -794,7 +794,7 @@ export default function Dashboard() {
 
             <ChannelContextMenu
                 contextMenu={contextMenu}
-                contextMenuRef={contextMenuRef}
+                contextMenuRef={contextMenuRef as RefObject<HTMLDivElement>}
                 isPushSupported={isPushSupported}
                 isSubscribedTo={isSubscribedTo}
                 subscribePush={subscribePush}

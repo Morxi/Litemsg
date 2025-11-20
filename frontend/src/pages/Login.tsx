@@ -23,6 +23,12 @@ interface LoginProps {
     onSuccess?: () => void;
 }
 
+interface LocationState {
+    from?: {
+        pathname?: string;
+    };
+}
+
 export default function Login({ isDialog = false, onSuccess }: LoginProps) {
     const { user } = useAuth();
     const navigate = useNavigate();
@@ -32,7 +38,8 @@ export default function Login({ isDialog = false, onSuccess }: LoginProps) {
 
     // Redirect if already logged in (only for full page)
     if (!isDialog && user) {
-        const from = (location.state as any)?.from?.pathname || "/";
+        const previousLocation = location.state as LocationState | null;
+        const from = previousLocation?.from?.pathname || "/";
         navigate(from, { replace: true });
     }
 
@@ -58,7 +65,7 @@ export default function Login({ isDialog = false, onSuccess }: LoginProps) {
             } else if (!isDialog) {
                 navigate("/");
             }
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error(err);
             setError("Invalid email or password.");
         } finally {
