@@ -8,19 +8,19 @@ export interface Message {
     nickname: string;
     content: string;
     timestamp: string;
-    type?: string; // "message", "update", "delete"
+    pubkey?: string;
     edited?: boolean;
-    pubkey?: string; // Ed25519 public key for verified messages
-    signature?: string; // Ed25519 signature
 }
 
 export interface Channel {
     id: string;
     name: string;
     description: string;
+    createdAt: string;
     persist_messages: boolean;
-    message_count: number;
-    created: string;
+    allow_guest_messages: boolean;
+    allow_guest_uploads: boolean;
+    is_private: boolean;
 }
 
 const HISTORY_LIMIT = 50;
@@ -109,35 +109,9 @@ export const useNatsClient = () => {
         }
     };
 
-    const mergeMessageBatch = useCallback((channelId: string, incoming: Message[]) => {
-        if (!incoming || incoming.length === 0) {
-            return;
-        }
-
-        setMessages((prev) => {
-            const existing = prev.get(channelId) || [];
-            const existingIds = new Set(existing.map((msg) => msg.id));
-            let changed = false;
-
-            const merged = [...existing];
-            for (const msg of incoming) {
-                if (!existingIds.has(msg.id)) {
-                    merged.push(msg);
-                    changed = true;
-                }
-            }
-
-            if (!changed) {
-                return prev;
-            }
-
-            merged.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
-
-            const next = new Map(prev);
-            next.set(channelId, merged);
-            return next;
-        });
-    }, []);
+    const refreshChannels = async () => {
+        await fetchChannels();
+    };
 
     const fetchChannelHistory = useCallback(async (channelId: string, limit = HISTORY_LIMIT) => {
         try {
@@ -150,61 +124,44 @@ export const useNatsClient = () => {
             const history: Message[] = await response.json();
             console.log(`[NATS] Fetched ${history.length} messages for ${channelId}`);
 
-            mergeMessageBatch(channelId, history);
+            setMessages((prev) => {
+                const existing = prev.get(channelId) || [];
+                const historyIds = new Set(history.map((msg) => msg.id));
+                const merged = [...history];
+                for (const msg of existing) {
+                    if (!historyIds.has(msg.id)) {
+                        merged.push(msg);
+                    }
+                }
+
+                // Sort by timestamp to ensure correct order
+                merged.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+
+                const newMap = new Map(prev);
+                newMap.set(channelId, merged);
+                return newMap;
+            });
         } catch (err) {
             console.error(`Failed to fetch history for ${channelId}:`, err);
         }
-    }, [mergeMessageBatch]);
-
-    const fetchPersistedMessages = useCallback(async (channelId: string, limit = HISTORY_LIMIT) => {
-        try {
-            console.log(`[NATS] Fetching persisted history for channel: ${channelId}`);
-            const response = await fetch(`/api/channels/${channelId}/messages/persisted?limit=${limit}`);
-            if (!response.ok) {
-                console.error(`Failed to fetch persisted history for ${channelId}:`, response.statusText);
-                return;
-            }
-            const persisted: Message[] = await response.json();
-            console.log(`[NATS] Fetched ${persisted.length} persisted messages for ${channelId}`);
-
-            mergeMessageBatch(channelId, persisted);
-        } catch (err) {
-            console.error(`Failed to fetch persisted messages for ${channelId}:`, err);
-        }
-    }, [mergeMessageBatch]);
+    }, []);
 
     const appendMessage = useCallback((channelId: string, incoming: Message) => {
         console.log(`[NATS] Received message for ${channelId}:`, incoming);
-        
-        // Handle different message types
-        if (incoming.type === 'update') {
-            // Update existing message
-            setMessages((prev) => {
-                const existing = prev.get(channelId) || [];
-                const updated = existing.map((msg) => {
-                    if (msg.id === incoming.id) {
-                        return { ...msg, content: incoming.content, edited: true };
-                    }
-                    return msg;
-                });
-                const next = new Map(prev);
-                next.set(channelId, updated);
-                return next;
-            });
-        } else if (incoming.type === 'delete') {
-            // Remove message
-            setMessages((prev) => {
-                const existing = prev.get(channelId) || [];
-                const filtered = existing.filter((msg) => msg.id !== incoming.id);
-                const next = new Map(prev);
-                next.set(channelId, filtered);
-                return next;
-            });
-        } else {
-            // Regular message - add to list
-            mergeMessageBatch(channelId, [incoming]);
-        }
-    }, [mergeMessageBatch]);
+        setMessages((prev) => {
+            const channelMessages = prev.get(channelId) || [];
+            if (channelMessages.some((msg) => msg.id === incoming.id)) {
+                return prev;
+            }
+            const newMessages = [...channelMessages, incoming];
+            // Ensure sorted (though usually appending is enough if time flows forward)
+            newMessages.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+
+            const newMap = new Map(prev);
+            newMap.set(channelId, newMessages);
+            return newMap;
+        });
+    }, []);
 
     const subscribeToChannel = useCallback(async (channelId: string) => {
         if (!ncRef.current || !connected) {
@@ -246,13 +203,9 @@ export const useNatsClient = () => {
         }
 
         // THEN fetch history
-        const channelConfig = channels.find((ch) => ch.id === channelId);
-        if (channelConfig?.persist_messages) {
-            await fetchPersistedMessages(channelId);
-        }
         await fetchChannelHistory(channelId);
 
-    }, [appendMessage, channels, connected, fetchChannelHistory, fetchPersistedMessages]);
+    }, [appendMessage, connected, fetchChannelHistory]);
 
     const unsubscribeFromChannel = (channelId: string) => {
         const sub = subscriptionsRef.current.get(channelId);
@@ -280,18 +233,14 @@ export const useNatsClient = () => {
         ncRef.current.publish(subject, codecRef.current.encode(message));
     };
 
-    const createChannel = async (name: string, description: string, persistMessages = true) => {
+    const createChannel = async (name: string, description: string) => {
         try {
             const response = await fetch('/api/channels', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                 },
-                body: JSON.stringify({
-                    name,
-                    description,
-                    persist_messages: persistMessages
-                }),
+                body: JSON.stringify({ name, description }),
             });
 
             if (response.ok) {
@@ -320,89 +269,6 @@ export const useNatsClient = () => {
         }
     };
 
-    const deleteChannel = async (channelId: string) => {
-        try {
-            console.log(`[NATS Client] Deleting channel: ${channelId}`);
-            const response = await fetch(`/api/channels/${channelId}`, {
-                method: 'DELETE',
-            });
-
-            if (response.ok) {
-                // Remove channel from local state
-                setChannels((prev) => prev.filter(c => c.id !== channelId));
-
-                // Clean up messages for this channel
-                setMessages((prev) => {
-                    const newMap = new Map(prev);
-                    newMap.delete(channelId);
-                    return newMap;
-                });
-
-                // Unsubscribe if currently subscribed
-                unsubscribeFromChannel(channelId);
-                console.log(`[NATS Client] Channel deleted successfully: ${channelId}`);
-                return true;
-            } else {
-                // Try to get error message from response
-                let errorMessage = 'Failed to delete channel';
-                try {
-                    const errorData = await response.json();
-                    if (errorData.message) {
-                        errorMessage = errorData.message;
-                    } else if (errorData.data?.message) {
-                        errorMessage = errorData.data.message;
-                    }
-                } catch {
-                    // If parsing fails, use status text
-                    errorMessage = `Failed to delete channel: ${response.statusText}`;
-                }
-                throw new Error(errorMessage);
-            }
-        } catch (err) {
-            console.error('Failed to delete channel:', err);
-            throw err;
-        }
-    };
-
-    const updateChannel = async (channelId: string, description: string, persistMessages: boolean) => {
-        try {
-            console.log(`[NATS Client] Updating channel: ${channelId}`);
-            const response = await fetch(`/api/channels/${channelId}`, {
-                method: 'PATCH',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                    description,
-                    persist_messages: persistMessages
-                }),
-            });
-
-            if (response.ok) {
-                const updatedChannel = await response.json();
-                setChannels((prev) => prev.map(c => c.id === channelId ? updatedChannel : c));
-                console.log(`[NATS Client] Channel updated successfully: ${channelId}`);
-                return updatedChannel;
-            } else {
-                let errorMessage = 'Failed to update channel';
-                try {
-                    const errorData = await response.json();
-                    if (errorData.message) {
-                        errorMessage = errorData.message;
-                    } else if (errorData.data?.message) {
-                        errorMessage = errorData.data.message;
-                    }
-                } catch {
-                    errorMessage = `Failed to update channel: ${response.statusText}`;
-                }
-                throw new Error(errorMessage);
-            }
-        } catch (err) {
-            console.error('Failed to update channel:', err);
-            throw err;
-        }
-    };
-
     return {
         connected,
         channels,
@@ -411,10 +277,6 @@ export const useNatsClient = () => {
         unsubscribeFromChannel,
         publishMessage,
         createChannel,
-        deleteChannel,
-        updateChannel,
-        fetchPersistedMessages,
-        refreshChannels: fetchChannels,
+        refreshChannels,
     };
 };
-

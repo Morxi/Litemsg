@@ -1,23 +1,23 @@
+import { ThemeCustomizer } from "@/components/theme-customizer";
 import {
     Dialog,
     DialogContent,
-    DialogTrigger,
+    DialogDescription,
     DialogHeader,
     DialogTitle,
-    DialogDescription,
+    DialogTrigger,
 } from "@/components/ui/dialog";
 import { useCryptoAuth } from "@/context/CryptoAuthContext";
+import { getPrivateKey } from "@/lib/crypto";
 import { cn } from "@/lib/utils";
-import { LayoutDashboard, LogOut, Server, Settings, User, Key, Copy, Download, AlertTriangle } from "lucide-react";
+import { AlertTriangle, Copy, Download, Key, LayoutDashboard, LogOut, Server, Settings, User } from "lucide-react";
 import { useState } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
-import { Button } from "./ui/button";
-import { ThemeCustomizer } from "@/components/theme-customizer";
-import { getPrivateKey } from "@/lib/crypto";
 import RegisterDialog from "./RegisterDialog";
+import { Button } from "./ui/button";
 
 export default function DashboardLayout() {
-    const { isAuthenticated, isGuest, nickname, logout, isLoading, refreshAuth } = useCryptoAuth();
+    const { isAuthenticated, hasLocalKeys, isGuest, nickname, logout, isLoading, refreshAuth } = useCryptoAuth();
     const location = useLocation();
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [isExportKeyOpen, setIsExportKeyOpen] = useState(false);
@@ -176,7 +176,7 @@ export default function DashboardLayout() {
                                         </Button>
                                     </ThemeCustomizer>
 
-                                    {isAuthenticated && (
+                                    {(isAuthenticated || hasLocalKeys) && (
                                         <Button
                                             variant="outline"
                                             className="w-full justify-start gap-2 text-orange-600 hover:text-orange-700 hover:bg-orange-50 dark:hover:bg-orange-950"

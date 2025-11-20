@@ -81,6 +81,9 @@ func EnsureCollections(app core.App) error {
 			&core.NumberField{Name: "message_count"},  // Total messages sent
 			&core.NumberField{Name: "max_age_days"},   // Max age for non-persistent channels (days)
 			&core.NumberField{Name: "max_msgs"},       // Max messages for non-persistent channels
+			&core.BoolField{Name: "allow_guest_messages"}, // Whether guests can send messages
+			&core.BoolField{Name: "allow_guest_uploads"},  // Whether guests can upload files
+			&core.BoolField{Name: "is_private"},           // Whether channel is private (not listed for guests/non-members)
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
@@ -105,12 +108,140 @@ func EnsureCollections(app core.App) error {
 			channelCollection.Fields.Add(&core.NumberField{Name: "max_msgs"})
 			needsUpdate = true
 		}
+		if channelCollection.Fields.GetByName("allow_guest_messages") == nil {
+			channelCollection.Fields.Add(&core.BoolField{Name: "allow_guest_messages"})
+			needsUpdate = true
+		}
+		if channelCollection.Fields.GetByName("allow_guest_uploads") == nil {
+			channelCollection.Fields.Add(&core.BoolField{Name: "allow_guest_uploads"})
+			needsUpdate = true
+		}
+		if channelCollection.Fields.GetByName("is_private") == nil {
+			channelCollection.Fields.Add(&core.BoolField{Name: "is_private"})
+			needsUpdate = true
+		}
 		if needsUpdate {
 			if err := app.Save(channelCollection); err != nil {
 				return err
 			}
-			log.Println("Updated collection: channels (added retention fields)")
+			log.Println("Updated collection: channels (added new config fields)")
 		}
+	}
+
+	// 7. chat_users (for anonymous users with ed25519 key auth)
+	chatUserCollection, err := app.FindCollectionByNameOrId("chat_users")
+	if err != nil {
+		chatUserCollection = core.NewBaseCollection("chat_users")
+		chatUserCollection.Fields.Add(
+			&core.TextField{Name: "nickname", Required: true},
+			&core.TextField{Name: "pubkey", Required: true}, // Ed25519 public key (hex encoded)
+			&core.BoolField{Name: "is_admin"},               // Administrator flag
+			&core.TextField{Name: "avatar"},                 // Avatar URL or identifier
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		// Add unique index for public key and nickname
+		chatUserCollection.Indexes = []string{
+			"CREATE UNIQUE INDEX idx_chat_users_pubkey ON chat_users (pubkey)",
+			"CREATE UNIQUE INDEX idx_chat_users_nickname ON chat_users (nickname)",
+		}
+
+		if err := app.Save(chatUserCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: chat_users")
+	} else {
+		// Update existing collection to add avatar field if missing
+		needsUpdate := false
+		if chatUserCollection.Fields.GetByName("avatar") == nil {
+			chatUserCollection.Fields.Add(&core.TextField{Name: "avatar"})
+			needsUpdate = true
+		}
+		if needsUpdate {
+			if err := app.Save(chatUserCollection); err != nil {
+				return err
+			}
+			log.Println("Updated collection: chat_users (added avatar field)")
+		}
+	}
+
+	// 8. channel_members (for channel memberships and roles)
+	memberCollection, err := app.FindCollectionByNameOrId("channel_members")
+	if err != nil {
+		memberCollection = core.NewBaseCollection("channel_members")
+		memberCollection.Fields.Add(
+			&core.RelationField{
+				Name:          "channel",
+				CollectionId:  channelCollection.Id,
+				CascadeDelete: true,
+				MaxSelect:     1,
+				Required:      true,
+			},
+			&core.RelationField{
+				Name:          "user",
+				CollectionId:  chatUserCollection.Id,
+				CascadeDelete: true,
+				MaxSelect:     1,
+				Required:      true,
+			},
+			&core.SelectField{
+				Name:      "role",
+				Values:    []string{"owner", "admin", "member"},
+				MaxSelect: 1,
+				Required:  true,
+			},
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		// Add unique index to prevent duplicate memberships
+		memberCollection.Indexes = []string{
+			"CREATE UNIQUE INDEX idx_channel_members_channel_user ON channel_members (channel, user)",
+		}
+
+		if err := app.Save(memberCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: channel_members")
+	}
+
+	// 9. channel_invitations (for invitation links)
+	inviteCollection, err := app.FindCollectionByNameOrId("channel_invitations")
+	if err != nil {
+		inviteCollection = core.NewBaseCollection("channel_invitations")
+		inviteCollection.Fields.Add(
+			&core.RelationField{
+				Name:          "channel",
+				CollectionId:  channelCollection.Id,
+				CascadeDelete: true,
+				MaxSelect:     1,
+				Required:      true,
+			},
+			&core.TextField{Name: "code", Required: true}, // Unique invite code
+			&core.NumberField{Name: "uses"},               // Number of times used
+			&core.NumberField{Name: "max_uses"},           // Max allowed uses (0 = unlimited)
+			&core.DateField{Name: "expires_at"},           // Expiration date (optional)
+			&core.RelationField{
+				Name:          "created_by",
+				CollectionId:  chatUserCollection.Id,
+				CascadeDelete: false,
+				MaxSelect:     1,
+				Required:      true,
+			},
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		// Add unique index for invite code
+		inviteCollection.Indexes = []string{
+			"CREATE UNIQUE INDEX idx_channel_invitations_code ON channel_invitations (code)",
+		}
+
+		if err := app.Save(inviteCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: channel_invitations")
 	}
 
 	// 4. chat_attachments (for file/image attachments)
@@ -317,14 +448,17 @@ func EnsureCollections(app core.App) error {
 	totalChannels, err := app.CountRecords("channels")
 	if err == nil && totalChannels == 0 {
 		defaultChannels := []struct {
-			name            string
-			description     string
-			persistMessages bool
+			name                string
+			description         string
+			persistMessages     bool
+			allowGuestMessages  bool
+			allowGuestUploads   bool
+			isPrivate           bool
 		}{
-			{"general", "General discussion", true},
-			{"random", "Random chat", true},
-			{"announcements", "Important announcements", true},
-			{"temp", "Temporary chat (no persistence)", false},
+			{"general", "General discussion", true, true, true, false},
+			{"random", "Random chat", true, true, true, false},
+			{"announcements", "Important announcements", true, false, false, false},
+			{"temp", "Temporary chat (no persistence)", false, true, true, false},
 		}
 
 		for _, ch := range defaultChannels {
@@ -334,6 +468,9 @@ func EnsureCollections(app core.App) error {
 			record.Set("persist_messages", ch.persistMessages)
 			record.Set("active", true)
 			record.Set("message_count", 0)
+			record.Set("allow_guest_messages", ch.allowGuestMessages)
+			record.Set("allow_guest_uploads", ch.allowGuestUploads)
+			record.Set("is_private", ch.isPrivate)
 
 			if err := app.Save(record); err != nil {
 				log.Printf("Failed to create default channel %s: %v", ch.name, err)
@@ -359,44 +496,6 @@ func EnsureCollections(app core.App) error {
 			log.Printf("Failed to create default nats instance: %v", err)
 		} else {
 			log.Println("Created default nats instance record")
-		}
-	}
-
-	// 7. chat_users (for anonymous users with ed25519 key auth)
-	chatUserCollection, err := app.FindCollectionByNameOrId("chat_users")
-	if err != nil {
-		chatUserCollection = core.NewBaseCollection("chat_users")
-		chatUserCollection.Fields.Add(
-			&core.TextField{Name: "nickname", Required: true},
-			&core.TextField{Name: "pubkey", Required: true}, // Ed25519 public key (hex encoded)
-			&core.BoolField{Name: "is_admin"},               // Administrator flag
-			&core.TextField{Name: "avatar"},                 // Avatar URL or identifier
-			&core.AutodateField{Name: "created", OnCreate: true},
-			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
-		)
-
-		// Add unique index for public key and nickname
-		chatUserCollection.Indexes = []string{
-			"CREATE UNIQUE INDEX idx_chat_users_pubkey ON chat_users (pubkey)",
-			"CREATE UNIQUE INDEX idx_chat_users_nickname ON chat_users (nickname)",
-		}
-
-		if err := app.Save(chatUserCollection); err != nil {
-			return err
-		}
-		log.Println("Created collection: chat_users")
-	} else {
-		// Update existing collection to add avatar field if missing
-		needsUpdate := false
-		if chatUserCollection.Fields.GetByName("avatar") == nil {
-			chatUserCollection.Fields.Add(&core.TextField{Name: "avatar"})
-			needsUpdate = true
-		}
-		if needsUpdate {
-			if err := app.Save(chatUserCollection); err != nil {
-				return err
-			}
-			log.Println("Updated collection: chat_users (added avatar field)")
 		}
 	}
 

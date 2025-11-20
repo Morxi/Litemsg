@@ -87,13 +87,32 @@ export function hexToBytes(hex: string): Uint8Array {
   return bytes;
 }
 
-// Storage helpers - Only store keys, not user metadata
+// Storage helpers - Store keys plus optional metadata for quick access
 const STORAGE_KEY_PRIVATE = 'chat_private_key';
 const STORAGE_KEY_PUBLIC = 'chat_public_key';
+const STORAGE_KEY_NICKNAME = 'chat_nickname';
+const STORAGE_KEY_USER_ID = 'chat_user_id';
+const STORAGE_KEY_IS_ADMIN = 'chat_is_admin';
+const STORAGE_KEY_AVATAR = 'chat_avatar';
 
-export function saveKeys(publicKey: string, privateKey: string) {
+type KeyMetadata = {
+  nickname?: string | null;
+  userId?: string | null;
+  isAdmin?: boolean | null;
+  avatar?: string | null;
+};
+
+export function saveKeys(publicKey: string, privateKey: string, metadata?: KeyMetadata) {
   localStorage.setItem(STORAGE_KEY_PUBLIC, publicKey);
   localStorage.setItem(STORAGE_KEY_PRIVATE, privateKey);
+  console.log("current key saved in localstorage", localStorage.getItem(STORAGE_KEY_PUBLIC));
+
+  if (metadata) {
+    persistOptionalString(STORAGE_KEY_NICKNAME, metadata.nickname);
+    persistOptionalString(STORAGE_KEY_USER_ID, metadata.userId);
+    persistOptionalBoolean(STORAGE_KEY_IS_ADMIN, metadata.isAdmin);
+    persistOptionalString(STORAGE_KEY_AVATAR, metadata.avatar);
+  }
 }
 
 export function getPrivateKey(): string | null {
@@ -105,11 +124,42 @@ export function getPublicKey(): string | null {
 }
 
 export function clearKeys() {
+  console.log("keys cleared from localstorage");
   localStorage.removeItem(STORAGE_KEY_PRIVATE);
   localStorage.removeItem(STORAGE_KEY_PUBLIC);
+  localStorage.removeItem(STORAGE_KEY_NICKNAME);
+  localStorage.removeItem(STORAGE_KEY_USER_ID);
+  localStorage.removeItem(STORAGE_KEY_IS_ADMIN);
+  localStorage.removeItem(STORAGE_KEY_AVATAR);
 }
 
 export function hasKeys(): boolean {
   return !!getPrivateKey() && !!getPublicKey();
+}
+
+function persistOptionalString(key: string, value?: string | null) {
+  if (value === undefined) {
+    return;
+  }
+
+  if (value === null || value === '') {
+    localStorage.removeItem(key);
+    return;
+  }
+
+  localStorage.setItem(key, value);
+}
+
+function persistOptionalBoolean(key: string, value?: boolean | null) {
+  if (value === undefined) {
+    return;
+  }
+
+  if (value === null) {
+    localStorage.removeItem(key);
+    return;
+  }
+
+  localStorage.setItem(key, value ? '1' : '0');
 }
 

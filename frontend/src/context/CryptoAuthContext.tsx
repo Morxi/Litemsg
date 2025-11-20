@@ -1,7 +1,7 @@
-import { clearKeys, getPublicKey, hasKeys } from "@/lib/crypto";
 import { getMe } from "@/lib/api";
-import { createContext, useContext, useEffect, useState } from "react";
+import { clearKeys, getPublicKey, hasKeys } from "@/lib/crypto";
 import type { ReactNode } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 
 interface CryptoAuthContextType {
   isAuthenticated: boolean;
@@ -12,6 +12,7 @@ interface CryptoAuthContextType {
   userId: string | null;
   avatar: string | null;
   isLoading: boolean;
+  hasLocalKeys: boolean;
   logout: () => void;
   refreshAuth: () => void;
 }
@@ -20,6 +21,7 @@ const CryptoAuthContext = createContext<CryptoAuthContextType | undefined>(undef
 
 export function CryptoAuthProvider({ children }: { children: ReactNode }) {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [hasLocalKeys, setHasLocalKeys] = useState(false);
   const [isGuest, setIsGuest] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [nickname, setNickname] = useState<string | null>(null);
@@ -45,10 +47,16 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
         setUserId(userInfo.id);
         setIsAdmin(userInfo.is_admin || false);
         setAvatar(userInfo.avatar || null);
-      } catch (error) {
+      } catch (error: unknown) {
         console.error("Failed to fetch user info:", error);
-        // If API call fails, clear keys and logout
-        clearKeys();
+        // If API call fails with auth error, clear keys and logout
+        // For other errors (network, server), keep keys but don't authenticate
+        const errorMessage = error instanceof Error ? error.message : String(error);
+
+        if (errorMessage.includes("401") || errorMessage.includes("Not authenticated") || errorMessage.includes("User not found")) {
+          clearKeys();
+        }
+
         setIsAuthenticated(false);
         setIsGuest(false);
         setIsAdmin(false);
@@ -81,7 +89,8 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
 
     // Listen for storage changes (for multi-tab support)
     const handleStorageChange = (e: StorageEvent) => {
-      if (e.key?.startsWith('chat_')) {
+      // e.key is null when localStorage.clear() is called
+      if (e.key === null || e.key?.startsWith('chat_')) {
         loadAuth();
       }
     };
@@ -94,6 +103,7 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
     clearKeys();
     localStorage.removeItem("chat_nickname"); // Clear guest nickname too
     setIsAuthenticated(false);
+    setHasLocalKeys(false);
     setIsGuest(false);
     setIsAdmin(false);
     setNickname(null);
@@ -110,6 +120,7 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
     <CryptoAuthContext.Provider
       value={{
         isAuthenticated,
+        hasLocalKeys,
         isGuest,
         isAdmin,
         nickname,

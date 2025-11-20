@@ -1,3 +1,4 @@
+import { ChannelMemberDialog } from "@/components/ChannelMemberDialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -20,7 +21,7 @@ import { useNatsClient, type Channel } from "@/hooks/useNatsClient";
 import { useUserMetadata } from "@/hooks/useUserMetadata";
 import { createChannel as apiCreateChannel, deleteChannel as apiDeleteChannel, deleteMessage as apiDeleteMessage, editMessage as apiEditMessage, sendMessage as apiSendMessage, updateChannel as apiUpdateChannel, uploadFile as apiUploadFile } from "@/lib/api";
 import { signChatMessage } from "@/lib/message";
-import { Activity, Bot, CheckCircle2, Copy, Database, Edit, FileIcon, Hash, LogOut, MessageSquare, Plus, RefreshCw, Send, Settings, Trash2, Upload, User, X, Zap } from "lucide-react";
+import { Activity, Bot, CheckCircle2, Copy, Database, Edit, FileIcon, Hash, LogOut, Menu, MessageSquare, Plus, RefreshCw, Send, Settings, Trash2, Upload, User, Users, X, Zap } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 interface BotConfig {
@@ -178,7 +179,7 @@ const renderMessageContent = (content: string) => {
     // URL regex pattern
     const urlPattern = /(https?:\/\/[^\s]+|\/api\/files\/[^\s]+)/g;
     const parts = content.split(urlPattern);
-    
+
     return parts.map((part, index) => {
         // Check if this part is a URL
         if (part.match(urlPattern)) {
@@ -242,10 +243,15 @@ export default function Dashboard() {
     const [unreadCounts, setUnreadCounts] = useState<Map<string, number>>(new Map());
     const [lastReadTimestamp, setLastReadTimestamp] = useState<Map<string, string>>(new Map());
     const [userMetadataMap, setUserMetadataMap] = useState<Map<string, { is_admin: boolean; avatar?: string }>>(new Map());
+    const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const contextMenuRef = useRef<HTMLDivElement>(null);
     const messageContextMenuRef = useRef<HTMLDivElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
+
+    // Member Management State
+    const [memberDialogOpen, setMemberDialogOpen] = useState(false);
+    const [manageMemberChannel, setManageMemberChannel] = useState<Channel | null>(null);
 
     // Note: Registration is now handled by RegisterDialog in DashboardLayout
     // No redirect needed here
@@ -289,7 +295,7 @@ export default function Dashboard() {
             }
 
             // Count messages newer than last read timestamp
-            const unread = channelMessages.filter(msg => 
+            const unread = channelMessages.filter(msg =>
                 new Date(msg.timestamp) > new Date(lastRead)
             ).length;
 
@@ -330,7 +336,7 @@ export default function Dashboard() {
         // Prefetch user metadata
         if (pubkeys.length > 0) {
             prefetchUsers(pubkeys);
-            
+
             // Fetch and cache metadata
             pubkeys.forEach(async (pubkey) => {
                 const metadata = await getUserMetadata(pubkey);
@@ -403,8 +409,8 @@ export default function Dashboard() {
         setErrorMessage("");
         try {
             const newChannel = await apiCreateChannel(
-                newChannelName.trim(), 
-                newChannelDescription.trim(), 
+                newChannelName.trim(),
+                newChannelDescription.trim(),
                 persistMessages,
                 persistMessages ? undefined : maxAge,
                 persistMessages ? undefined : maxMsgs
@@ -415,10 +421,10 @@ export default function Dashboard() {
             setMaxAge(7);
             setMaxMsgs(1000);
             setChannelDialogOpen(false);
-            
+
             // Refresh channel list to show the new channel
             await refreshChannels();
-            
+
             // Automatically select the newly created channel
             if (newChannel && newChannel.id) {
                 setSelectedChannel(newChannel.id);
@@ -435,6 +441,12 @@ export default function Dashboard() {
         setBotDialogOpen(true);
         setContextMenu(null);
         await fetchBots(channel.id);
+    };
+
+    const openMemberDialog = (channel: Channel) => {
+        setManageMemberChannel(channel);
+        setMemberDialogOpen(true);
+        setContextMenu(null);
     };
 
     const fetchBots = async (channelId: string) => {
@@ -547,7 +559,7 @@ export default function Dashboard() {
             setEditChannelDescription("");
             setEditPersistMessages(true);
             setEditChannelDialogOpen(false);
-            
+
             // Refresh channel list to show updated info
             await refreshChannels();
         } catch (err) {
@@ -570,7 +582,7 @@ export default function Dashboard() {
 
             setDeleteChannelDialogOpen(false);
             setChannelToDelete(null);
-            
+
             // Refresh channel list to remove deleted channel
             await refreshChannels();
         } catch (err) {
@@ -598,9 +610,23 @@ export default function Dashboard() {
 
     const handleContextMenu = (e: React.MouseEvent, channel: Channel) => {
         e.preventDefault();
+
+        let x = e.clientX;
+        let y = e.clientY;
+
+        const menuWidth = 192; // approx width
+        const menuHeight = 200; // approx height
+
+        if (x + menuWidth > window.innerWidth) {
+            x = window.innerWidth - menuWidth - 10;
+        }
+        if (y + menuHeight > window.innerHeight) {
+            y = window.innerHeight - menuHeight - 10;
+        }
+
         setContextMenu({
-            x: e.clientX,
-            y: e.clientY,
+            x,
+            y,
             channel
         });
     };
@@ -721,11 +747,11 @@ export default function Dashboard() {
     // Message editing handlers
     const handleMessageContextMenu = (e: React.MouseEvent, message: Message) => {
         e.preventDefault();
-        
+
         // Only show context menu for persistent channels
         const channel = channels.find(c => c.id === selectedChannel);
         if (!channel?.persist_messages) return;
-        
+
         setMessageContextMenu({
             x: e.clientX,
             y: e.clientY,
@@ -735,7 +761,7 @@ export default function Dashboard() {
 
     const openEditMessageDialog = () => {
         if (!messageContextMenu) return;
-        
+
         setEditingMessage(messageContextMenu.message);
         setEditMessageContent(messageContextMenu.message.content);
         setEditMessageDialogOpen(true);
@@ -747,7 +773,7 @@ export default function Dashboard() {
 
         try {
             await apiEditMessage(editingMessage.id, editMessageContent.trim());
-            
+
             // Close dialog - message will be updated via NATS update notice
             setEditMessageDialogOpen(false);
             setEditingMessage(null);
@@ -761,7 +787,7 @@ export default function Dashboard() {
     const handleDeleteMessage = async (message: Message) => {
         try {
             await apiDeleteMessage(message.id);
-            
+
             // Message will be removed via NATS delete notice
             setMessageContextMenu(null);
         } catch (err) {
@@ -780,130 +806,144 @@ export default function Dashboard() {
 
     return (
         <>
-            <div className="flex h-full">
+            <div className="flex h-full relative">
+                {/* Mobile Backdrop */}
+                {mobileMenuOpen && (
+                    <div
+                        className="fixed inset-0 bg-black/50 z-40 md:hidden"
+                        onClick={() => setMobileMenuOpen(false)}
+                    />
+                )}
+
                 {/* Channel List Sidebar */}
-                <div className="w-60 bg-sidebar border-r border-sidebar-border flex flex-col">
+                <div className={`
+                    fixed inset-y-0 left-0 z-50 w-72 bg-sidebar border-r border-sidebar-border flex flex-col transition-transform duration-200 ease-in-out 
+                    md:translate-x-0 md:relative md:w-60 md:flex
+                    ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}
+                `}>
                     {/* Channel Categories */}
                     <div className="p-4 border-b border-sidebar-border flex items-center justify-between">
                         <h3 className="text-sidebar-foreground font-semibold text-sm uppercase tracking-wide">Channels</h3>
-                        <Dialog open={channelDialogOpen} onOpenChange={setChannelDialogOpen}>
-                            <DialogTrigger asChild>
-                                <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-muted-foreground hover:text-sidebar-foreground">
-                                    <Plus className="h-4 w-4" />
-                                </Button>
-                            </DialogTrigger>
-                            <DialogContent className="bg-card text-card-foreground border-border sm:max-w-[425px]">
-                                <DialogHeader>
-                                    <DialogTitle>Create New Channel</DialogTitle>
-                                    <DialogDescription>
-                                        Make changes to your channel here. Click create when you&apos;re done.
-                                    </DialogDescription>
-                                </DialogHeader>
-                                <form
-                                    onSubmit={(e: React.FormEvent<HTMLFormElement>) => {
-                                        e.preventDefault();
-                                        handleCreateChannel();
-                                    }}
-                                >
-                                    <div className="grid gap-4">
-                                        {errorMessage && (
-                                            <div className="bg-destructive/10 border border-destructive/50 text-destructive px-4 py-3 rounded">
-                                                {errorMessage}
+                        <div className="flex items-center gap-1">
+                            <Dialog open={channelDialogOpen} onOpenChange={setChannelDialogOpen}>
+                                <DialogTrigger asChild>
+                                    <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-muted-foreground hover:text-sidebar-foreground">
+                                        <Plus className="h-4 w-4" />
+                                    </Button>
+                                </DialogTrigger>
+                                <DialogContent className="bg-card text-card-foreground border-border sm:max-w-[425px]">
+                                    <DialogHeader>
+                                        <DialogTitle>Create New Channel</DialogTitle>
+                                        <DialogDescription>
+                                            Make changes to your channel here. Click create when you&apos;re done.
+                                        </DialogDescription>
+                                    </DialogHeader>
+                                    <form
+                                        onSubmit={(e: React.FormEvent<HTMLFormElement>) => {
+                                            e.preventDefault();
+                                            handleCreateChannel();
+                                        }}
+                                    >
+                                        <div className="grid gap-4">
+                                            {errorMessage && (
+                                                <div className="bg-destructive/10 border border-destructive/50 text-destructive px-4 py-3 rounded">
+                                                    {errorMessage}
+                                                </div>
+                                            )}
+                                            <div className="grid gap-3">
+                                                <Label htmlFor="channelName">Channel Name</Label>
+                                                <Input
+                                                    id="channelName"
+                                                    name="channelName"
+                                                    value={newChannelName}
+                                                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                                                        setNewChannelName(e.target.value);
+                                                        setErrorMessage("");
+                                                    }}
+                                                    placeholder="e.g., dev-team"
+                                                    className="bg-background border-input text-foreground"
+                                                />
                                             </div>
-                                        )}
-                                        <div className="grid gap-3">
-                                            <Label htmlFor="channelName">Channel Name</Label>
-                                            <Input
-                                                id="channelName"
-                                                name="channelName"
-                                                value={newChannelName}
-                                                onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                                                    setNewChannelName(e.target.value);
-                                                    setErrorMessage("");
-                                                }}
-                                                placeholder="e.g., dev-team"
-                                                className="bg-background border-input text-foreground"
-                                            />
-                                        </div>
-                                        <div className="grid gap-3">
-                                            <Label htmlFor="channelDescription">Description (optional)</Label>
-                                            <Input
-                                                id="channelDescription"
-                                                name="channelDescription"
-                                                value={newChannelDescription}
-                                                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                                                    setNewChannelDescription(e.target.value)
-                                                }
-                                                placeholder="What's this channel about?"
-                                                className="bg-background border-input text-foreground"
-                                            />
-                                        </div>
-                                        <div className="flex items-center justify-between space-x-2">
-                                            <div className="flex-1">
-                                                <Label htmlFor="persistMessages" className="text-sm font-medium">
-                                                    Persist Messages to Database
-                                                </Label>
-                                                <p className="text-xs text-muted-foreground mt-1">
-                                                    {persistMessages
-                                                        ? "Messages will be saved permanently"
-                                                        : "Messages only in JetStream (temporary)"}
-                                                </p>
+                                            <div className="grid gap-3">
+                                                <Label htmlFor="channelDescription">Description (optional)</Label>
+                                                <Input
+                                                    id="channelDescription"
+                                                    name="channelDescription"
+                                                    value={newChannelDescription}
+                                                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                                                        setNewChannelDescription(e.target.value)
+                                                    }
+                                                    placeholder="What's this channel about?"
+                                                    className="bg-background border-input text-foreground"
+                                                />
                                             </div>
-                                            <Switch
-                                                id="persistMessages"
-                                                checked={persistMessages}
-                                                onCheckedChange={setPersistMessages}
-                                            />
-                                        </div>
-                                        
-                                        {/* Retention Settings for Non-Persistent Channels */}
-                                        {!persistMessages && (
-                                            <>
-                                                <div className="grid gap-3 pt-2 border-t border-border">
-                                                    <Label htmlFor="maxAge" className="text-sm font-medium">
-                                                        Message Retention Time (days)
+                                            <div className="flex items-center justify-between space-x-2">
+                                                <div className="flex-1">
+                                                    <Label htmlFor="persistMessages" className="text-sm font-medium">
+                                                        Persist Messages to Database
                                                     </Label>
-                                                    <Input
-                                                        id="maxAge"
-                                                        name="maxAge"
-                                                        type="number"
-                                                        min="1"
-                                                        max="365"
-                                                        value={maxAge}
-                                                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                                                            setMaxAge(parseInt(e.target.value) || 7)
-                                                        }
-                                                        placeholder="7"
-                                                        className="bg-background border-input text-foreground"
-                                                    />
-                                                    <p className="text-xs text-muted-foreground -mt-2">
-                                                        Messages older than this will be automatically deleted
+                                                    <p className="text-xs text-muted-foreground mt-1">
+                                                        {persistMessages
+                                                            ? "Messages will be saved permanently"
+                                                            : "Messages only in JetStream (temporary)"}
                                                     </p>
                                                 </div>
-                                                <div className="grid gap-3">
-                                                    <Label htmlFor="maxMsgs" className="text-sm font-medium">
-                                                        Maximum Messages
-                                                    </Label>
-                                                    <Input
-                                                        id="maxMsgs"
-                                                        name="maxMsgs"
-                                                        type="number"
-                                                        min="10"
-                                                        max="1000000"
-                                                        value={maxMsgs}
-                                                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                                                            setMaxMsgs(parseInt(e.target.value) || 1000)
-                                                        }
-                                                        placeholder="1000"
-                                                        className="bg-background border-input text-foreground"
-                                                    />
-                                                    <p className="text-xs text-muted-foreground -mt-2">
-                                                        Maximum number of messages to retain in the stream
-                                                    </p>
-                                                </div>
-                                            </>
-                                        )}
-                                    </div>
+                                                <Switch
+                                                    id="persistMessages"
+                                                    checked={persistMessages}
+                                                    onCheckedChange={setPersistMessages}
+                                                />
+                                            </div>
+
+                                            {/* Retention Settings for Non-Persistent Channels */}
+                                            {!persistMessages && (
+                                                <>
+                                                    <div className="grid gap-3 pt-2 border-t border-border">
+                                                        <Label htmlFor="maxAge" className="text-sm font-medium">
+                                                            Message Retention Time (days)
+                                                        </Label>
+                                                        <Input
+                                                            id="maxAge"
+                                                            name="maxAge"
+                                                            type="number"
+                                                            min="1"
+                                                            max="365"
+                                                            value={maxAge}
+                                                            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                                                                setMaxAge(parseInt(e.target.value) || 7)
+                                                            }
+                                                            placeholder="7"
+                                                            className="bg-background border-input text-foreground"
+                                                        />
+                                                        <p className="text-xs text-muted-foreground -mt-2">
+                                                            Messages older than this will be automatically deleted
+                                                        </p>
+                                                    </div>
+                                                    <div className="grid gap-3">
+                                                        <Label htmlFor="maxMsgs" className="text-sm font-medium">
+                                                            Maximum Messages
+                                                        </Label>
+                                                        <Input
+                                                            id="maxMsgs"
+                                                            name="maxMsgs"
+                                                            type="number"
+                                                            min="10"
+                                                            max="1000000"
+                                                            value={maxMsgs}
+                                                            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                                                                setMaxMsgs(parseInt(e.target.value) || 1000)
+                                                            }
+                                                            placeholder="1000"
+                                                            className="bg-background border-input text-foreground"
+                                                        />
+                                                        <p className="text-xs text-muted-foreground -mt-2">
+                                                            Maximum number of messages to retain in the stream
+                                                        </p>
+                                                    </div>
+                                                </>
+                                            )}
+                                        </div>
+                                    </form>
                                     <DialogFooter>
                                         <DialogClose asChild>
                                             <Button type="button" variant="outline">
@@ -912,9 +952,18 @@ export default function Dashboard() {
                                         </DialogClose>
                                         <Button type="submit">Create Channel</Button>
                                     </DialogFooter>
-                                </form>
-                            </DialogContent>
-                        </Dialog>
+                                </DialogContent>
+                            </Dialog>
+
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-6 w-6 p-0 md:hidden text-muted-foreground hover:text-sidebar-foreground"
+                                onClick={() => setMobileMenuOpen(false)}
+                            >
+                                <X className="h-4 w-4" />
+                            </Button>
+                        </div>
 
                         {/* Delete Channel Confirmation Dialog */}
                         <Dialog open={deleteChannelDialogOpen} onOpenChange={setDeleteChannelDialogOpen}>
@@ -951,6 +1000,13 @@ export default function Dashboard() {
                             </DialogContent>
                         </Dialog>
 
+                        {/* Channel Member Dialog */}
+                        <ChannelMemberDialog
+                            open={memberDialogOpen}
+                            onOpenChange={setMemberDialogOpen}
+                            channel={manageMemberChannel}
+                        />
+
                         {/* Bot Management Dialog */}
                         <Dialog open={botDialogOpen} onOpenChange={setBotDialogOpen}>
                             <DialogContent className="bg-card text-card-foreground border-border max-w-3xl">
@@ -966,13 +1022,13 @@ export default function Dashboard() {
                                 */}
                                 <div className="space-y-4">
                                     {/* Create New Bot Button */}
-                                    <Button 
+                                    <Button
                                         onClick={() => {
                                             setCreateBotDialogOpen(true);
                                             setNewBotName("");
                                             setNewBotDescription("");
                                             setBotError("");
-                                        }} 
+                                        }}
                                         className="mb-2"
                                     >
                                         <Plus className="mr-2 h-4 w-4" />
@@ -988,7 +1044,7 @@ export default function Dashboard() {
                                                     Enter bot details to create a new bot for this channel.
                                                 </DialogDescription>
                                             </DialogHeader>
-                                            <form 
+                                            <form
                                                 onSubmit={e => {
                                                     e.preventDefault();
                                                     handleCreateBot();
@@ -1073,7 +1129,7 @@ export default function Dashboard() {
                                                                 <Trash2 className="h-4 w-4" />
                                                             </Button>
                                                         </div>
-                                                        
+
                                                         <div className="space-y-2">
                                                             <Label className="text-xs text-muted-foreground">Authentication Token</Label>
                                                             <div className="flex gap-2">
@@ -1105,7 +1161,7 @@ export default function Dashboard() {
                                                                     curl -X POST http://localhost:8090/api/bot/message \<br />
                                                                     &nbsp;&nbsp;-H "Authorization: Bearer {bot.token}" \<br />
                                                                     &nbsp;&nbsp;-H "Content-Type: application/json" \<br />
-                                                                    &nbsp;&nbsp;-d '{"{"}"content": "Hello from bot!"{"}"}' 
+                                                                    &nbsp;&nbsp;-d '{"{"}"content": "Hello from bot!"{"}"}'
                                                                 </code>
                                                             </div>
                                                         </div>
@@ -1174,11 +1230,10 @@ export default function Dashboard() {
                                         }
                                     }}
                                     disabled={messageContextMenu.message.nickname !== nickname}
-                                    className={`flex w-full items-center px-4 py-2 text-sm ${
-                                        messageContextMenu.message.nickname === nickname
+                                    className={`flex w-full items-center px-4 py-2 text-sm ${messageContextMenu.message.nickname === nickname
                                             ? 'text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer'
                                             : 'text-muted-foreground cursor-not-allowed opacity-50'
-                                    }`}
+                                        }`}
                                 >
                                     <Edit className="mr-2 h-4 w-4" />
                                     Edit Message
@@ -1190,11 +1245,10 @@ export default function Dashboard() {
                                         }
                                     }}
                                     disabled={messageContextMenu.message.nickname !== nickname}
-                                    className={`flex w-full items-center px-4 py-2 text-sm ${
-                                        messageContextMenu.message.nickname === nickname
+                                    className={`flex w-full items-center px-4 py-2 text-sm ${messageContextMenu.message.nickname === nickname
                                             ? 'text-destructive hover:bg-destructive/10 cursor-pointer'
                                             : 'text-muted-foreground cursor-not-allowed opacity-50'
-                                    }`}
+                                        }`}
                                 >
                                     <Trash2 className="mr-2 h-4 w-4" />
                                     Delete Message
@@ -1283,6 +1337,13 @@ export default function Dashboard() {
                                     Settings
                                 </button>
                                 <button
+                                    onClick={() => openMemberDialog(contextMenu.channel)}
+                                    className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
+                                >
+                                    <Users className="mr-2 h-4 w-4" />
+                                    Manage Members
+                                </button>
+                                <button
                                     onClick={() => openBotDialog(contextMenu.channel)}
                                     className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground"
                                 >
@@ -1307,7 +1368,10 @@ export default function Dashboard() {
                             return (
                                 <button
                                     key={channel.id}
-                                    onClick={() => setSelectedChannel(channel.id)}
+                                    onClick={() => {
+                                        setSelectedChannel(channel.id);
+                                        setMobileMenuOpen(false);
+                                    }}
                                     onContextMenu={(e) => handleContextMenu(e, channel)}
                                     className={`w-full flex items-center gap-2 px-4 py-2 text-left transition-colors ${isSelected ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground'
                                         }`}
@@ -1343,8 +1407,8 @@ export default function Dashboard() {
                                         {nickname.charAt(0).toUpperCase()}
                                     </div>
                                     {/* Online status indicator */}
-                                    <div className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-sidebar ${connected ? 'bg-green-500' : 'bg-gray-400'}`} 
-                                         title={connected ? 'Online' : 'Offline'} />
+                                    <div className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-sidebar ${connected ? 'bg-green-500' : 'bg-gray-400'}`}
+                                        title={connected ? 'Online' : 'Offline'} />
                                 </div>
                                 <div className="flex-1 min-w-0">
                                     <div className="text-sidebar-foreground text-sm font-medium truncate flex items-center gap-1.5">
@@ -1369,9 +1433,17 @@ export default function Dashboard() {
                 </div>
 
                 {/* Main Content Area */}
-                <div className="flex-1 flex flex-col bg-background">
+                <div className="flex-1 flex flex-col bg-background min-w-0">
                     {/* Channel Header */}
                     <div className="h-12 bg-card border-b border-border flex items-center px-4">
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            className="md:hidden mr-2 -ml-2 text-muted-foreground"
+                            onClick={() => setMobileMenuOpen(true)}
+                        >
+                            <Menu className="h-5 w-5" />
+                        </Button>
                         <Hash className="h-5 w-5 text-muted-foreground mr-2" />
                         <h2 className="text-card-foreground font-semibold">
                             {headerTitle}
@@ -1437,7 +1509,7 @@ export default function Dashboard() {
                     <div className="flex-1 overflow-hidden">
                         <div className="h-full flex">
                             {/* Chat Area */}
-                            <div 
+                            <div
                                 className="flex-1 flex flex-col bg-background relative"
                                 onDragEnter={handleDragEnter}
                                 onDragLeave={handleDragLeave}
@@ -1481,8 +1553,8 @@ export default function Dashboard() {
                                             const hasAttachmentCards = attachmentPayload?.type === "attachment" && attachments.length > 0;
 
                                             return (
-                                                <div 
-                                                    key={message.id} 
+                                                <div
+                                                    key={message.id}
                                                     className="flex items-start gap-3 group"
                                                     onContextMenu={(e) => handleMessageContextMenu(e, message)}
                                                 >
@@ -1530,7 +1602,7 @@ export default function Dashboard() {
                                             );
                                         })
                                     )}
-                                    
+
                                     {/* Uploading Files Indicator */}
                                     {uploadingFiles.length > 0 && (
                                         <div className="space-y-2">
@@ -1657,4 +1729,3 @@ export default function Dashboard() {
         </>
     );
 }
-
