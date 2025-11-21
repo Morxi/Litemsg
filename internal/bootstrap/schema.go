@@ -137,15 +137,17 @@ func EnsureCollections(app core.App) error {
 		chatUserCollection.Fields.Add(
 			&core.TextField{Name: "nickname", Required: true},
 			&core.TextField{Name: "pubkey", Required: true}, // Ed25519 public key (hex encoded)
+			&core.TextField{Name: "site_host"},              // Site host for federated identity (e.g., "example.com")
 			&core.BoolField{Name: "is_admin"},               // Administrator flag
 			&core.TextField{Name: "avatar"},                 // Avatar URL or identifier
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
 
-		// Add unique index for public key only
+		// Add unique index for public key and composite index for federated users
 		chatUserCollection.Indexes = []string{
 			"CREATE UNIQUE INDEX idx_chat_users_pubkey ON chat_users (pubkey)",
+			"CREATE UNIQUE INDEX idx_chat_users_nickname_site ON chat_users (nickname, site_host)",
 		}
 
 		if err := app.Save(chatUserCollection); err != nil {
@@ -153,23 +155,40 @@ func EnsureCollections(app core.App) error {
 		}
 		log.Println("Created collection: chat_users")
 	} else {
-		// Update existing collection to add avatar field if missing
+		// Update existing collection to add avatar and site_host fields if missing
 		needsUpdate := false
+		if chatUserCollection.Fields.GetByName("site_host") == nil {
+			chatUserCollection.Fields.Add(&core.TextField{Name: "site_host"})
+			needsUpdate = true
+		}
 		if chatUserCollection.Fields.GetByName("avatar") == nil {
 			chatUserCollection.Fields.Add(&core.TextField{Name: "avatar"})
 			needsUpdate = true
 		}
 
-		// Check if we need to remove the unique index on nickname
+		// Check if we need to remove the unique index on nickname and add composite index
 		newIndexes := []string{}
 		indexChanged := false
+		hasCompositeIndex := false
+
 		for _, idx := range chatUserCollection.Indexes {
-			if strings.Contains(idx, "idx_chat_users_nickname") {
+			if strings.Contains(idx, "idx_chat_users_nickname") && !strings.Contains(idx, "site") {
+				// Remove old nickname-only index
 				indexChanged = true
 				continue
 			}
+			if strings.Contains(idx, "idx_chat_users_nickname_site") {
+				hasCompositeIndex = true
+			}
 			newIndexes = append(newIndexes, idx)
 		}
+
+		// Add composite index if it doesn't exist
+		if !hasCompositeIndex {
+			newIndexes = append(newIndexes, "CREATE UNIQUE INDEX idx_chat_users_nickname_site ON chat_users (nickname, site_host)")
+			indexChanged = true
+		}
+
 		if indexChanged {
 			chatUserCollection.Indexes = newIndexes
 			needsUpdate = true
@@ -588,6 +607,81 @@ func EnsureCollections(app core.App) error {
 		} else {
 			log.Println("Created default nats_ws_url app_config entry")
 		}
+	}
+
+	// Create default site_name if not present
+	if _, err := app.FindFirstRecordByData("app_config", "key", "site_name"); err != nil {
+		siteName := "litmsg.local" // Default site name
+		if envSiteName := os.Getenv("SITE_NAME"); envSiteName != "" {
+			siteName = envSiteName
+		}
+
+		record := core.NewRecord(configCollection)
+		record.Set("key", "site_name")
+		record.Set("value", siteName)
+		if err := app.Save(record); err != nil {
+			log.Printf("Failed to create default site_name app_config entry: %v", err)
+		} else {
+			log.Printf("Created default site_name app_config entry: %s", siteName)
+		}
+	}
+
+	// 12. user_channel_permissions (for managing user channel access)
+	userChannelPermCollection, err := app.FindCollectionByNameOrId("user_channel_permissions")
+	if err != nil {
+		userChannelPermCollection = core.NewBaseCollection("user_channel_permissions")
+		userChannelPermCollection.Fields.Add(
+			&core.TextField{Name: "pubkey", Required: true},       // User's ed25519 public key
+			&core.TextField{Name: "site_host", Required: true},    // User's originating site
+			&core.TextField{Name: "channel_id", Required: true},   // Channel ID user has access to
+			&core.SelectField{
+				Name:      "permission",
+				Values:    []string{"read", "write", "admin"},
+				MaxSelect: 1,
+				Required:  true,
+			},
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		// Add composite index for user-channel permission lookup
+		userChannelPermCollection.Indexes = []string{
+			"CREATE UNIQUE INDEX idx_user_channel_perm_pubkey_channel ON user_channel_permissions (pubkey, channel_id)",
+			"CREATE INDEX idx_user_channel_perm_site ON user_channel_permissions (site_host)",
+		}
+
+		if err := app.Save(userChannelPermCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: user_channel_permissions")
+	}
+
+	// 13. federated_sites (for managing federated server connections)
+	federatedSiteCollection, err := app.FindCollectionByNameOrId("federated_sites")
+	if err != nil {
+		federatedSiteCollection = core.NewBaseCollection("federated_sites")
+		federatedSiteCollection.Fields.Add(
+			&core.TextField{Name: "name", Required: true}, // Site name (e.g., "litmsg.local")
+			&core.TextField{Name: "description"},
+			&core.BoolField{Name: "enabled"},              // Whether federation is enabled for this site
+			&core.BoolField{Name: "auto_connect"},         // Whether to auto-connect on startup
+			&core.TextField{Name: "connection_urls"},      // JSON array of connection URLs
+			&core.NumberField{Name: "connect_timeout"},    // Connection timeout in seconds
+			&core.NumberField{Name: "max_reconnects"},     // Maximum reconnection attempts
+			&core.AutodateField{Name: "last_connected", OnUpdate: true},   // Last successful connection time
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		// Add unique index for site name
+		federatedSiteCollection.Indexes = []string{
+			"CREATE UNIQUE INDEX idx_federated_sites_name ON federated_sites (name)",
+		}
+
+		if err := app.Save(federatedSiteCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: federated_sites")
 	}
 
 	// Create default instance if empty

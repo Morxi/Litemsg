@@ -8,7 +8,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import { useTheme } from "@/components/theme-provider"
+import { useTheme } from "@/hooks/use-theme"
 import { themes } from "@/lib/themes"
 import { cn } from "@/lib/utils"
 import { Check, Moon, Sun, Settings, Monitor } from "lucide-react"

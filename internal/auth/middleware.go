@@ -119,6 +119,7 @@ func VerifySignature(app core.App) func(*core.RequestEvent) error {
 		e.Set("authUser", user)
 		e.Set("authPubkey", user.GetString("pubkey"))
 		e.Set("authNickname", user.GetString("nickname"))
+		e.Set("authSiteHost", user.GetString("site_host"))
 		e.Set("isAdmin", user.GetBool("is_admin"))
 
 		log.Printf("[Auth] Request authenticated for user: %s (admin: %v)",
@@ -168,6 +169,14 @@ func GetAuthNickname(e *core.RequestEvent) string {
 func GetAuthPubkey(e *core.RequestEvent) string {
 	if pubkey := e.Get("authPubkey"); pubkey != nil {
 		return pubkey.(string)
+	}
+	return ""
+}
+
+// GetAuthSiteHost helper function to get site_host from request context
+func GetAuthSiteHost(e *core.RequestEvent) string {
+	if siteHost := e.Get("authSiteHost"); siteHost != nil {
+		return siteHost.(string)
 	}
 	return ""
 }

@@ -190,9 +190,10 @@ func SendMessage(e *core.RequestEvent, natsManager *nats.Manager) error {
 		return e.BadRequestError("Message signature required", nil)
 	}
 
-	// Use authenticated user's nickname
+	// Use authenticated user's info
 	nickname := auth.GetAuthNickname(e)
 	pubkey := auth.GetAuthPubkey(e)
+	siteHost := auth.GetAuthSiteHost(e)
 	if nickname == "" || pubkey == "" {
 		return e.UnauthorizedError("Invalid authentication", nil)
 	}
@@ -250,6 +251,7 @@ func SendMessage(e *core.RequestEvent, natsManager *nats.Manager) error {
 		Content:   data.Content,
 		Timestamp: time.Unix(data.Timestamp, 0),
 		Pubkey:    data.MessagePubkey,
+		SiteHost:  siteHost,
 		Signature: data.MessageSig,
 	}
 

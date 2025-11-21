@@ -57,6 +57,9 @@ func RegisterAuthRoutes(se *core.ServeEvent) {
 
 	// Public user info endpoint - get user by pubkey (no auth required)
 	se.Router.GET("/api/users/{pubkey}", GetUserByPubkey)
+
+	// Public site configuration endpoint
+	se.Router.GET("/api/config/site", GetSiteConfig)
 }
 
 // GetUserByPubkey returns public user information by pubkey
@@ -92,11 +95,33 @@ func GetUserByPubkey(e *core.RequestEvent) error {
 	user := users[0]
 
 	return e.JSON(http.StatusOK, map[string]interface{}{
-		"id":       user.Id,
-		"nickname": user.GetString("nickname"),
-		"pubkey":   user.GetString("pubkey"),
-		"is_admin": user.GetBool("is_admin"),
-		"avatar":   user.GetString("avatar"),
-		"created":  user.GetDateTime("created").Time(),
+		"id":        user.Id,
+		"nickname":  user.GetString("nickname"),
+		"pubkey":    user.GetString("pubkey"),
+		"site_host": user.GetString("site_host"),
+		"is_admin":  user.GetBool("is_admin"),
+		"avatar":    user.GetString("avatar"),
+		"created":   user.GetDateTime("created").Time(),
+	})
+}
+
+// GetSiteConfig returns public site configuration
+// @Summary Get site configuration
+// @Description Get public site configuration including site name (no authentication required)
+// @Tags config
+// @Accept json
+// @Produce json
+// @Success 200 {object} dto.SiteConfigResponse
+// @Router /api/config/site [get]
+func GetSiteConfig(e *core.RequestEvent) error {
+	// Get site name from app_config
+	siteConfig, err := e.App.FindFirstRecordByData("app_config", "key", "site_name")
+	siteName := "litmsg.local" // Default fallback
+	if err == nil && siteConfig != nil {
+		siteName = siteConfig.GetString("value")
+	}
+
+	return e.JSON(http.StatusOK, map[string]interface{}{
+		"site_name": siteName,
 	})
 }

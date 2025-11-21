@@ -16,6 +16,8 @@ interface RequestOptions {
 export interface AuthUser {
   id: string;
   nickname: string;
+  federated_nickname: string;
+  site_host: string;
   is_admin: boolean;
   avatar?: string | null;
   public_key?: string;
@@ -24,6 +26,7 @@ export interface AuthUser {
 export interface UserProfile {
   id: string;
   nickname: string;
+  site_host: string;
   pubkey: string;
   is_admin: boolean;
   avatar?: string;
@@ -66,6 +69,10 @@ export interface UploadFileResponse extends PocketBaseAttachmentRecord {
 
 export interface UpdateAvatarResponse {
   avatar: string | null;
+}
+
+export interface SiteConfig {
+  site_name: string; // Keep as site_name for config consistency
 }
 
 /**
@@ -124,7 +131,7 @@ export async function apiRequest<T = unknown>(options: RequestOptions): Promise<
   const response = await fetch(fullPath, {
     method,
     headers,
-    body: body ? bodyString : undefined,
+    body: body ? bodyString : null,
   });
   
   if (!response.ok) {
@@ -147,6 +154,8 @@ export async function apiRequest<T = unknown>(options: RequestOptions): Promise<
 export interface RegisterResponse {
   user_id: string;
   nickname: string;
+  federated_nickname: string;
+  site_host: string;
   public_key: string;
   private_key: string;
   is_admin?: boolean;
@@ -166,6 +175,15 @@ export async function getMe(): Promise<AuthUser> {
     method: 'GET',
     path: '/auth/me',
   });
+}
+
+export async function getSiteConfig(): Promise<SiteConfig> {
+  // Make a public request (no auth required) for site config
+  const response = await fetch(`${API_BASE}/config/site`);
+  if (!response.ok) {
+    throw new Error(`Failed to fetch site config: ${response.status}`);
+  }
+  return response.json();
 }
 
 // Get user info by public key (no auth required)
@@ -317,7 +335,7 @@ export async function uploadFile(file: File, channelId?: string): Promise<Upload
   try {
     // Use PocketBase SDK to upload
     const record = await pb.collection<PocketBaseAttachmentRecord>('chat_attachments').create(formData, {
-      headers: Object.keys(headers).length > 0 ? headers : undefined,
+      headers: Object.keys(headers).length > 0 ? headers : {},
     });
 
     // Construct the download URL

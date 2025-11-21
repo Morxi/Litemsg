@@ -26,6 +26,7 @@ type Message struct {
 	Timestamp time.Time `json:"timestamp"`
 	Type      string    `json:"type,omitempty"` // "message", "update", "delete"
 	Pubkey    string    `json:"pubkey"`         // Ed25519 public key (hex encoded)
+	SiteHost  string    `json:"site_host"`      // User's originating site
 	Signature string    `json:"signature"`      // Ed25519 signature (hex encoded)
 }
 

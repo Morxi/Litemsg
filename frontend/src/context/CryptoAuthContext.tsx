@@ -1,7 +1,7 @@
 import { getMe, updateAvatar as updateAvatarApi } from "@/lib/api";
 import { clearKeys, getPublicKey, hasKeys } from "@/lib/crypto";
 import type { ReactNode } from "react";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useEffect, useState } from "react";
 
 interface CryptoAuthContextType {
   isAuthenticated: boolean;
@@ -90,18 +90,25 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
-    loadAuth().finally(() => setIsLoading(false));
+    // Load auth asynchronously to avoid synchronous setState
+    const timeoutId = setTimeout(() => {
+      loadAuth().finally(() => setIsLoading(false));
+    }, 0);
 
     // Listen for storage changes (for multi-tab support)
     const handleStorageChange = (e: StorageEvent) => {
       // e.key is null when localStorage.clear() is called
       if (e.key === null || e.key?.startsWith('chat_')) {
-        loadAuth();
+        // Use setTimeout to avoid synchronous setState in event handler
+        setTimeout(loadAuth, 0);
       }
     };
 
     window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
+    return () => {
+      clearTimeout(timeoutId);
+      window.removeEventListener('storage', handleStorageChange);
+    };
   }, []);
 
   const logout = () => {
@@ -153,11 +160,5 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function useCryptoAuth() {
-  const context = useContext(CryptoAuthContext);
-  if (context === undefined) {
-    throw new Error("useCryptoAuth must be used within a CryptoAuthProvider");
-  }
-  return context;
-}
+export { CryptoAuthContext }
 

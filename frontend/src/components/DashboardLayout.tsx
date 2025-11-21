@@ -1,5 +1,5 @@
 import { ThemeCustomizer } from "@/components/theme-customizer";
-import { useCryptoAuth } from "@/context/CryptoAuthContext";
+import { useCryptoAuth } from "@/hooks/use-crypto-auth";
 import { Settings } from "lucide-react";
 import { Outlet } from "react-router-dom";
 import { Button } from "./ui/button";

@@ -94,12 +94,14 @@ const STORAGE_KEY_NICKNAME = 'chat_nickname';
 const STORAGE_KEY_USER_ID = 'chat_user_id';
 const STORAGE_KEY_IS_ADMIN = 'chat_is_admin';
 const STORAGE_KEY_AVATAR = 'chat_avatar';
+const STORAGE_KEY_SITE_HOST = 'chat_site_host';
 
 type KeyMetadata = {
   nickname?: string | null;
   userId?: string | null;
   isAdmin?: boolean | null;
   avatar?: string | null;
+  siteHost?: string | null;
 };
 
 export function saveKeys(publicKey: string, privateKey: string, metadata?: KeyMetadata) {
@@ -112,6 +114,7 @@ export function saveKeys(publicKey: string, privateKey: string, metadata?: KeyMe
     persistOptionalString(STORAGE_KEY_USER_ID, metadata.userId);
     persistOptionalBoolean(STORAGE_KEY_IS_ADMIN, metadata.isAdmin);
     persistOptionalString(STORAGE_KEY_AVATAR, metadata.avatar);
+    persistOptionalString(STORAGE_KEY_SITE_HOST, metadata.siteHost);
   }
 }
 
@@ -123,6 +126,10 @@ export function getPublicKey(): string | null {
   return localStorage.getItem(STORAGE_KEY_PUBLIC);
 }
 
+export function getSiteHost(): string | null {
+  return localStorage.getItem(STORAGE_KEY_SITE_HOST);
+}
+
 export function clearKeys() {
   console.log("keys cleared from localstorage");
   localStorage.removeItem(STORAGE_KEY_PRIVATE);
@@ -131,6 +138,7 @@ export function clearKeys() {
   localStorage.removeItem(STORAGE_KEY_USER_ID);
   localStorage.removeItem(STORAGE_KEY_IS_ADMIN);
   localStorage.removeItem(STORAGE_KEY_AVATAR);
+  localStorage.removeItem(STORAGE_KEY_SITE_HOST);
 }
 
 export function hasKeys(): boolean {
@@ -161,5 +169,135 @@ function persistOptionalBoolean(key: string, value?: boolean | null) {
   }
 
   localStorage.setItem(key, value ? '1' : '0');
+}
+
+/**
+ * Export user configuration including keys and metadata
+ */
+export function exportUserConfig(): string | null {
+  const privateKey = getPrivateKey();
+  const publicKey = getPublicKey();
+  const nickname = localStorage.getItem(STORAGE_KEY_NICKNAME);
+  const userId = localStorage.getItem(STORAGE_KEY_USER_ID);
+  const isAdmin = localStorage.getItem(STORAGE_KEY_IS_ADMIN) === '1';
+  const avatar = localStorage.getItem(STORAGE_KEY_AVATAR);
+  const siteHost = getSiteHost();
+
+  if (!privateKey || !publicKey) {
+    return null;
+  }
+
+  const config = {
+    version: '1.0',
+    exportDate: new Date().toISOString(),
+    keys: {
+      publicKey,
+      privateKey,
+    },
+    metadata: {
+      nickname,
+      userId,
+      isAdmin,
+      avatar,
+      siteHost,
+    },
+  };
+
+  return JSON.stringify(config, null, 2);
+}
+
+/**
+ * Export user config as downloadable file
+ */
+export function downloadUserConfig(filename?: string): void {
+  const config = exportUserConfig();
+  if (!config) {
+    throw new Error('No user configuration found to export');
+  }
+
+  const blob = new Blob([config], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename || `litmsg-config-${new Date().toISOString().split('T')[0]}.json`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * User configuration import type
+ */
+export interface UserConfigImport {
+  version?: string;
+  keys: {
+    publicKey: string;
+    privateKey: string;
+  };
+  metadata?: {
+    nickname?: string;
+    userId?: string;
+    isAdmin?: boolean;
+    avatar?: string;
+    siteHost?: string;
+  };
+}
+
+/**
+ * Import user configuration from JSON string or object
+ */
+export function importUserConfig(config: string | UserConfigImport): UserConfigImport {
+  let parsedConfig: UserConfigImport;
+
+  if (typeof config === 'string') {
+    try {
+      parsedConfig = JSON.parse(config);
+    } catch {
+      throw new Error('Invalid JSON configuration');
+    }
+  } else {
+    parsedConfig = config;
+  }
+
+  // Validate required fields
+  if (!parsedConfig.keys || !parsedConfig.keys.publicKey || !parsedConfig.keys.privateKey) {
+    throw new Error('Missing required keys in configuration');
+  }
+
+  // Validate key format
+  if (!/^[0-9a-fA-F]+$/.test(parsedConfig.keys.privateKey)) {
+    throw new Error('Invalid private key format');
+  }
+
+  if (!/^[0-9a-fA-F]+$/.test(parsedConfig.keys.publicKey)) {
+    throw new Error('Invalid public key format');
+  }
+
+  return parsedConfig;
+}
+
+/**
+ * Apply imported user configuration
+ */
+export async function applyUserConfig(config: UserConfigImport): Promise<void> {
+  // Validate keys match
+  try {
+    const derivedPublicKey = await derivePublicKey(config.keys.privateKey);
+    if (derivedPublicKey.toLowerCase() !== config.keys.publicKey.toLowerCase()) {
+      throw new Error('Private key does not match public key');
+    }
+  } catch (error) {
+    throw new Error('Failed to validate key pair: ' + (error instanceof Error ? error.message : 'Unknown error'));
+  }
+
+  // Save keys and metadata
+  saveKeys(config.keys.publicKey, config.keys.privateKey, {
+    nickname: config.metadata?.nickname || null,
+    userId: config.metadata?.userId || null,
+    isAdmin: config.metadata?.isAdmin || false,
+    avatar: config.metadata?.avatar || null,
+    siteHost: config.metadata?.siteHost || null,
+  });
 }
 

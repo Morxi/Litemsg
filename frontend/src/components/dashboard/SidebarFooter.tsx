@@ -346,7 +346,7 @@ export default function SidebarFooter({
                 open={isAvatarDialogOpen}
                 onOpenChange={setIsAvatarDialogOpen}
                 currentAvatar={avatar ?? null}
-                nickname={nickname ?? undefined}
+                nickname={nickname ?? null}
                 updateAvatar={updateAvatar}
             />
         </div>

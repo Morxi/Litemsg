@@ -4,7 +4,7 @@ import ChatArea from "@/components/dashboard/ChatArea";
 import ChannelContextMenu from "@/components/dashboard/ChannelContextMenu";
 import MessageContextMenu from "@/components/dashboard/MessageContextMenu";
 import StatsSidebar from "@/components/dashboard/StatsSidebar";
-import { useCryptoAuth } from "@/context/CryptoAuthContext";
+import { useCryptoAuth } from "@/hooks/use-crypto-auth";
 import { useNatsClient, type Channel } from "@/hooks/useNatsClient";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { useUserMetadata } from "@/hooks/useUserMetadata";
@@ -225,12 +225,12 @@ export default function Dashboard() {
         if (!publicKey) return;
         setUserMetadataMap(prev => {
             const next = new Map(prev);
-            const existing = next.get(publicKey) ?? { is_admin: isAdmin, id: userId ?? undefined, avatar: avatar ?? null };
+            const existing = next.get(publicKey) ?? { is_admin: isAdmin, id: userId || '', avatar: avatar ?? null };
             next.set(publicKey, {
                 ...existing,
                 is_admin: isAdmin,
                 avatar: avatar ?? null,
-                id: userId ?? existing.id,
+                ...(userId && { id: userId }),
             });
             return next;
         });
@@ -515,7 +515,7 @@ export default function Dashboard() {
         Array.from(messages.values()).flat().map(msg => msg.nickname)
     ).size;
 
-    const selectedChannelInfo = selectedChannel ? channels.find(c => c.id === selectedChannel) : undefined;
+    const selectedChannelInfo = selectedChannel ? channels.find(c => c.id === selectedChannel) : null;
     const headerTitle = selectedChannelInfo?.name || selectedChannel || "Select a channel";
     const headerDescription = selectedChannelInfo?.description || (!selectedChannel ? "Choose a channel from the left sidebar" : "");
     const messagePlaceholder = selectedChannelInfo
@@ -541,7 +541,7 @@ export default function Dashboard() {
         hasLocalKeys,
         connected,
         selectedChannel,
-        selectedChannelInfo,
+        selectedChannelInfo: selectedChannelInfo as Channel | null,
         isPushSupported,
         isSubscribedTo,
         subscribePush,
@@ -779,7 +779,7 @@ export default function Dashboard() {
                         onMobileMenuClick={() => setMobileMenuOpen(true)}
                         title={headerTitle}
                         description={headerDescription}
-                        selectedChannelInfo={selectedChannelInfo}
+                        selectedChannelInfo={selectedChannelInfo as Channel | null}
                         showServerStats={showServerStats}
                         onToggleServerStats={() => setShowServerStats(prev => !prev)}
                     />
@@ -790,7 +790,7 @@ export default function Dashboard() {
                                 isDragging={isDragging}
                                 selectedChannel={selectedChannel}
                                 isAuthenticated={isAuthenticated}
-                                selectedChannelInfo={selectedChannelInfo}
+                                selectedChannelInfo={selectedChannelInfo as Channel | null}
                                 onDragEnter={handleDragEnter}
                                 onDragLeave={handleDragLeave}
                                 onDragOver={handleDragOver}

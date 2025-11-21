@@ -12,14 +12,14 @@ export const proxyConfig: Record<string, string | ProxyOptions> = {
         secure: false,
         ws: true,
         // 开启日志以便调试
-        configure: (proxy, _options) => {
-            proxy.on('error', (err, _req, _res) => {
+        configure: (proxy) => {
+            proxy.on('error', (err) => {
                 console.log('proxy error', err);
             });
-            proxy.on('proxyReq', (proxyReq, req, _res) => {
+            proxy.on('proxyReq', (proxyReq, req) => {
                 console.log('Sending Request:', req.method, req.url, '=>', proxyReq.path);
             });
-            proxy.on('proxyRes', (proxyRes, req, _res) => {
+            proxy.on('proxyRes', (proxyRes, req) => {
                 console.log('Received Response:', proxyRes.statusCode, req.url);
             });
         },

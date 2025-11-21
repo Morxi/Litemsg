@@ -9,10 +9,10 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useCryptoAuth } from "@/context/CryptoAuthContext";
+import { useCryptoAuth } from "@/hooks/use-crypto-auth";
 import { type Channel } from "@/hooks/useNatsClient";
 import { Check, Copy, Loader2, Trash2, UserPlus, Users } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { UserAvatar } from "@/components/UserAvatar";
 
 interface ChannelMemberDialogProps {
@@ -44,14 +44,7 @@ export function ChannelMemberDialog({ open, onOpenChange, channel }: ChannelMemb
     const [maxUses, setMaxUses] = useState("1");
     const [expiresIn, setExpiresIn] = useState("24h");
 
-    useEffect(() => {
-        if (open && channel) {
-            fetchMembers();
-            setInviteLink(""); // Reset invite link on open
-        }
-    }, [open, channel]);
-
-    const fetchMembers = async () => {
+    const fetchMembers = useCallback(async () => {
         if (!channel) return;
         setLoading(true);
         try {
@@ -65,7 +58,14 @@ export function ChannelMemberDialog({ open, onOpenChange, channel }: ChannelMemb
         } finally {
             setLoading(false);
         }
-    };
+    }, [channel]);
+
+    useEffect(() => {
+        if (open && channel) {
+            fetchMembers();
+            setInviteLink(""); // Reset invite link on open
+        }
+    }, [open, channel, fetchMembers]);
 
     const handleRemoveMember = async (memberId: string) => {
         if (!channel) return;

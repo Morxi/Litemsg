@@ -8,18 +8,19 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { getMe, register } from "@/lib/api";
-import { clearKeys, derivePublicKey, saveKeys } from "@/lib/crypto";
+import { getMe, getSiteConfig, register } from "@/lib/api";
+import { clearKeys, derivePublicKey, saveKeys, importUserConfig, applyUserConfig } from "@/lib/crypto";
 import { AlertTriangle, KeyRound, Upload, User, UserMinus } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
+import { InputGroup, InputGroupInput } from "./ui/input-group";
 
 interface RegisterDialogProps {
   open: boolean;
   onSuccess: () => void;
 }
 
-type DialogMode = "welcome" | "import";
+type DialogMode = "welcome" | "import" | "config";
 
 const hasStatusCode = (error: unknown): error is { status: number } => {
   return (
@@ -38,6 +39,8 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
   const [privateKeyInput, setPrivateKeyInput] = useState("");
   const [importError, setImportError] = useState<string | null>(null);
   const [isCryptoAvailable, setIsCryptoAvailable] = useState(true);
+  const [siteConfig, setSiteConfig] = useState<{ site_name: string } | null>(null);
+  const [configFileInput, setConfigFileInput] = useState("");
 
   const resetDialogState = useCallback(() => {
     setMode("welcome");
@@ -45,6 +48,7 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
     setError(null);
     setImportError(null);
     setPrivateKeyInput("");
+    setConfigFileInput("");
     setIsLoading(false);
   }, []);
 
@@ -60,6 +64,19 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
     setIsCryptoAvailable(cryptoAvailable);
   }, []);
 
+  useEffect(() => {
+    // Fetch site configuration when dialog opens
+    if (open) {
+      getSiteConfig()
+        .then(config => setSiteConfig(config))
+        .catch(err => {
+          console.error("Failed to fetch site config:", err);
+          // Use default fallback
+          setSiteConfig({ site_name: "litmsg.local" });
+        });
+    }
+  }, [open]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isCryptoAvailable) return;
@@ -72,7 +89,7 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
         throw new Error("Nickname is required");
       }
 
-      // Call register API - server generates keys
+      // Call register API - server generates keys (nickname is sent as-is)
       const response = await register(nickname.trim());
 
       // Save only keys to localStorage (user info will be fetched from backend)
@@ -84,6 +101,8 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
 
       console.log("Registration successful:", {
         nickname: response.nickname,
+        federatedNickname: response.federated_nickname,
+        siteHost: response.site_host,
         userId: response.user_id,
         publicKey: response.public_key.substring(0, 16) + "...",
       });
@@ -150,6 +169,7 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
 
         console.log("Import successful:", {
           nickname: userInfo.nickname,
+          siteHost: userInfo.site_host,
           userId: userInfo.id,
           isAdmin: userInfo.is_admin || false,
           publicKey: publicKey.substring(0, 16) + "...",
@@ -161,6 +181,7 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
           userId: userInfo.id,
           isAdmin: userInfo.is_admin ?? false,
           avatar: userInfo.avatar ?? null,
+          siteHost: userInfo.site_host,
         });
 
         // Notify parent component
@@ -168,7 +189,7 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
       } catch (apiError: unknown) {
         // Clear the keys if authentication fails
         clearKeys();
-        
+
         const errorMessage = apiError instanceof Error ? apiError.message : String(apiError);
         const errorStatus = hasStatusCode(apiError) ? apiError.status : undefined;
 
@@ -186,6 +207,65 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
     }
   };
 
+  const handleImportConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setImportError(null);
+
+    try {
+      if (!configFileInput.trim()) {
+        throw new Error("Configuration is required");
+      }
+
+      // Import and validate configuration
+      const config = importUserConfig(configFileInput);
+
+      // Apply the configuration
+      await applyUserConfig(config);
+
+      // Determine if this is a local or remote user
+      const currentSite = siteConfig?.site_name || "litmsg.local";
+      const userSite = config.metadata?.siteHost;
+
+      let userInfo;
+      let isAuthenticated = false;
+
+      try {
+        // Try to authenticate with the imported keys
+        userInfo = await getMe();
+        isAuthenticated = true;
+      } catch (apiError) {
+        console.log("Authentication failed, treating as remote user:", apiError);
+        isAuthenticated = false;
+      }
+
+      if (isAuthenticated && userInfo) {
+        console.log("Config import successful for local user:", {
+          nickname: userInfo.nickname,
+          siteHost: userInfo.site_host,
+          userId: userInfo.id,
+          isAdmin: userInfo.is_admin || false,
+        });
+      } else {
+        console.log("Config import successful for remote user:", {
+          nickname: config.metadata?.nickname,
+          siteHost: config.metadata?.siteHost,
+          publicKey: config.keys.publicKey.substring(0, 16) + "...",
+          isRemote: userSite !== currentSite,
+        });
+      }
+
+      // Notify parent component
+      onSuccess();
+    } catch (err: Error | unknown) {
+      console.error("Config import failed:", err);
+      const errorMessage = err instanceof Error ? err.message : "Failed to import configuration. Please check the file and try again.";
+      setImportError(errorMessage);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -193,7 +273,11 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
     const reader = new FileReader();
     reader.onload = (event) => {
       const content = event.target?.result as string;
-      setPrivateKeyInput(content.trim());
+      if (mode === "config") {
+        setConfigFileInput(content.trim());
+      } else {
+        setPrivateKeyInput(content.trim());
+      }
     };
     reader.readAsText(file);
   };
@@ -208,15 +292,17 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
 
       <div className="space-y-2">
         <Label htmlFor="nickname">Nickname</Label>
-        <Input
-          id="nickname"
-          type="text"
-          placeholder="Enter your nickname"
-          value={nickname}
-          onChange={(e) => setNickname(e.target.value)}
-          disabled={isLoading}
-          autoFocus
-        />
+        <InputGroup>
+          <InputGroupInput
+            id="nickname"
+            type="text"
+            placeholder="Enter your nickname"
+            value={nickname}
+            onChange={e => setNickname(e.target.value)}
+            disabled={isLoading}
+            autoFocus
+          />
+        </InputGroup>
       </div>
 
       {isCryptoAvailable ? (
@@ -259,6 +345,17 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
             >
               <KeyRound className="mr-2 h-4 w-4" />
               Import Private Key
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              onClick={() => setMode("config")}
+              disabled={isLoading}
+            >
+              <Upload className="mr-2 h-4 w-4" />
+              Import Configuration
             </Button>
 
             <Button
@@ -357,6 +454,69 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
     </form>
   );
 
+  const renderConfigForm = () => (
+    <form onSubmit={handleImportConfig} className="space-y-4">
+      {importError && (
+        <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 px-4 py-3 rounded text-sm">
+          {importError}
+        </div>
+      )}
+
+      <div className="space-y-2">
+        <Label htmlFor="configFile">Configuration File</Label>
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <Input
+              id="configFile"
+              type="file"
+              accept=".json"
+              onChange={handleFileUpload}
+              disabled={isLoading}
+              className="cursor-pointer"
+            />
+            <Upload className="h-4 w-4 text-muted-foreground" />
+          </div>
+          
+          {configFileInput && (
+            <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 p-3 rounded text-sm">
+              <p className="font-medium text-green-800 dark:text-green-200 mb-1">Configuration loaded</p>
+              <p className="text-green-700 dark:text-green-300 text-xs">
+                File contains user configuration with keys and metadata
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 px-4 py-3 rounded text-xs">
+        <p className="font-medium text-blue-900 dark:text-blue-100 mb-1">📋 Configuration Import</p>
+        <p className="text-blue-700 dark:text-blue-300">
+          Import a complete user configuration file. This includes your private key, nickname, and all user metadata.
+          Supports both local and remote user configurations.
+        </p>
+      </div>
+
+      <div className="flex gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          className="flex-1"
+          onClick={() => {
+            setMode("welcome");
+            setConfigFileInput("");
+            setImportError(null);
+          }}
+          disabled={isLoading}
+        >
+          Back
+        </Button>
+        <Button type="submit" className="flex-1" disabled={isLoading || !configFileInput}>
+          {isLoading ? "Importing..." : "Import Config"}
+        </Button>
+      </div>
+    </form>
+  );
+
   const dialogModes: Record<
     DialogMode,
     {
@@ -388,6 +548,15 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
         </>
       ),
       renderContent: renderImportForm,
+    },
+    config: {
+      title: "Import Configuration",
+      description: (
+        <>
+          Upload a complete user configuration file including your keys and metadata. Supports both local and remote user configurations.
+        </>
+      ),
+      renderContent: renderConfigForm,
     },
   };
 

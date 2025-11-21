@@ -4,12 +4,56 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
 )
+
+// GetCurrentUserSite returns the current site name from app config
+func GetCurrentUserSite(app core.App) string {
+	siteConfig, err := app.FindFirstRecordByData("app_config", "key", "site_name")
+	if err != nil || siteConfig == nil {
+		return "litmsg.local" // Fallback
+	}
+	return siteConfig.GetString("value")
+}
+
+// GrantDefaultChannelPermissions grants default channel permissions to a new user
+func GrantDefaultChannelPermissions(app core.App, pubkey, siteHost string) error {
+	// Get all channels
+	channels, err := app.FindRecordsByFilter("channels", "active = true", "", 0, 0)
+	if err != nil {
+		return err
+	}
+
+	permCollection, err := app.FindCollectionByNameOrId("user_channel_permissions")
+	if err != nil {
+		return err
+	}
+
+	for _, channel := range channels {
+		// Grant read/write permissions for public channels, read-only for private channels
+		permission := "read"
+		if !channel.GetBool("is_private") {
+			permission = "write"
+		}
+
+		permRecord := core.NewRecord(permCollection)
+		permRecord.Set("pubkey", pubkey)
+		permRecord.Set("site_host", siteHost)
+		permRecord.Set("channel_id", channel.Id)
+		permRecord.Set("permission", permission)
+
+		if err := app.Save(permRecord); err != nil {
+			log.Printf("[Auth] Failed to grant permission for channel %s: %v", channel.GetString("name"), err)
+		}
+	}
+
+	return nil
+}
 
 // RegisterRequest represents the registration request body
 type RegisterRequest struct {
@@ -35,6 +79,9 @@ func Register(e *core.RequestEvent) error {
 		return e.BadRequestError("Nickname is required", nil)
 	}
 
+	// Get current site name
+	siteName := GetCurrentUserSite(e.App)
+
 	// Generate ed25519 key pair
 	pubkey, privkey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -53,21 +100,32 @@ func Register(e *core.RequestEvent) error {
 	record := core.NewRecord(collection)
 	record.Set("nickname", req.Nickname)
 	record.Set("pubkey", pubkeyHex)
+	record.Set("site_host", siteName)
 	record.Set("is_admin", false)
 
 	if err := e.App.Save(record); err != nil {
 		return e.InternalServerError("Failed to create user", err)
 	}
 
-	log.Printf("[Auth] New user registered: %s (pubkey: %s)", req.Nickname, pubkeyHex[:16]+"...")
+	// Grant default channel permissions
+	if err := GrantDefaultChannelPermissions(e.App, pubkeyHex, siteName); err != nil {
+		log.Printf("[Auth] Warning: Failed to grant default channel permissions: %v", err)
+	}
+
+	// Create federated nickname for display
+	federatedNickname := fmt.Sprintf("%s@%s", req.Nickname, siteName)
+
+	log.Printf("[Auth] New user registered: %s (site: %s, pubkey: %s)", req.Nickname, siteName, pubkeyHex[:16]+"...")
 
 	// Return both keys - client must store private key securely
 	return e.JSON(http.StatusOK, map[string]interface{}{
-		"user_id":     record.Id,
-		"nickname":    req.Nickname,
-		"public_key":  pubkeyHex,
-		"private_key": privkeyHex,
-		"is_admin":    false,
+		"user_id":            record.Id,
+		"nickname":           req.Nickname,
+		"federated_nickname": federatedNickname,
+		"site_host":          siteName,
+		"public_key":         pubkeyHex,
+		"private_key":        privkeyHex,
+		"is_admin":           false,
 	})
 }
 
@@ -83,13 +141,21 @@ func GetUserInfo(e *core.RequestEvent) error {
 		return e.InternalServerError("Invalid user context", nil)
 	}
 
+	siteHost := user.GetString("site_host")
+	federatedNickname := user.GetString("nickname")
+	if siteHost != "" {
+		federatedNickname = user.GetString("nickname") + "@" + siteHost
+	}
+
 	return e.JSON(http.StatusOK, map[string]interface{}{
-		"id":       user.Id,
-		"nickname": user.GetString("nickname"),
-		"pubkey":   user.GetString("pubkey"),
-		"is_admin": user.GetBool("is_admin"),
-		"avatar":   user.GetString("avatar"),
-		"created":  user.GetDateTime("created").Time(),
+		"id":                user.Id,
+		"nickname":          user.GetString("nickname"),
+		"federated_nickname": federatedNickname,
+		"site_host":         siteHost,
+		"pubkey":            user.GetString("pubkey"),
+		"is_admin":          user.GetBool("is_admin"),
+		"avatar":            user.GetString("avatar"),
+		"created":           user.GetDateTime("created").Time(),
 	})
 }
 

@@ -44,4 +44,59 @@ export default defineConfig({
   server: {
     proxy: proxyConfig,
   },
+  build: {
+    // Increase chunk size warning limit to avoid unnecessary warnings
+    chunkSizeWarningLimit: 1000,
+    rollupOptions: {
+      output: {
+        // Manual chunk splitting to optimize bundle size
+        manualChunks: {
+          // Vendor chunks
+          vendor: ['react', 'react-dom', 'react-router-dom'],
+
+          // UI library chunks
+          ui: [
+            '@radix-ui/react-dialog',
+            '@radix-ui/react-label',
+            '@radix-ui/react-slot',
+            '@radix-ui/react-tabs',
+            '@radix-ui/react-switch',
+            '@radix-ui/react-separator',
+            '@ant-design/x'
+          ],
+
+          // Utility chunks
+          utils: ['clsx', 'tailwind-merge', 'class-variance-authority'],
+
+          // NATS and pocketbase
+          network: ['nats.ws', 'pocketbase'],
+
+          // Cryptography
+          crypto: ['@noble/ed25519'],
+
+          // Form handling
+          forms: ['react-hook-form', '@hookform/resolvers', 'zod'],
+
+          // Development tools
+          dev: ['swagger-ui-react']
+        }
+      }
+    }
+  },
+  // Optimize dependencies
+  optimizeDeps: {
+    include: [
+      'react',
+      'react-dom',
+      'react-router-dom',
+      '@radix-ui/react-dialog',
+      '@radix-ui/react-label',
+      '@radix-ui/react-slot',
+      '@radix-ui/react-tabs',
+      '@radix-ui/react-switch',
+      '@radix-ui/react-separator',
+      '@ant-design/x',
+      'lucide-react'
+    ]
+  }
 })
