@@ -10,11 +10,10 @@ import SidebarFooter from "@/components/dashboard/SidebarFooter";
 import { Button } from "@/components/ui/button";
 import type { Channel } from "@/hooks/useNatsClient";
 import type { UserChannel } from "@/lib/api";
-import { X, MessageSquare } from "lucide-react";
+import { X, MessageSquare, Bookmark } from "lucide-react";
 import type { BotConfig } from "@/components/dashboard/types";
 import { useState } from "react";
 import type { ComponentProps, MouseEvent } from "react";
-import { getPublicKey } from "@/lib/crypto";
 
 interface ChannelSidebarProps {
     mobileMenuOpen: boolean;
@@ -194,9 +193,27 @@ export default function ChannelSidebar({
 
     // Handle Saved Messages selected
     const handleSavedMessagesSelected = () => {
-        // Use virtual Saved Messages channel ID
-        onSelectChannel(`saved-messages-${getPublicKey()}`);
-        onCloseMobileMenu(); // Close mobile menu if open
+        // Select Saved Messages only if it already exists (avoid auto-creating to prevent backend 500)
+        const saved = channels.find(ch => ch.type === 'owner' || ch.name === 'Saved Messages');
+        if (saved) {
+            onSelectChannel(saved.id);
+            onCloseMobileMenu();
+        } else {
+            // Inform user without triggering a create
+            setErrorMessage('Saved Messages not found. Please contact admin to enable or create it.');
+        }
+    };
+
+    // Go to Saved Messages (no implicit creation)
+    const handleGotoSavedMessages = () => {
+        setErrorMessage("");
+        const saved = channels.find(ch => ch.type === 'owner' || ch.name === 'Saved Messages');
+        if (saved) {
+            onSelectChannel(saved.id);
+            onCloseMobileMenu();
+        } else {
+            setErrorMessage('Saved Messages not found for this account.');
+        }
     };
     return (
         <div
@@ -219,6 +236,17 @@ export default function ChannelSidebar({
                             title="Start Direct Message"
                         >
                             <MessageSquare className="h-4 w-4" />
+                        </Button>
+                    )}
+                    {isAuthenticated && (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 w-6 p-0 text-muted-foreground hover:text-sidebar-foreground"
+                            onClick={handleGotoSavedMessages}
+                            title="Go to Saved Messages"
+                        >
+                            <Bookmark className="h-4 w-4" />
                         </Button>
                     )}
                     {isAdmin && (

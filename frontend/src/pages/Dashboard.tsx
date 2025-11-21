@@ -148,6 +148,8 @@ export default function Dashboard() {
                     } : undefined
                 }));
 
+                console.log('[Dashboard] Loaded user channels');
+
                 // Update both local state and NATS client state
                 setLocalChannels(channelsForNats); // Use Channel[] format for consistency
                 setChannelList(channelsForNats); // Update NATS client with correct type
@@ -241,8 +243,8 @@ export default function Dashboard() {
 
         // Auto-switch logic: only switch if user is not currently in an active channel
         // or if the message is a DM (higher priority)
-        const shouldAutoSwitch = !selectedChannel ||
-            (selectedChannel && selectedChannel.startsWith('saved-messages-')) || // if viewing Saved Messages
+        const selectedIsSaved = selectedChannel ? (localChannels.find(ch => ch.id === selectedChannel)?.type === 'owner') : false;
+        const shouldAutoSwitch = !selectedChannel || selectedIsSaved ||
             (selectedChannel === channelId && !document.hasFocus()); // if same channel but user not focused
 
         // Higher priority for DM messages
@@ -266,9 +268,16 @@ export default function Dashboard() {
         }
     }, [selectedChannel, publicKey, localChannels, autoSwitchOnNewMessage]);
 
-    const { connected, messages, subscribeToChannel, publishMessage, setChannelList } = useNatsClient({
+    const { connected, channels: natsChannels, messages, subscribeToChannel, publishMessage, setChannelList } = useNatsClient({
         onChannelEvent: handleChannelEvent,
-        onNewMessage: handleNewMessage
+        onNewMessage: handleNewMessage,
+        onChannelRefreshNeeded: refreshAllChannelData,
+        onChannelShouldSubscribe: (channelId: string) => {
+            // Auto-subscribe to new channels when they're added
+            subscribeToChannel(channelId).catch(err => {
+                console.error(`[Dashboard] Failed to auto-subscribe to channel ${channelId}:`, err);
+            });
+        }
     });
 
     // Handle channel reordering
@@ -521,11 +530,7 @@ export default function Dashboard() {
         try {
             if (isAuthenticated) {
                 // Sign the message (Authenticated User)
-                const signedMsg = await signChatMessage(
-                    selectedChannel,
-                    nickname,
-                    messageInput.trim()
-                );
+                const signedMsg = await signChatMessage(selectedChannel, nickname, messageInput.trim());
 
                 // Send the signed message via API
                 await apiSendMessage(
@@ -788,11 +793,11 @@ export default function Dashboard() {
 
     const selectedChannelInfo = selectedChannel ? localChannels.find(c => c.id === selectedChannel) : null;
 
-    // Check if this is a virtual Saved Messages channel
-    const isSavedMessages = selectedChannel?.startsWith('saved-messages-');
+    // Saved Messages detection by channel type
+    const isSavedMessages = selectedChannelInfo?.type === 'owner';
 
-    const headerTitle = isSavedMessages ? "Saved Messages" : (selectedChannelInfo?.name || selectedChannel || "Select a channel");
-    const headerDescription = isSavedMessages ? "Your personal space for saving important messages" : (selectedChannelInfo?.description || (!selectedChannel ? "Choose a channel from the left sidebar" : ""));
+    const headerTitle = selectedChannelInfo?.name || selectedChannel || "Select a channel";
+    const headerDescription = selectedChannelInfo?.description || (!selectedChannel ? "Choose a channel from the left sidebar" : "");
     const messagePlaceholder = isSavedMessages
         ? "Save a message to yourself"
         : selectedChannelInfo
@@ -1043,7 +1048,7 @@ export default function Dashboard() {
                     editPersistMessages={editPersistMessages}
                     setEditPersistMessages={setEditPersistMessages}
                     onUpdateChannel={handleUpdateChannel}
-                    channels={localChannels}
+                    channels={natsChannels}
                     selectedChannel={selectedChannel}
                     onSelectChannel={(channelId) => setSelectedChannel(channelId)}
                     onContextMenu={handleContextMenu}

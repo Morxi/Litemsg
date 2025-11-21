@@ -1,11 +1,12 @@
 package routes
 
 import (
-	"log"
-	"net/http"
-	"os"
-	"strconv"
-	"strings"
+    "fmt"
+    "log"
+    "net/http"
+    "os"
+    "strconv"
+    "strings"
 
 	"github.com/morxi/NiteChat/internal/auth"
 	"github.com/pocketbase/dbx"
@@ -73,6 +74,9 @@ func RegisterAuthRoutes(se *core.ServeEvent) {
 
 	// Public site configuration endpoint
 	se.Router.GET("/api/config/site", GetSiteConfig)
+
+	// Create Saved Messages channel for current user
+	se.Router.POST("/api/auth/saved-messages", CreateSavedMessagesForCurrentUser)
 }
 
 // GetUserByPubkey returns public user information by pubkey
@@ -484,13 +488,51 @@ func SearchUsers(e *core.RequestEvent) error {
 }
 
 // createSavedMessagesChannel creates a saved messages channel for a user
+func ensureChannelMembership(app core.App, userId, channelId, role string) error {
+    membersCollection, err := app.FindCollectionByNameOrId("channel_members")
+    if err != nil {
+        return err
+    }
+    // Check if membership already exists
+    existing, err := app.FindRecordsByFilter(
+        "channel_members",
+        "channel = {:channel} && user = {:user}",
+        "",
+        1, 0,
+        map[string]interface{}{"channel": channelId, "user": userId},
+    )
+    if err == nil && len(existing) > 0 {
+        return nil
+    }
+    member := core.NewRecord(membersCollection)
+    member.Set("user", userId)
+    member.Set("channel", channelId)
+    member.Set("role", role)
+    return app.Save(member)
+}
+
 func createSavedMessagesChannel(app core.App, userId, userNickname string) error {
-	// Check if Saved Messages channel already exists for this user
-	existingChannel, err := app.FindFirstRecordByData("channels", "created_by", userId)
-	if err == nil && existingChannel != nil && existingChannel.GetString("type") == "owner" {
-		log.Printf("[Auth] Saved Messages channel already exists for user %s", userNickname)
-		return nil
-	}
+	// First check by exact name for this user (most reliable)
+	existingChannels, err := app.FindRecordsByFilter("channels", "name = 'Saved Messages' AND created_by = {:userId}", "", 1, 0, map[string]interface{}{"userId": userId})
+    if err == nil && len(existingChannels) > 0 {
+        log.Printf("[Auth] Saved Messages channel already exists for user %s (found by name+user)", userNickname)
+        // Ensure membership exists
+        if memErr := ensureChannelMembership(app, userId, existingChannels[0].Id, "owner"); memErr != nil {
+            log.Printf("[Auth] Failed to ensure membership for user %s on channel %s: %v", userNickname, existingChannels[0].Id, memErr)
+        }
+        return nil
+    }
+
+	// Also check by type 'owner' for this user
+	existingByType, err := app.FindRecordsByFilter("channels", "created_by = {:userId} AND type = 'owner'", "", 1, 0, map[string]interface{}{"userId": userId})
+    if err == nil && len(existingByType) > 0 {
+        log.Printf("[Auth] Saved Messages channel already exists for user %s (found by type)", userNickname)
+        // Ensure membership exists
+        if memErr := ensureChannelMembership(app, userId, existingByType[0].Id, "owner"); memErr != nil {
+            log.Printf("[Auth] Failed to ensure membership for user %s on channel %s: %v", userNickname, existingByType[0].Id, memErr)
+        }
+        return nil
+    }
 
 	// Create the Saved Messages channel
 	collection, err := app.FindCollectionByNameOrId("channels")
@@ -509,25 +551,91 @@ func createSavedMessagesChannel(app core.App, userId, userNickname string) error
 	channel.Set("allow_guest_messages", false)
 	channel.Set("allow_guest_uploads", false)
 
-	if err := app.Save(channel); err != nil {
-		return err
-	}
+    if err := app.Save(channel); err != nil {
+        // If unique constraint prevents creation, resolve existing and ensure membership
+        log.Printf("[Auth] Save Saved Messages channel failed for user %s: %v (will try to ensure membership)", userNickname, err)
+        existing, findErr := app.FindRecordsByFilter("channels", "name = 'Saved Messages' AND created_by = {:userId}", "", 1, 0, map[string]interface{}{"userId": userId})
+        if findErr == nil && len(existing) > 0 {
+            if memErr := ensureChannelMembership(app, userId, existing[0].Id, "owner"); memErr != nil {
+                return memErr
+            }
+            return nil
+        }
+        // Try fallback: find any owner channel by this user
+        byType, typeErr := app.FindRecordsByFilter("channels", "created_by = {:userId} AND type = 'owner'", "", 1, 0, map[string]interface{}{"userId": userId})
+        if typeErr == nil && len(byType) > 0 {
+            if memErr := ensureChannelMembership(app, userId, byType[0].Id, "owner"); memErr != nil {
+                return memErr
+            }
+            return nil
+        }
+        // As a last resort, create with a unique per-user name AND without created_by to bypass legacy unique constraints
+        // Suffix with last 6 chars of userId for uniqueness
+        suffix := userId
+        if len(suffix) > 6 {
+            suffix = suffix[len(suffix)-6:]
+        }
+        // Create a fresh record to avoid stale state
+        collection2, _ := app.FindCollectionByNameOrId("channels")
+        channel2 := core.NewRecord(collection2)
+        channel2.Set("name", fmt.Sprintf("Saved Messages - %s", suffix))
+        channel2.Set("description", "Your personal space for saving important messages")
+        channel2.Set("type", "owner")
+        channel2.Set("is_private", true)
+        channel2.Set("persist_messages", true)
+        channel2.Set("max_members", 1)
+        // Do NOT set created_by to avoid unique(created_by) legacy constraint
+        channel2.Set("allow_guest_messages", false)
+        channel2.Set("allow_guest_uploads", false)
+        if save3 := app.Save(channel2); save3 != nil {
+            return save3
+        }
+        if memErr := ensureChannelMembership(app, userId, channel2.Id, "owner"); memErr != nil {
+            return memErr
+        }
+        log.Printf("[Auth] Created Saved Messages channel (no created_by) for user %s (channel: %s)", userNickname, channel2.Id)
+        return nil
+    }
 
 	// Add the user as a member of their own Saved Messages channel
-	membersCollection, err := app.FindCollectionByNameOrId("channel_members")
-	if err != nil {
-		return err
-	}
-
-	member := core.NewRecord(membersCollection)
-	member.Set("user", userId)
-	member.Set("channel", channel.Id)
-	member.Set("role", "owner")
-
-	if err := app.Save(member); err != nil {
-		return err
-	}
+    if err := ensureChannelMembership(app, userId, channel.Id, "owner"); err != nil {
+        return err
+    }
 
 	log.Printf("[Auth] Created Saved Messages channel for user %s (channel: %s)", userNickname, channel.Id)
 	return nil
+}
+
+// CreateSavedMessagesForCurrentUser creates a saved messages channel for the authenticated user
+// @Summary Create Saved Messages channel
+// @Description Create a Saved Messages channel for the current authenticated user
+// @Tags auth
+// @Accept json
+// @Produce json
+// @Success 200 {object} dto.ApiSuccessResponse
+// @Failure 401 {object} dto.ErrorResponse
+// @Failure 500 {object} dto.ErrorResponse
+// @Security ApiKeyAuth
+// @Router /api/auth/saved-messages [post]
+func CreateSavedMessagesForCurrentUser(e *core.RequestEvent) error {
+	// Verify authentication
+	if err := auth.VerifySignature(e.App)(e); err != nil {
+		return err
+	}
+
+	// Get authenticated user
+	user, err := auth.GetAuthenticatedUser(e)
+	if err != nil {
+		return e.UnauthorizedError("Authentication required", err)
+	}
+
+	// Create Saved Messages channel
+	if err := createSavedMessagesChannel(e.App, user.Id, user.GetString("nickname")); err != nil {
+		return e.InternalServerError("Failed to create Saved Messages channel", err)
+	}
+
+	return e.JSON(http.StatusOK, map[string]string{
+		"status":  "success",
+		"message": "Saved Messages channel created successfully",
+	})
 }

@@ -1,5 +1,5 @@
 import { Button } from "@/components/ui/button";
-import { Activity, Database, Hash, Menu, Zap } from "lucide-react";
+import { Activity, Database, Hash, Menu, Zap, User, Lock, Bookmark } from "lucide-react";
 import type { Channel } from "@/hooks/useNatsClient";
 
 interface ChannelHeaderProps {
@@ -19,6 +19,15 @@ export default function ChannelHeader({
     showServerStats,
     onToggleServerStats
 }: ChannelHeaderProps) {
+    // Determine channel icon based on type
+    const ChannelIcon = (() => {
+        if (!selectedChannelInfo && title === 'Saved Messages') return Bookmark;
+        if (selectedChannelInfo?.type === 'dm' || selectedChannelInfo?.type === 'conversation') return User;
+        if (selectedChannelInfo?.is_private) return Lock;
+        if (selectedChannelInfo?.type === 'owner') return Bookmark;
+        return Hash;
+    })();
+
     return (
         <div className="h-12 bg-card border-b border-border flex items-center px-4">
             <Button
@@ -29,7 +38,7 @@ export default function ChannelHeader({
             >
                 <Menu className="h-5 w-5" />
             </Button>
-            <Hash className="h-5 w-5 text-muted-foreground mr-2" />
+            <ChannelIcon className="h-5 w-5 text-muted-foreground mr-2" />
             <h2 className="text-card-foreground font-semibold">
                 {title}
             </h2>

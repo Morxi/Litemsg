@@ -16,7 +16,7 @@ import {
   useSortable,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Database, GripVertical, Hash, Volume2, User, MessageSquare } from "lucide-react";
+import { Database, GripVertical, Hash, Volume2, User, Lock, Bookmark } from "lucide-react";
 import type { MouseEvent } from "react";
 import type { UserChannel } from "@/lib/api";
 import { updateChannelSortOrder } from "@/lib/api";
@@ -108,7 +108,9 @@ function SortableChannelItem({
                 {channel.type === 'dm' ? (
                     <User className="h-4 w-4 text-purple-500" />
                 ) : channel.type === 'owner' ? (
-                    <MessageSquare className="h-4 w-4 text-green-500" />
+                    <Bookmark className="h-4 w-4 text-green-500" />
+                ) : channel.is_private ? (
+                    <Lock className="h-4 w-4 text-amber-500" />
                 ) : (
                     <Hash className="h-4 w-4 text-blue-500" />
                 )}
@@ -142,7 +144,9 @@ function DragOverlayItem({ channel }: { channel: UserChannel | null }) {
             {channel.type === 'dm' ? (
                 <User className="h-4 w-4 text-purple-500" />
             ) : channel.type === 'owner' ? (
-                <MessageSquare className="h-4 w-4 text-green-500" />
+                <Bookmark className="h-4 w-4 text-green-500" />
+            ) : channel.is_private ? (
+                <Lock className="h-4 w-4 text-amber-500" />
             ) : (
                 <Hash className="h-4 w-4 text-blue-500" />
             )}

@@ -36,6 +36,9 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 	// Register conversation message routes
 	routes.RegisterConversationMessageRoutes(se)
 
+	// Register conversation management routes
+	routes.RegisterConversationRoutes(se, natsManager)
+
 	// Register bot management routes
 	routes.RegisterBotRoutes(se, natsManager)
 

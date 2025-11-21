@@ -1,7 +1,19 @@
 import type { Channel } from "@/hooks/useNatsClient";
-import { getPublicKey } from "@/lib/crypto";
-import { Database, Hash, MessageSquare, User, Users, Volume2, Zap } from "lucide-react";
+import { Database, Hash, MessageSquare, User, Volume2, Zap, Lock, Bookmark } from "lucide-react";
 import type { MouseEvent } from "react";
+
+// Extended interface for channels that include conversations
+interface ExtendedChannel extends Channel {
+    // Additional properties for conversations
+    last_message?: {
+        id: string;
+        content: string;
+        timestamp: string;
+        sender_id: string;
+        sender: string;
+    };
+    unread_count?: number;
+}
 
 interface ChannelListProps {
     channels: Channel[];
@@ -25,24 +37,26 @@ export default function ChannelList({
     isAuthenticated
 }: ChannelListProps) {
 
-    // Group channels by type
-    const publicChannels = channels.filter(ch => ch.type === 'public');
+    // Group channels by type - support both legacy channel types and new conversation types
+    // Separate public vs private (avoid duplicates)
+    const publicChannels = channels.filter(ch => ch.type === 'public' && !ch.is_private);
     const privateChannels = channels.filter(ch => ch.type === 'public' && ch.is_private);
-    const dmChannels = channels.filter(ch => ch.type === 'dm');
+    const dmChannels = channels.filter(ch => ch.type === 'dm' || ch.type === 'conversation');
     const ownerChannels = channels.filter(ch => ch.type === 'owner');
 
+    
     const ChannelItem = ({ channel }: { channel: Channel }) => {
         const isSelected = selectedChannel === channel.id;
         const unreadCount = unreadCounts.get(channel.id) || 0;
 
         // Determine icon based on channel type
         let Icon = Hash;
-        if (channel.type === 'dm') {
+        if (channel.type === 'dm' || channel.type === 'conversation') {
             Icon = User;
         } else if (channel.type === 'owner') {
-            Icon = MessageSquare;
+            Icon = Bookmark;
         } else if (channel.is_private) {
-            Icon = Users;
+            Icon = Lock;
         }
 
         return (
@@ -58,21 +72,31 @@ export default function ChannelList({
                         : 'text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground'
                     }`}
                 title={
-                    channel.type === 'dm'
+                    (channel.type === 'dm' || channel.type === 'conversation')
                         ? 'Direct message'
-                        : channel.persist_messages
-                            ? "Messages persisted to DB"
-                            : "Temporary messages only"
+                        : channel.is_private
+                            ? 'Private channel'
+                            : channel.persist_messages
+                                ? 'Messages persisted to DB'
+                                : 'Temporary messages only'
                 }
             >
                 <Icon className="h-4 w-4" />
                 <div className="flex-1 flex items-center justify-between gap-2">
                     <span className="text-sm truncate flex-1">
-                        {channel.type === 'dm' ? (
+                        {(channel.type === 'dm' || channel.type === 'conversation') ? (
                             <span className="flex items-center gap-2">
-                                <MessageSquare className="h-3 w-3" />
+                                <User className="h-3 w-3" />
                                 {channel.name}
+                                {/* Show last message preview for conversations */}
+                                {(channel as ExtendedChannel).last_message?.content && (
+                                    <span className="text-xs text-muted-foreground truncate ml-1">
+                                        {(channel as ExtendedChannel).last_message!.content}
+                                    </span>
+                                )}
                             </span>
+                        ) : channel.type === 'owner' ? (
+                            'Saved Messages'
                         ) : (
                             channel.name
                         )}
@@ -86,49 +110,13 @@ export default function ChannelList({
                                 {unreadCount > 99 ? '99+' : unreadCount}
                             </span>
                         )}
-                        {channel.type !== 'dm' && (
+                        {!(channel.type === 'dm' || channel.type === 'conversation') && (
                             channel.persist_messages ? (
                                 <Database className="h-3 w-3 text-blue-400" />
                             ) : (
                                 <Zap className="h-3 w-3 text-yellow-400" />
                             )
                         )}
-                    </div>
-                </div>
-            </button>
-        );
-    };
-
-    // Saved Messages item (fixed entry)
-    const SavedMessagesItem = () => {
-        const currentUserPubkey = getPublicKey();
-        const savedMessagesId = `saved-messages-${currentUserPubkey}`;
-        const isSelected = selectedChannel === savedMessagesId;
-        const unreadCount = unreadCounts.get(savedMessagesId) || 0;
-
-        return (
-            <button
-                onClick={() => {
-                    // Select a special virtual channel ID for Saved Messages
-                    onSelectChannel(savedMessagesId);
-                    onMobileMenuClose();
-                }}
-                className={`w-full flex items-center gap-2 px-4 py-2 text-left transition-colors ${isSelected
-                        ? 'bg-accent text-accent-foreground'
-                        : 'text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground'
-                    }`}
-                title="Your personal Saved Messages"
-            >
-                <MessageSquare className="h-4 w-4 text-green-500" />
-                <div className="flex-1 flex items-center justify-between gap-2">
-                    <span className="text-sm truncate flex-1">Saved Messages</span>
-                    <div className="flex items-center gap-1">
-                        {unreadCount > 0 && (
-                            <span className="bg-red-500 text-white text-xs px-1.5 py-0.5 rounded-full min-w-[20px] text-center">
-                                {unreadCount > 99 ? '99+' : unreadCount}
-                            </span>
-                        )}
-                        <Database className="h-3 w-3 text-blue-400" />
                     </div>
                 </div>
             </button>
@@ -161,7 +149,7 @@ export default function ChannelList({
                 </div>
             )}
 
-            {/* Direct Messages */}
+            {/* Direct Messages & Conversations */}
             {dmChannels.length > 0 && (
                 <div className="space-y-1">
                     <div className="px-4 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider sticky top-0 bg-sidebar">
@@ -173,14 +161,12 @@ export default function ChannelList({
                 </div>
             )}
 
-            {/* Saved Messages - only show for authenticated users */}
-            {isAuthenticated && (
+            {/* Saved Messages (owner channels) */}
+            {isAuthenticated && ownerChannels.length > 0 && (
                 <div className="space-y-1">
                     <div className="px-4 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider sticky top-0 bg-sidebar">
                         Saved Messages
                     </div>
-                    <SavedMessagesItem />
-                    {/* Show any existing owner channels from database as well */}
                     {ownerChannels.map((channel) => (
                         <ChannelItem key={channel.id} channel={channel} />
                     ))}

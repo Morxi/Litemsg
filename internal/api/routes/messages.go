@@ -1,13 +1,13 @@
 package routes
 
 import (
-	"log"
-	"net/http"
-	"time"
+    "log"
+    "net/http"
+    "time"
 
-	"github.com/morxi/NiteChat/internal/auth"
-	"github.com/morxi/NiteChat/internal/nats"
-	"github.com/pocketbase/pocketbase/core"
+    "github.com/morxi/NiteChat/internal/auth"
+    "github.com/morxi/NiteChat/internal/nats"
+    "github.com/pocketbase/pocketbase/core"
 )
 
 func RegisterMessageRoutes(se *core.ServeEvent, natsManager *nats.Manager) {
@@ -178,13 +178,7 @@ func GetChannelMessages(e *core.RequestEvent, natsManager *nats.Manager) error {
 // @Tags messages
 // @Accept json
 // @Produce json
-// @Param body body object true "Message details"
-// @Param body.channel body string true "Channel name or ID" example("general")
-// @Param body.content body string true "Message content" example("Hello, world!")
-// @Param body.message_id body string true "Unique message ID"
-// @Param body.timestamp body integer true "Message timestamp in Unix seconds"
-// @Param body.message_pubkey body string true "Message sender's ed25519 public key"
-// @Param body.message_signature body string true "Message signature"
+// @Param body body object true "Message details: { channel, content, message_id, timestamp, message_pubkey, message_signature }"
 // @Success 200 {object} nats.Message "Sent message details"
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 401 {object} dto.ErrorResponse
@@ -230,57 +224,42 @@ func SendMessage(e *core.RequestEvent, natsManager *nats.Manager) error {
 		return e.ForbiddenError("Message pubkey must match authenticated pubkey", nil)
 	}
 
-	// CHECK PERMISSIONS
-	channelRecord, err := e.App.FindRecordsByFilter(
-		"channels",
-		"name = {:name}",
-		"",
-		1,
-		0,
-		map[string]interface{}{"name": data.Channel},
-	)
-	if err != nil || len(channelRecord) == 0 {
-		// Channel possibly doesn't exist in DB (NATS only?), or deleted.
-	} else {
-		channel := channelRecord[0]
-		isAdmin := auth.IsAdmin(e)
+    // Resolve channel strictly by ID (alpha: keep it simple)
+    channel, err := e.App.FindRecordById("channels", data.Channel)
+    if err != nil || channel == nil {
+        return e.NotFoundError("Channel not found", err)
+    }
 
-		// 1. Private Channel Check
-		if channel.GetBool("is_private") && !isAdmin {
-			// Must be a member
-			// Find user ID
-			users, err := e.App.FindRecordsByFilter("chat_users", "pubkey = {:pubkey}", "", 1, 0, map[string]interface{}{"pubkey": pubkey})
-			if err != nil || len(users) == 0 {
-				return e.ForbiddenError("Access denied to private channel", nil)
-			}
-			userId := users[0].Id
+    // CHECK PERMISSIONS against resolved channel
+    isAdmin := auth.IsAdmin(e)
+    if channel.GetBool("is_private") && !isAdmin {
+        // Must be a member
+        users, err := e.App.FindRecordsByFilter("chat_users", "pubkey = {:pubkey}", "", 1, 0, map[string]interface{}{"pubkey": pubkey})
+        if err != nil || len(users) == 0 {
+            return e.ForbiddenError("Access denied to private channel", nil)
+        }
+        userId := users[0].Id
+        members, err := e.App.FindRecordsByFilter("channel_members", "channel = {:channel} && user = {:user}", "", 1, 0, map[string]interface{}{"channel": channel.Id, "user": userId})
+        if err != nil || len(members) == 0 {
+            return e.ForbiddenError("You are not a member of this private channel", nil)
+        }
+    }
+    if !isAdmin {
+        if !channel.GetBool("is_private") && !channel.GetBool("allow_guest_messages") {
+            return e.ForbiddenError("Guests are not allowed to send messages in this channel", nil)
+        }
+    }
 
-			members, err := e.App.FindRecordsByFilter("channel_members", "channel = {:channel} && user = {:user}", "", 1, 0, map[string]interface{}{"channel": channel.Id, "user": userId})
-			if err != nil || len(members) == 0 {
-				return e.ForbiddenError("You are not a member of this private channel", nil)
-			}
-		}
-
-		// 2. Guest Restrictions
-		if !isAdmin {
-			// If private channel, member check passed above.
-			// If public, check guest flag.
-			if !channel.GetBool("is_private") && !channel.GetBool("allow_guest_messages") {
-				return e.ForbiddenError("Guests are not allowed to send messages in this channel", nil)
-			}
-		}
-	}
-
-	msg := nats.Message{
-		ID:        data.MessageID,
-		Channel:   data.Channel,
-		Nickname:  nickname,
-		Content:   data.Content,
-		Timestamp: time.Unix(data.Timestamp, 0),
-		Pubkey:    data.MessagePubkey,
-		SiteHost:  siteHost,
-		Signature: data.MessageSig,
-	}
+    msg := nats.Message{
+        ID:        data.MessageID,
+        Channel:   channel.Id,
+        Nickname:  nickname,
+        Content:   data.Content,
+        Timestamp: time.Unix(data.Timestamp, 0),
+        Pubkey:    data.MessagePubkey,
+        SiteHost:  siteHost,
+        Signature: data.MessageSig,
+    }
 
 	if err := natsManager.PublishMessage(msg); err != nil {
 		return e.BadRequestError("Failed to send message", err)

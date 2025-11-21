@@ -23,25 +23,43 @@ func parseLimit(raw string, defaultLimit int) int {
 }
 
 // fetchPersistedMessages retrieves persisted messages from the database
-func fetchPersistedMessages(app core.App, channelId string, limit int) ([]nats.Message, error) {
+func fetchPersistedMessages(app core.App, channelIdentifier string, limit int) ([]nats.Message, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 
-	filter := ""
-	filterArgs := map[string]interface{}{}
-	if channelId != "" {
-		filter = "channel = {:channelId}"
-		filterArgs["channelId"] = channelId
+	// First, find the channel record by ID or name
+	var channelRecord *core.Record
+	var err error
+
+	// Try to find by ID first
+	channelRecord, err = app.FindRecordById("channels", channelIdentifier)
+	if err != nil {
+		// If not found by ID, try to find by name
+		records, err := app.FindRecordsByFilter(
+			"channels",
+			"name = {:name}",
+			"",
+			1,
+			0,
+			map[string]interface{}{"name": channelIdentifier},
+		)
+		if err != nil || len(records) == 0 {
+			return nil, nil // Channel not found, return empty result
+		}
+		channelRecord = records[0]
 	}
+
+	// Use the channel ID for querying messages
+	channelId := channelRecord.Id
 
 	records, err := app.FindRecordsByFilter(
 		"chat_messages",
-		filter,
+		"channel = {:channelId}",
 		"-timestamp",
 		limit,
 		0,
-		filterArgs,
+		map[string]interface{}{"channelId": channelId},
 	)
 	if err != nil {
 		return nil, err

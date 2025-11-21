@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "codex": "^0.2.3",
     "workbox-core": "^7.4.0",
     "workbox-precaching": "^7.4.0",
     "workbox-routing": "^7.4.0"

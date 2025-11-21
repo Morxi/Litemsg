@@ -74,13 +74,16 @@ func EnsureCollections(app core.App) error {
 	// 3. channels (for room/channel management)
 	channelCollection, err := app.FindCollectionByNameOrId("channels")
 	if err != nil {
+		// Get chat_users collection for the created_by relation
+		chatUserCollection, _ := app.FindCollectionByNameOrId("chat_users")
+
 		channelCollection = core.NewBaseCollection("channels")
 		channelCollection.Fields.Add(
 			&core.TextField{Name: "name", Required: true},
 			&core.TextField{Name: "description"},
 			&core.SelectField{
 				Name:      "type",
-				Values:    []string{"public", "dm"},
+				Values:    []string{"public", "dm", "owner"},
 				MaxSelect: 1,
 				Required:  true,
 			},
@@ -93,13 +96,20 @@ func EnsureCollections(app core.App) error {
 			&core.BoolField{Name: "allow_guest_messages"}, // Whether guests can send messages
 			&core.BoolField{Name: "allow_guest_uploads"},  // Whether guests can upload files
 			&core.BoolField{Name: "is_private"},           // Whether channel is private (not listed for guests/non-members)
+			&core.RelationField{                           // Add created_by field
+				Name:          "created_by",
+				CollectionId:  chatUserCollection.Id,
+				CascadeDelete: false,
+				MaxSelect:     1,
+				Required:      false,
+			},
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
 
 		// Add indexes for better query performance
 		channelCollection.Indexes = []string{
-			"CREATE UNIQUE INDEX idx_channels_name ON channels (name)",
+			"CREATE UNIQUE INDEX idx_channels_name_creator ON channels (name, created_by)",
 			"CREATE INDEX idx_channels_type ON channels (type)",
 			"CREATE INDEX idx_channels_is_private ON channels (is_private)",
 			"CREATE INDEX idx_channels_updated ON channels (updated)",
@@ -109,15 +119,26 @@ func EnsureCollections(app core.App) error {
 			return err
 		}
 		log.Println("Created collection: channels")
-	} else {
-		// Update existing collection to add new fields if missing
-		needsUpdate := false
+    } else {
+        // Update existing collection to add new fields if missing
+        needsUpdate := false
 		if channelCollection.Fields.GetByName("type") == nil {
 			channelCollection.Fields.Add(&core.SelectField{
 				Name:      "type",
 				Values:    []string{"public", "dm", "owner"},
 				MaxSelect: 1,
 				Required:  true,
+			})
+			needsUpdate = true
+		}
+		if channelCollection.Fields.GetByName("created_by") == nil {
+			chatUserCollection, _ := app.FindCollectionByNameOrId("chat_users")
+			channelCollection.Fields.Add(&core.RelationField{
+				Name:          "created_by",
+				CollectionId:  chatUserCollection.Id,
+				CascadeDelete: false,
+				MaxSelect:     1,
+				Required:      false,
 			})
 			needsUpdate = true
 		}
@@ -156,43 +177,18 @@ func EnsureCollections(app core.App) error {
 			}
 		}
 
-		// Update indexes if needed
-		indexChanged := false
-		newIndexes := []string{}
-		hasTypeIndex := false
-		hasPrivateIndex := false
-		hasUpdatedIndex := false
-
-		for _, idx := range channelCollection.Indexes {
-			newIndexes = append(newIndexes, idx)
-			if strings.Contains(idx, "idx_channels_type") {
-				hasTypeIndex = true
-			}
-			if strings.Contains(idx, "idx_channels_is_private") {
-				hasPrivateIndex = true
-			}
-			if strings.Contains(idx, "idx_channels_updated") {
-				hasUpdatedIndex = true
-			}
-		}
-
-		if !hasTypeIndex {
-			newIndexes = append(newIndexes, "CREATE INDEX idx_channels_type ON channels (type)")
-			indexChanged = true
-		}
-		if !hasPrivateIndex {
-			newIndexes = append(newIndexes, "CREATE INDEX idx_channels_is_private ON channels (is_private)")
-			indexChanged = true
-		}
-		if !hasUpdatedIndex {
-			newIndexes = append(newIndexes, "CREATE INDEX idx_channels_updated ON channels (updated)")
-			indexChanged = true
-		}
-
-		if indexChanged {
-			channelCollection.Indexes = newIndexes
-			needsUpdate = true
-		}
+        // Force index set for channels collection (remove incorrect unique indexes)
+        desiredIndexes := []string{
+            "CREATE UNIQUE INDEX idx_channels_name_creator ON channels (name, created_by)",
+            "CREATE INDEX idx_channels_type ON channels (type)",
+            "CREATE INDEX idx_channels_is_private ON channels (is_private)",
+            "CREATE INDEX idx_channels_updated ON channels (updated)",
+        }
+        // Only update if differs
+        if strings.Join(channelCollection.Indexes, "\n") != strings.Join(desiredIndexes, "\n") {
+            channelCollection.Indexes = desiredIndexes
+            needsUpdate = true
+        }
 
 		if needsUpdate {
 			if err := app.Save(channelCollection); err != nil {
@@ -700,6 +696,7 @@ func EnsureCollections(app core.App) error {
 			record := core.NewRecord(channelCollection)
 			record.Set("name", ch.name)
 			record.Set("description", ch.description)
+			record.Set("type", "public") // Default to public channel type
 			record.Set("persist_messages", ch.persistMessages)
 			record.Set("active", true)
 			record.Set("message_count", 0)
@@ -907,7 +904,7 @@ func EnsureCollections(app core.App) error {
 			},
 			&core.TextField{Name: "nickname", Required: false}, // User's nickname in this conversation
 			&core.NumberField{Name: "sort_order"},              // User's custom sort order
-			&core.BoolField{Name: "muted", Required: true},     // Whether notifications are muted
+			&core.BoolField{Name: "muted"},                      // Whether notifications are muted (default: false)
 			&core.AutodateField{Name: "joined_at", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
@@ -923,6 +920,23 @@ func EnsureCollections(app core.App) error {
 			return err
 		}
 		log.Println("Created collection: private_conversation_members")
+	} else {
+		// Update existing collection to fix muted field if it's required
+		needsUpdate := false
+		if mutedField := privateConvMemberCollection.Fields.GetByName("muted"); mutedField != nil {
+			if bf, ok := mutedField.(*core.BoolField); ok && bf.Required {
+				bf.Required = false
+				needsUpdate = true
+				log.Println("Updated private_conversation_members: made muted field optional")
+			}
+		}
+
+		if needsUpdate {
+			if err := app.Save(privateConvMemberCollection); err != nil {
+				return err
+			}
+			log.Println("Updated collection: private_conversation_members (fixed muted field)")
+		}
 	}
 
 	// 16. private_messages (for DM and group chat messages)

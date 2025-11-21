@@ -294,17 +294,217 @@ export async function getPublicChannels(): Promise<PublicChannel[]> {
   return response.json();
 }
 
-export async function createDM(userId: string): Promise<Channel> {
-  return apiRequest<Channel>({
+// Private Conversations API Types
+export interface CreateConversationPayload {
+  type: 'dm' | 'group';
+  user_ids: string[];
+  name?: string; // For group conversations
+  description?: string;
+  max_members?: number;
+}
+
+export interface Conversation {
+  id: string;
+  name: string;
+  type: 'dm' | 'group';
+  description: string;
+  avatar: string;
+  max_members: number;
+  member_count: number;
+  active: boolean;
+  created: string;
+  updated: string;
+  last_message?: {
+    id: string;
+    content: string;
+    timestamp: string;
+    sender_id: string;
+    sender: string;
+  };
+  unread_count: number;
+  user_role: string;
+  muted: boolean;
+  target_user?: {
+    id: string;
+    nickname: string;
+    avatar: string;
+  };
+}
+
+export interface ConversationsResponse {
+  conversations: Conversation[];
+  total: number;
+}
+
+export interface ConversationMember {
+  id: string;
+  user_id: string;
+  nickname: string;
+  avatar: string;
+  role: string;
+  sort_order: number;
+  muted: boolean;
+  joined_at: string;
+}
+
+export interface ConversationMembersResponse {
+  members: ConversationMember[];
+  total: number;
+}
+
+export interface ConversationMessage {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  content: string;
+  message_type: string;
+  attachments: Array<{
+    id: string;
+    filename: string;
+    original_name: string;
+    mime_type: string;
+    size: number;
+    url: string;
+  }>;
+  timestamp: string;
+  reply_to: string;
+  edited: boolean;
+  edited_at?: string;
+  deleted: boolean;
+  sender_info: {
+    id: string;
+    nickname: string;
+    avatar: string;
+  };
+}
+
+export interface ConversationMessagesResponse {
+  messages: ConversationMessage[];
+  has_more: boolean;
+  total: number;
+}
+
+// Conversation API Functions
+export async function getConversations(): Promise<ConversationsResponse> {
+  return apiRequest<ConversationsResponse>({
+    method: 'GET',
+    path: '/conversations',
+  });
+}
+
+export async function createConversation(payload: CreateConversationPayload): Promise<Conversation> {
+  return apiRequest<Conversation>({
     method: 'POST',
-    path: '/channels/dm',
-    body: { user_id: userId },
+    path: '/conversations',
+    body: payload,
+  });
+}
+
+export async function getConversationDetails(id: string): Promise<Conversation> {
+  return apiRequest<Conversation>({
+    method: 'GET',
+    path: `/conversations/${id}`,
+  });
+}
+
+export async function updateConversation(id: string, data: {
+  name?: string;
+  description?: string;
+  avatar?: string;
+}): Promise<{ message: string }> {
+  return apiRequest<{ message: string }>({
+    method: 'PATCH',
+    path: `/conversations/${id}`,
+    body: data,
+  });
+}
+
+export async function leaveConversation(id: string): Promise<{ message: string }> {
+  return apiRequest<{ message: string }>({
+    method: 'POST',
+    path: `/conversations/${id}/leave`,
+  });
+}
+
+export async function getConversationMembers(id: string): Promise<ConversationMembersResponse> {
+  return apiRequest<ConversationMembersResponse>({
+    method: 'GET',
+    path: `/conversations/${id}/members`,
+  });
+}
+
+export async function addConversationMember(id: string, userId: string, role: string = 'member'): Promise<{ message: string; user: UserInfo; role: string }> {
+  return apiRequest<{ message: string; user: UserInfo; role: string }>({
+    method: 'POST',
+    path: `/conversations/${id}/members`,
+    body: { user_id: userId, role },
+  });
+}
+
+export async function removeConversationMember(id: string, userId: string): Promise<{ message: string }> {
+  return apiRequest<{ message: string }>({
+    method: 'DELETE',
+    path: `/conversations/${id}/members/${userId}`,
+  });
+}
+
+export async function getConversationMessages(id: string, limit?: number, before?: string): Promise<ConversationMessagesResponse> {
+  const params = new URLSearchParams();
+  if (limit) params.append('limit', limit.toString());
+  if (before) params.append('before', before);
+
+  const path = `/conversations/${id}/messages${params.toString() ? '?' + params.toString() : ''}`;
+  return apiRequest<ConversationMessagesResponse>({
+    method: 'GET',
+    path,
+  });
+}
+
+export async function sendConversationMessage(id: string, content: string, messageType: string = 'text', attachments?: Array<{ id: string; filename: string }>): Promise<ConversationMessage> {
+  return apiRequest<ConversationMessage>({
+    method: 'POST',
+    path: `/conversations/${id}/messages`,
+    body: {
+      content,
+      message_type: messageType,
+      attachments: attachments || [],
+    },
+  });
+}
+
+export async function editConversationMessage(conversationId: string, messageId: string, content: string): Promise<ConversationMessage> {
+  return apiRequest<ConversationMessage>({
+    method: 'PATCH',
+    path: `/conversations/${conversationId}/messages/${messageId}`,
+    body: { content },
+  });
+}
+
+export async function deleteConversationMessage(conversationId: string, messageId: string): Promise<{ message: string }> {
+  return apiRequest<{ message: string }>({
+    method: 'DELETE',
+    path: `/conversations/${conversationId}/messages/${messageId}`,
+  });
+}
+
+export async function markConversationAsRead(id: string): Promise<{ message: string }> {
+  return apiRequest<{ message: string }>({
+    method: 'POST',
+    path: `/conversations/${id}/read`,
+  });
+}
+
+// Helper function to create a DM conversation (simplified interface)
+export async function createDM(userId: string): Promise<Conversation> {
+  return createConversation({
+    type: 'dm',
+    user_ids: [userId],
   });
 }
 
 export async function createChannel(
-  name: string, 
-  description: string, 
+  name: string,
+  description: string,
   persistMessages: boolean,
   maxAge?: number,
   maxMsgs?: number
@@ -312,9 +512,10 @@ export async function createChannel(
   return apiRequest<Channel>({
     method: 'POST',
     path: '/channels',
-    body: { 
-      name, 
-      description, 
+    body: {
+      name,
+      description,
+      type: 'public', // Default to public channel type
       persist_messages: persistMessages,
       max_age_days: maxAge,
       max_msgs: maxMsgs
@@ -514,4 +715,12 @@ export async function uploadFile(file: File, channelId?: string): Promise<Upload
     const message = err instanceof Error ? err.message : 'Unknown error';
     throw new Error(`Upload failed: ${message}`);
   }
+}
+
+// Create Saved Messages channel for current user
+export async function createSavedMessagesChannel(): Promise<{ status: string; message: string }> {
+  return apiRequest<{ status: string; message: string }>({
+    method: 'POST',
+    path: '/auth/saved-messages',
+  });
 }

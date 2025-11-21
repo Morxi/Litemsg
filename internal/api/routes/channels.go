@@ -1,12 +1,10 @@
 package routes
 
 import (
-	"fmt"
 	"log"
 	"net/http"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/morxi/NiteChat/internal/auth"
 	"github.com/morxi/NiteChat/internal/nats"
 	"github.com/pocketbase/pocketbase/core"
@@ -22,11 +20,6 @@ func RegisterChannelRoutes(se *core.ServeEvent, natsManager *nats.Manager) {
 	// Create new channel (admin only)
 	se.Router.POST("/api/channels", func(e *core.RequestEvent) error {
 		return CreateChannel(e, natsManager)
-	})
-
-	// Create DM channel (authenticated users)
-	se.Router.POST("/api/channels/dm", func(e *core.RequestEvent) error {
-		return CreateDMChannel(e, natsManager)
 	})
 
 	// Update channel (admin only)
@@ -74,6 +67,7 @@ func ListPublicChannels(e *core.RequestEvent) error {
 			"id":                    record.Id,
 			"name":                  record.GetString("name"),
 			"description":           record.GetString("description"),
+			"type":                  record.GetString("type"),
 			"persist_messages":      record.GetBool("persist_messages"),
 			"allow_guest_messages":  record.GetBool("allow_guest_messages"),
 			"allow_guest_uploads":   record.GetBool("allow_guest_uploads"),
@@ -152,6 +146,7 @@ func CreateChannel(e *core.RequestEvent, natsManager *nats.Manager) error {
 	record := core.NewRecord(collection)
 	record.Set("name", data.Name)
 	record.Set("description", data.Description)
+	record.Set("type", "public") // Default to public channel type
 
 	// Default to true if not specified
 	persistMessages := true
@@ -239,6 +234,7 @@ func CreateChannel(e *core.RequestEvent, natsManager *nats.Manager) error {
 		"id":                   record.Id,
 		"name":                 record.GetString("name"),
 		"description":          record.GetString("description"),
+		"type":                 record.GetString("type"),
 		"persist_messages":     record.GetBool("persist_messages"),
 		"message_count":        0,
 		"allow_guest_messages": record.GetBool("allow_guest_messages"),
@@ -311,6 +307,7 @@ func UpdateChannel(e *core.RequestEvent, natsManager *nats.Manager, orchestrator
 		"id":                   record.Id,
 		"name":                 record.GetString("name"),
 		"description":          record.GetString("description"),
+		"type":                 record.GetString("type"),
 		"persist_messages":     record.GetBool("persist_messages"),
 		"active":               record.GetBool("active"),
 		"message_count":        record.GetInt("message_count"),
@@ -320,14 +317,27 @@ func UpdateChannel(e *core.RequestEvent, natsManager *nats.Manager, orchestrator
 	})
 }
 
+// isChannelOwner checks if the authenticated user is an owner of the channel
+func isChannelOwner(app core.App, userID, channelID string) bool {
+	membership, err := app.FindFirstRecordByData(
+		"channel_members",
+		"channel && user && role",
+		channelID+"&&"+userID+"&&owner",
+	)
+	return err == nil && membership != nil
+}
+
 // DeactivateChannel soft deletes a channel
 func DeactivateChannel(e *core.RequestEvent, natsManager *nats.Manager) error {
-	// Verify authentication and admin status
+	// Verify authentication
 	if err := auth.VerifySignature(e.App)(e); err != nil {
 		return err
 	}
-	if err := auth.RequireAdmin()(e); err != nil {
-		return err
+
+	// Get authenticated user
+	authUser, err := auth.GetAuthenticatedUser(e)
+	if err != nil {
+		return e.UnauthorizedError("Authentication required", err)
 	}
 
 	id := e.Request.PathValue("id")
@@ -338,6 +348,14 @@ func DeactivateChannel(e *core.RequestEvent, natsManager *nats.Manager) error {
 	record, err := e.App.FindRecordById("channels", id)
 	if err != nil {
 		return e.NotFoundError("Channel not found", err)
+	}
+
+	// Check if user is admin or channel owner
+	isAdmin := e.Get("isAdmin") != nil && e.Get("isAdmin").(bool)
+	isOwner := isChannelOwner(e.App, authUser.Id, id)
+
+	if !isAdmin && !isOwner {
+		return e.ForbiddenError("Only admins or channel owners can delete channels", nil)
 	}
 
 	// Soft delete - just deactivate
@@ -390,223 +408,4 @@ func DeleteChannel(e *core.RequestEvent, natsManager *nats.Manager, orchestrator
 	natsManager.ReloadChannels()
 
 	return e.JSON(http.StatusOK, map[string]string{"status": "deleted"})
-}
-
-// CreateDMChannel creates a new direct message channel between two users
-// @Summary Create DM channel
-// @Description Create a new direct message channel between the authenticated user and another user
-// @Tags channels
-// @Accept json
-// @Produce json
-// @Param request body object{user_id=string} true "DM creation request"
-// @Success 201 {object} dto.ChannelResponse
-// @Failure 400 {object} dto.ErrorResponse
-// @Failure 401 {object} dto.ErrorResponse
-// @Failure 404 {object} dto.ErrorResponse
-// @Failure 500 {object} dto.ErrorResponse
-// @Security ApiKeyAuth
-// @Router /api/channels/dm [post]
-func CreateDMChannel(e *core.RequestEvent, natsManager *nats.Manager) error {
-	if err := auth.VerifySignature(e.App)(e); err != nil {
-		return err
-	}
-
-	// Get authenticated user
-	authUser, err := auth.GetAuthenticatedUser(e)
-	if err != nil {
-		return e.UnauthorizedError("Authentication required", err)
-	}
-
-	var req struct {
-		UserID string `json:"user_id" validate:"required"`
-	}
-
-	if err := e.BindBody(&req); err != nil {
-		return e.BadRequestError("Invalid request body", err)
-	}
-
-	if req.UserID == "" {
-		return e.BadRequestError("User ID is required", nil)
-	}
-
-	// Cannot create DM with yourself
-	if req.UserID == authUser.Id {
-		return e.BadRequestError("Cannot create DM with yourself", nil)
-	}
-
-	// Check if target user exists
-	targetUser, err := e.App.FindRecordById("chat_users", req.UserID)
-	if err != nil {
-		return e.NotFoundError("Target user not found", err)
-	}
-
-	// Note: Duplicate checking moved to after name generation for better performance
-
-	// Create new DM channel
-	channelCollection, err := e.App.FindCollectionByNameOrId("channels")
-	if err != nil {
-		return e.InternalServerError("Failed to find channels collection", err)
-	}
-
-	// Generate a unique name for the DM channel (used internally)
-	// Use sorted user IDs to ensure the same DM name regardless of who initiates
-	var dmName string
-	if authUser.Id < req.UserID {
-		dmName = fmt.Sprintf("dm_%s_%s", authUser.Id, req.UserID)
-	} else {
-		dmName = fmt.Sprintf("dm_%s_%s", req.UserID, authUser.Id)
-	}
-
-	// Check if a channel with this name already exists
-	existingChannel, err := e.App.FindFirstRecordByData("channels", "name", dmName)
-	if err == nil && existingChannel != nil {
-		// Channel already exists, check if it's a DM between these users
-		if existingChannel.GetString("type") == "dm" {
-			// Verify this DM has both users as members
-			authMembershipCheck, err := e.App.FindRecordsByFilter(
-				"channel_members",
-				"channel = {:channel} && user = {:user}",
-				"",
-				1, 0,
-				map[string]interface{}{
-					"channel": existingChannel.Id,
-					"user":    authUser.Id,
-				},
-			)
-			if err == nil && len(authMembershipCheck) > 0 {
-				targetMembershipCheck, err := e.App.FindRecordsByFilter(
-					"channel_members",
-					"channel = {:channel} && user = {:user}",
-					"",
-					1, 0,
-					map[string]interface{}{
-						"channel": existingChannel.Id,
-						"user":    targetUser.Id,
-					},
-				)
-				if err == nil && len(targetMembershipCheck) > 0 {
-					// Return existing DM channel
-					return e.JSON(http.StatusOK, map[string]interface{}{
-						"id":                     existingChannel.Id,
-						"name":                   targetUser.GetString("nickname"),
-						"description":            existingChannel.GetString("description"),
-						"persist_messages":       existingChannel.GetBool("persist_messages"),
-						"active":                 existingChannel.GetBool("active"),
-						"message_count":          existingChannel.GetInt("message_count"),
-						"allow_guest_messages":   existingChannel.GetBool("allow_guest_messages"),
-						"allow_guest_uploads":    existingChannel.GetBool("allow_guest_uploads"),
-						"is_private":             existingChannel.GetBool("is_private"),
-						"type":                   "dm",
-						"created":                existingChannel.GetDateTime("created").Time(),
-					})
-				}
-			}
-		}
-		// If name conflicts with non-DM or different users, add timestamp to ensure uniqueness
-		dmName = fmt.Sprintf("%s_%d", dmName, time.Now().Unix())
-	}
-
-	channelRecord := core.NewRecord(channelCollection)
-	channelRecord.Set("name", dmName) // Internal name, will be displayed as other user's nickname
-	channelRecord.Set("type", "dm")
-	channelRecord.Set("description", "")
-	channelRecord.Set("persist_messages", true)
-	channelRecord.Set("active", true)
-	channelRecord.Set("message_count", 0)
-	channelRecord.Set("max_age_days", 0)
-	channelRecord.Set("max_msgs", 0)
-	channelRecord.Set("max_members", 2) // DM has exactly 2 members
-	channelRecord.Set("allow_guest_messages", false)
-	channelRecord.Set("allow_guest_uploads", false)
-	channelRecord.Set("is_private", true)
-
-	if err := e.App.Save(channelRecord); err != nil {
-		return e.InternalServerError("Failed to create DM channel", err)
-	}
-
-	// Add both users to the channel
-	memberCollection, err := e.App.FindCollectionByNameOrId("channel_members")
-	if err != nil {
-		return e.InternalServerError("Failed to find channel members collection", err)
-	}
-
-	// Add authenticated user (as owner)
-	authMember := core.NewRecord(memberCollection)
-	authMember.Set("channel", channelRecord.Id)
-	authMember.Set("user", authUser.Id)
-	authMember.Set("role", "owner")
-	if err := e.App.Save(authMember); err != nil {
-		return e.InternalServerError("Failed to add authenticated user to DM", err)
-	}
-
-	// Add target user (as member)
-	targetMember := core.NewRecord(memberCollection)
-	targetMember.Set("channel", channelRecord.Id)
-	targetMember.Set("user", targetUser.Id)
-	targetMember.Set("role", "member")
-	if err := e.App.Save(targetMember); err != nil {
-		return e.InternalServerError("Failed to add target user to DM", err)
-	}
-
-	// Send system message to start the conversation
-	messageID := uuid.New().String()
-	messageCollection, err := e.App.FindCollectionByNameOrId("chat_messages")
-	if err == nil {
-		systemMsg := core.NewRecord(messageCollection)
-		systemMsg.Set("message_id", messageID)
-		systemMsg.Set("channel", channelRecord.Id)
-		systemMsg.Set("nickname", "System")
-		systemMsg.Set("content", fmt.Sprintf("Direct message started between %s and %s",
-			authUser.GetString("nickname"), targetUser.GetString("nickname")))
-		systemMsg.Set("timestamp", time.Now().UTC())
-		systemMsg.Set("pubkey", "")
-		systemMsg.Set("signature", "")
-		e.App.Save(systemMsg)
-	}
-
-	// Reload channels in NATS manager to include the new DM channel
-	natsManager.ReloadChannels()
-
-	// Publish DM channel creation event to NATS for real-time updates
-	getCreatorPubkey := auth.GetAuthPubkey(e)
-	channelEvent := nats.ChannelEvent{
-		Type:      "created",
-		ChannelID: channelRecord.Id,
-		Channel: &nats.Channel{
-			ID:          channelRecord.Id,
-			Name:        targetUser.GetString("nickname"), // Display as target user's nickname
-			Description: fmt.Sprintf("Direct message with %s", targetUser.GetString("nickname")),
-			CreatedAt:   channelRecord.GetDateTime("created").Time(),
-		},
-		CreatedAt: time.Now(),
-		CreatedBy: getCreatorPubkey,
-	}
-
-	if err := natsManager.PublishChannelEvent(channelEvent); err != nil {
-		// Log error but don't fail the request - the DM channel is still created
-		log.Printf("[API] Failed to publish DM channel creation event: %v", err)
-	} else {
-		log.Printf("[API] Published DM channel creation event for %s <-> %s",
-			authUser.GetString("nickname"), targetUser.GetString("nickname"))
-	}
-
-	// Return the created DM channel
-	return e.JSON(http.StatusCreated, map[string]interface{}{
-		"id":                     channelRecord.Id,
-		"name":                   targetUser.GetString("nickname"), // Display as other user's nickname
-		"description":            "",
-		"persist_messages":       true,
-		"active":                 true,
-		"message_count":          0,
-		"allow_guest_messages":   false,
-		"allow_guest_uploads":    false,
-		"is_private":             true,
-		"type":                   "dm",
-		"created":                channelRecord.GetDateTime("created").Time(),
-		"target_user": map[string]interface{}{
-			"id":       targetUser.Id,
-			"nickname": targetUser.GetString("nickname"),
-			"avatar":   targetUser.GetString("avatar"),
-		},
-	})
 }
