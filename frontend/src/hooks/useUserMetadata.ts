@@ -72,11 +72,25 @@ export function useUserMetadata() {
 
         try {
           // Provide default discovery options if not provided
-          const discoveryOptionsWithDefaults = {
-            nickname: discoveryOptions?.nickname || `user_${pubkey.substring(0, 8)}`,
-            siteHost: discoveryOptions?.siteHost,
-            avatar: discoveryOptions?.avatar,
-          };
+          const discoveryOptionsWithDefaults: {
+            nickname?: string;
+            siteHost?: string;
+            avatar?: string;
+          } = {};
+
+        if (discoveryOptions?.nickname) {
+          discoveryOptionsWithDefaults.nickname = discoveryOptions.nickname;
+        } else {
+          discoveryOptionsWithDefaults.nickname = `user_${pubkey.substring(0, 8)}`;
+        }
+
+        if (discoveryOptions?.siteHost) {
+          discoveryOptionsWithDefaults.siteHost = discoveryOptions.siteHost;
+        }
+
+        if (discoveryOptions?.avatar) {
+          discoveryOptionsWithDefaults.avatar = discoveryOptions.avatar;
+        }
 
           const discoveredUser = await discoverUser(pubkey, discoveryOptionsWithDefaults);
           console.log(`User discovered with status:`, discoveredUser.status);

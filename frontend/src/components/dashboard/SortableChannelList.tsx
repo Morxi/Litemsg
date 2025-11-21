@@ -16,7 +16,7 @@ import {
   useSortable,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Database, GripVertical, Hash, Volume2 } from "lucide-react";
+import { Database, GripVertical, Hash, Volume2, User, MessageSquare } from "lucide-react";
 import type { MouseEvent } from "react";
 import type { UserChannel } from "@/lib/api";
 import { updateChannelSortOrder } from "@/lib/api";
@@ -99,12 +99,19 @@ function SortableChannelItem({
                 <div
                     {...attributes}
                     {...listeners}
-                    className="cursor-grab active:cursor-grabbing opacity-0 group-hover:opacity-100 transition-opacity"
+                    className="cursor-grab active:cursor-grabbing opacity-50 group-hover:opacity-100 transition-all duration-200 hover:opacity-80"
                 >
-                    <GripVertical className="h-4 w-4" />
+                    <GripVertical className="h-4 w-4 text-muted-foreground" />
                 </div>
 
-                <Hash className="h-4 w-4" />
+                {/* Channel icon based on type */}
+                {channel.type === 'dm' ? (
+                    <User className="h-4 w-4 text-purple-500" />
+                ) : channel.type === 'owner' ? (
+                    <MessageSquare className="h-4 w-4 text-green-500" />
+                ) : (
+                    <Hash className="h-4 w-4 text-blue-500" />
+                )}
                 <div className="flex-1 flex items-center justify-between gap-2">
                     <span className="text-sm truncate flex-1">{channel.name}</span>
                     <div className="flex items-center gap-1">
@@ -131,7 +138,14 @@ function DragOverlayItem({ channel }: { channel: UserChannel | null }) {
     return (
         <div className="w-full flex items-center gap-2 px-4 py-2 text-left bg-accent/80 text-accent-foreground border-2 border-dashed border-accent-foreground/20">
             <GripVertical className="h-4 w-4" />
-            <Hash className="h-4 w-4" />
+            {/* Channel icon based on type */}
+            {channel.type === 'dm' ? (
+                <User className="h-4 w-4 text-purple-500" />
+            ) : channel.type === 'owner' ? (
+                <MessageSquare className="h-4 w-4 text-green-500" />
+            ) : (
+                <Hash className="h-4 w-4 text-blue-500" />
+            )}
             <div className="flex-1 flex items-center justify-between gap-2">
                 <span className="text-sm truncate flex-1">{channel.name}</span>
                 <Database className="h-3 w-3 text-blue-400" />

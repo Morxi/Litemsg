@@ -3,8 +3,12 @@ package routes
 import (
 	"log"
 	"net/http"
+	"os"
+	"strconv"
+	"strings"
 
 	"github.com/morxi/NiteChat/internal/auth"
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 )
 
@@ -64,6 +68,9 @@ func RegisterAuthRoutes(se *core.ServeEvent) {
 	// User discovery and import endpoint - handles user not found scenarios
 	se.Router.POST("/api/users/{pubkey}/discover", DiscoverUser)
 
+	// User search endpoint - search users by nickname (local only for now)
+	se.Router.GET("/api/users/search", SearchUsers)
+
 	// Public site configuration endpoint
 	se.Router.GET("/api/config/site", GetSiteConfig)
 }
@@ -117,7 +124,7 @@ func GetUserByPubkey(e *core.RequestEvent) error {
 // @Tags config
 // @Accept json
 // @Produce json
-// @Success 200 {object} dto.SiteConfigResponse
+// @Success 200 {object} map[string]interface{}
 // @Router /api/config/site [get]
 func GetSiteConfig(e *core.RequestEvent) error {
 	// Get site name from app_config
@@ -230,12 +237,28 @@ func registerUserAsHomeland(e *core.RequestEvent, pubkey, nickname, avatar, site
 	record.Set("avatar", avatar)
 
 	if err := e.App.Save(record); err != nil {
+		// Check for uniqueness constraint violations
+		errMsg := err.Error()
+		if strings.Contains(errMsg, "UNIQUE constraint failed") {
+			if strings.Contains(errMsg, "nickname") {
+				return e.BadRequestError("Nickname already taken. Please choose a different nickname.", nil)
+			}
+			if strings.Contains(errMsg, "site_host") {
+				// This shouldn't normally happen, but handle it gracefully
+				return e.InternalServerError("Site configuration conflict. Please try again.", nil)
+			}
+		}
 		return e.InternalServerError("Failed to create user record", err)
 	}
 
 	// Grant default channel permissions
 	if err := auth.GrantDefaultChannelPermissions(e.App, pubkey, siteHost); err != nil {
 		log.Printf("[Auth] Warning: Failed to grant default channel permissions for discovered user: %v", err)
+	}
+
+	// Create Saved Messages channel for the user
+	if err := createSavedMessagesChannel(e.App, record.Id, nickname); err != nil {
+		log.Printf("[Auth] Warning: Failed to create Saved Messages channel for user %s: %v", nickname, err)
 	}
 
 	log.Printf("[Auth] Discovered user registered on homeland: %s (site: %s, pubkey: %s)", nickname, siteHost, pubkey[:16]+"...")
@@ -274,6 +297,17 @@ func createForeignUserRecord(e *core.RequestEvent, pubkey, nickname, avatar, sit
 	record.Set("avatar", avatar)
 
 	if err := e.App.Save(record); err != nil {
+		// Check for uniqueness constraint violations
+		errMsg := err.Error()
+		if strings.Contains(errMsg, "UNIQUE constraint failed") {
+			if strings.Contains(errMsg, "nickname") {
+				return e.BadRequestError("Nickname already taken. Please choose a different nickname.", nil)
+			}
+			if strings.Contains(errMsg, "site_host") {
+				// This shouldn't normally happen, but handle it gracefully
+				return e.InternalServerError("Site configuration conflict. Please try again.", nil)
+			}
+		}
 		return e.InternalServerError("Failed to create foreign user record", err)
 	}
 
@@ -294,4 +328,206 @@ func createForeignUserRecord(e *core.RequestEvent, pubkey, nickname, avatar, sit
 		"created":   record.GetDateTime("created").Time(),
 		"status":    "imported_foreign",
 	})
+}
+
+// SearchUsersResponse represents the response for user search
+type SearchUsersResponse struct {
+	Users      []UserSearchResult `json:"users"`
+	Total      int                `json:"total"`
+	Pagination Pagination         `json:"pagination,omitempty"`
+}
+
+// UserSearchResult represents simplified user information for search results
+type UserSearchResult struct {
+	ID       string `json:"id"`
+	Nickname string `json:"nickname"`
+	Pubkey   string `json:"pubkey"`
+	Avatar   string `json:"avatar,omitempty"`
+	IsAdmin  bool   `json:"is_admin"`
+}
+
+// Pagination represents pagination information
+type Pagination struct {
+	Page       int `json:"page"`
+	PerPage    int `json:"per_page"`
+	TotalPages int `json:"total_pages"`
+}
+
+// SearchUsers searches for local users by nickname
+// @Summary Search users by nickname
+// @Description Search for local users by nickname (case-insensitive partial match)
+// @Tags users
+// @Accept json
+// @Produce json
+// @Param q query string true "Search query (nickname)"
+// @Param page query int false "Page number (default: 1)" default(1)
+// @Param per_page query int false "Results per page (default: 10, max: 50)" default(10)
+// @Success 200 {object} SearchUsersResponse
+// @Failure 400 {object} dto.ErrorResponse
+// @Router /api/users/search [get]
+func SearchUsers(e *core.RequestEvent) error {
+	// Get search parameters
+	query := e.Request.URL.Query().Get("q")
+	if query == "" {
+		return e.BadRequestError("Search query parameter 'q' is required", nil)
+	}
+
+	// Pagination parameters
+	page := 1
+	perPage := 10
+	if pageStr := e.Request.URL.Query().Get("page"); pageStr != "" {
+		if p, err := strconv.Atoi(pageStr); err == nil && p > 0 {
+			page = p
+		}
+	}
+	if perPageStr := e.Request.URL.Query().Get("per_page"); perPageStr != "" {
+		if p, err := strconv.Atoi(perPageStr); err == nil && p > 0 && p <= 50 {
+			perPage = p
+		}
+	}
+
+	// Search local users by nickname (case-insensitive)
+	// For now, we only search local users (foreign users with site_host != current site)
+	siteHost := os.Getenv("SITE_HOST")
+	if siteHost == "" {
+		siteHost = "litmsg.local" // Default fallback
+	}
+
+	// Build the search query
+	searchPattern := "%" + query + "%"
+
+	// For debugging, let's try a simpler approach first
+	log.Printf("Searching for users with pattern: %s, siteHost: %s", searchPattern, siteHost)
+
+	// First, try to get all chat_users to see if collection exists
+	allRecords, err := e.App.FindRecordsByFilter("chat_users", "", "-created", 5, 0)
+	if err != nil {
+		log.Printf("Failed to access chat_users collection: %v", err)
+		return e.InternalServerError("Failed to access chat_users collection", err)
+	}
+	log.Printf("Total chat_users found: %d", len(allRecords))
+
+	// Now do the actual search
+	records, err := e.App.FindRecordsByFilter(
+		"chat_users",
+		"nickname ~ {:search}",
+		"-created", // Order by creation date (newest first)
+		50, // Limit to 50 for performance
+		0,
+		dbx.Params{
+			"search": searchPattern,
+		},
+	)
+	if err != nil {
+		log.Printf("Failed to search users: %v", err)
+		return e.InternalServerError("Failed to search users", err)
+	}
+	log.Printf("Search returned %d records", len(records))
+
+	// FindRecordsByFilter returns []core.Record (value type), not []*core.Record (pointer type)
+	// So we need to work with the actual value type
+
+	// Get total count
+	totalCount := int64(len(records))
+
+	// Apply pagination
+	totalCountInt := int(totalCount)
+	startIndex := (page - 1) * perPage
+	endIndex := startIndex + perPage
+
+	if startIndex >= totalCountInt {
+		// No records to return
+		return e.JSON(http.StatusOK, SearchUsersResponse{
+			Users:      []UserSearchResult{},
+			Total:      0,
+			Pagination: Pagination{
+				Page:       page,
+				PerPage:    perPage,
+				TotalPages: 0,
+			},
+		})
+	}
+
+	if endIndex > totalCountInt {
+		endIndex = totalCountInt
+	}
+
+	paginatedRecords := records[startIndex:endIndex]
+
+	// Convert records to user info
+	users := make([]UserSearchResult, 0, len(paginatedRecords))
+	for _, record := range paginatedRecords {
+		user := UserSearchResult{
+			ID:       record.Id,
+			Nickname: record.GetString("nickname"),
+			Pubkey:   record.GetString("pubkey"),
+			Avatar:   record.GetString("avatar"),
+			IsAdmin:  record.GetBool("is_admin"),
+		}
+		users = append(users, user)
+	}
+
+	// Calculate pagination info
+	totalPages := (totalCountInt + perPage - 1) / perPage
+	pagination := Pagination{
+		Page:       page,
+		PerPage:    perPage,
+		TotalPages: totalPages,
+	}
+
+	// Return search results
+	return e.JSON(http.StatusOK, SearchUsersResponse{
+		Users:      users,
+		Total:      totalCountInt,
+		Pagination: pagination,
+	})
+}
+
+// createSavedMessagesChannel creates a saved messages channel for a user
+func createSavedMessagesChannel(app core.App, userId, userNickname string) error {
+	// Check if Saved Messages channel already exists for this user
+	existingChannel, err := app.FindFirstRecordByData("channels", "created_by", userId)
+	if err == nil && existingChannel != nil && existingChannel.GetString("type") == "owner" {
+		log.Printf("[Auth] Saved Messages channel already exists for user %s", userNickname)
+		return nil
+	}
+
+	// Create the Saved Messages channel
+	collection, err := app.FindCollectionByNameOrId("channels")
+	if err != nil {
+		return err
+	}
+
+	channel := core.NewRecord(collection)
+	channel.Set("name", "Saved Messages")
+	channel.Set("description", "Your personal space for saving important messages")
+	channel.Set("type", "owner") // New channel type for owner messages
+	channel.Set("is_private", true)
+	channel.Set("persist_messages", true)
+	channel.Set("max_members", 1) // Only the user themselves
+	channel.Set("created_by", userId)
+	channel.Set("allow_guest_messages", false)
+	channel.Set("allow_guest_uploads", false)
+
+	if err := app.Save(channel); err != nil {
+		return err
+	}
+
+	// Add the user as a member of their own Saved Messages channel
+	membersCollection, err := app.FindCollectionByNameOrId("channel_members")
+	if err != nil {
+		return err
+	}
+
+	member := core.NewRecord(membersCollection)
+	member.Set("user", userId)
+	member.Set("channel", channel.Id)
+	member.Set("role", "owner")
+
+	if err := app.Save(member); err != nil {
+		return err
+	}
+
+	log.Printf("[Auth] Created Saved Messages channel for user %s (channel: %s)", userNickname, channel.Id)
+	return nil
 }

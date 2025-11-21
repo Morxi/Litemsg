@@ -248,21 +248,50 @@ export interface CreateDMPayload {
   user_id: string;
 }
 
-export interface ChannelsResponse {
-  public_channels: Channel[];
-  private_channels: Channel[];
-  dm_channels: Channel[];
-  user_id: string;
-  user_nickname: string;
+
+// User Search API Types
+export interface SearchUsersResponse {
+  users: UserInfo[];
+  total: number;
+  pagination?: {
+    page: number;
+    per_page: number;
+    total_pages: number;
+  };
 }
 
-// Channels API
-export async function getChannels(): Promise<ChannelsResponse> {
-  return apiRequest<ChannelsResponse>({
-    method: 'GET',
-    path: '/channels',
-    requiresAuth: false,
-  });
+export interface UserInfo {
+  id: string;
+  nickname: string;
+  pubkey: string;
+  avatar?: string;
+  is_admin: boolean;
+}
+
+// Public Channels API for NATS connections and guest browsing
+export interface PublicChannel {
+  id: string;
+  name: string;
+  description: string;
+  persist_messages: boolean;
+  allow_guest_messages: boolean;
+  allow_guest_uploads: boolean;
+  message_count: number;
+  created: string;
+  updated: string;
+}
+
+export interface PublicChannelsResponse {
+  channels: PublicChannel[];
+}
+
+export async function getPublicChannels(): Promise<PublicChannel[]> {
+  // No authentication required
+  const response = await fetch(`${API_BASE}/channels`);
+  if (!response.ok) {
+    throw new Error(`Failed to fetch public channels: ${response.statusText}`);
+  }
+  return response.json();
 }
 
 export async function createDM(userId: string): Promise<Channel> {
@@ -347,20 +376,36 @@ export async function deleteMessage(messageId: string): Promise<ApiSuccessRespon
 }
 
 // File upload API (requires authentication)
-// User Channels API for sort order management
+// User Channels API - Complete channel information for authenticated users
 export interface UserChannel {
   id: string;
   name: string;
   description: string;
+  type: string;
+  is_private: boolean;
+  persist_messages: boolean;
+  message_count: number;
+  allow_guest_messages: boolean;
+  allow_guest_uploads: boolean;
+  max_members: number;
   sort_order: number;
   role: string;
   member_id: string;
   created: string;
+  updated: string;
+  target_user?: {
+    id: string;
+    nickname: string;
+    avatar: string;
+  };
 }
 
 export interface UserChannelsResponse {
   channels: UserChannel[];
   total: number;
+  user_id?: string;
+  user_pubkey?: string;
+  user_nickname?: string;
 }
 
 export interface UpdateChannelSortRequest {
@@ -377,11 +422,35 @@ export async function getUserChannels(pubkey: string): Promise<UserChannelsRespo
   });
 }
 
+
+// User Search API
+export async function searchUsers(query: string, page = 1, perPage = 10): Promise<SearchUsersResponse> {
+  const params = new URLSearchParams({
+    q: query,
+    page: page.toString(),
+    per_page: perPage.toString(),
+  });
+
+  // This is a public endpoint, no auth required
+  const response = await fetch(`${API_BASE}/users/search?${params}`);
+  if (!response.ok) {
+    throw new Error(`Search failed: ${response.statusText}`);
+  }
+  return response.json();
+}
+
 export async function updateChannelSortOrder(pubkey: string, channels: UpdateChannelSortRequest['channels']): Promise<ApiSuccessResponse> {
   return apiRequest<ApiSuccessResponse>({
     method: 'PUT',
     path: `/users/${pubkey}/channels/sort`,
     body: { channels },
+  });
+}
+
+export async function leaveChannel(pubkey: string, channelId: string): Promise<ApiSuccessResponse> {
+  return apiRequest<ApiSuccessResponse>({
+    method: 'DELETE',
+    path: `/users/${pubkey}/channels/${channelId}`,
   });
 }
 

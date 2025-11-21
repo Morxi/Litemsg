@@ -12,6 +12,20 @@ export interface Message {
     edited?: boolean;
 }
 
+export interface ChannelEvent {
+    type: 'created' | 'updated' | 'deleted' | 'member_added' | 'member_removed';
+    channel_id: string;
+    channel?: {
+        id: string;
+        name: string;
+        description: string;
+        createdAt: string;
+    };
+    user_id?: string;
+    createdAt: string;
+    createdBy?: string;
+}
+
 export interface Channel {
     id: string;
     name: string;
@@ -23,7 +37,7 @@ export interface Channel {
     allow_guest_messages: boolean;
     allow_guest_uploads: boolean;
     is_private: boolean;
-    type: 'public' | 'dm';
+    type: 'public' | 'dm' | 'owner';
     max_members: number;
     role?: 'owner' | 'admin' | 'member'; // User's role in this channel (if member)
     sort_order: number; // User's custom sort order
@@ -32,7 +46,7 @@ export interface Channel {
         id: string;
         nickname: string;
         avatar?: string;
-    };
+    } | undefined;
 }
 
 const HISTORY_LIMIT = 50;
@@ -93,13 +107,20 @@ const resolveNatsWsUrl = async (): Promise<string> => {
     return computeDefaultWsUrl();
 };
 
-export const useNatsClient = () => {
+interface UseNatsClientOptions {
+    onChannelEvent?: (event: ChannelEvent) => void;
+    onNewMessage?: (channelId: string, message: Message) => void;
+}
+
+export const useNatsClient = (options: UseNatsClientOptions = {}) => {
+    const { onChannelEvent, onNewMessage } = options;
     const [connected, setConnected] = useState(false);
     const [channels, setChannels] = useState<Channel[]>([]);
     const [messages, setMessages] = useState<Map<string, Message[]>>(new Map());
     const ncRef = useRef<NatsConnection | null>(null);
     const subscriptionsRef = useRef<Map<string, Subscription>>(new Map());
     const codecRef = useRef(JSONCodec<Message>());
+    const eventCodecRef = useRef(JSONCodec<ChannelEvent>());
 
     useEffect(() => {
         let disposed = false;
@@ -123,8 +144,53 @@ export const useNatsClient = () => {
                     setConnected(true);
                     console.log('Connected to NATS WebSocket', serverUrl);
 
-                    // Fetch available channels
-                    fetchChannels();
+                    // Subscribe to system channel events for real-time updates
+                    const systemEventsSub = nc.subscribe('system.channels.>');
+                    (async () => {
+                        for await (const msg of systemEventsSub) {
+                            try {
+                                const event = eventCodecRef.current.decode(msg.data);
+                                console.log(`[NATS] Channel event received:`, event);
+
+                                // Call the provided event handler
+                                if (onChannelEvent) {
+                                    onChannelEvent(event);
+                                }
+
+                                // Handle channel creation event for local state
+                                if (event.type === 'created' && event.channel) {
+                                    setChannels(prev => {
+                                        // Check if channel already exists
+                                        const exists = prev.some(ch => ch.id === event.channel!.id);
+                                        if (exists) return prev;
+
+                                        // Add new channel to the list
+                                        const newChannel: Channel = {
+                                            id: event.channel!.id,
+                                            name: event.channel!.name,
+                                            description: event.channel!.description,
+                                            createdAt: event.channel!.createdAt,
+                                            created: event.channel!.createdAt,
+                                            updated: event.channel!.createdAt,
+                                            persist_messages: true, // Default values
+                                            allow_guest_messages: true,
+                                            allow_guest_uploads: true,
+                                            is_private: false,
+                                            type: 'public',
+                                            max_members: 1000,
+                                            sort_order: 999999, // Put at the end
+                                            message_count: 0,
+                                            role: 'member' as const, // Default role for new channels
+                                        };
+
+                                        return [...prev, newChannel];
+                                    });
+                                }
+                            } catch (error) {
+                                console.error('[NATS] Failed to decode channel event:', error);
+                            }
+                        }
+                    })();
 
                     // Handle connection closed
                     (async () => {
@@ -165,28 +231,11 @@ export const useNatsClient = () => {
         };
     }, []);
 
-    const fetchChannels = async () => {
-        try {
-            const response = await fetch('/api/channels');
-            if (response.ok) {
-                const data = await response.json();
-                // Backend returns categorized channels, we need to flatten them
-                const allChannels = [
-                    ...(data.public_channels || []),
-                    ...(data.private_channels || []),
-                    ...(data.dm_channels || [])
-                ];
-                setChannels(allChannels);
-            }
-        } catch (err) {
-            console.error('Failed to fetch channels:', err);
-            setChannels([]); // Set to empty array on error to prevent map errors
-        }
-    };
-
-    const refreshChannels = async () => {
-        await fetchChannels();
-    };
+  
+    // Channel management function - allows external components to set channels
+    const setChannelList = useCallback((channelList: Channel[]) => {
+        setChannels(channelList);
+    }, []);
 
     const fetchChannelHistory = useCallback(async (channelId: string, limit = HISTORY_LIMIT) => {
         try {
@@ -256,8 +305,19 @@ export const useNatsClient = () => {
             return;
         }
 
-        const subject = `chat.${channelId}`;
-        console.log(`[NATS] Subscribing to ${subject}`);
+        let subject: string;
+
+        // Check if this is a virtual Saved Messages channel
+        if (channelId.startsWith('saved-messages-')) {
+            console.log(`[NATS] Virtual Saved Messages channel detected: ${channelId}`);
+            // For Saved Messages, we'll use a special subject format
+            const pubkey = channelId.replace('saved-messages-', '');
+            subject = `chat.saved.${pubkey}`;
+            console.log(`[NATS] Subscribing to Saved Messages subject: ${subject}`);
+        } else {
+            subject = `chat.${channelId}`;
+            console.log(`[NATS] Subscribing to ${subject}`);
+        }
 
         // Unsubscribe if already subscribed
         const existingSub = subscriptionsRef.current.get(channelId);
@@ -276,6 +336,12 @@ export const useNatsClient = () => {
                 for await (const msg of sub) {
                     try {
                         const message = codecRef.current.decode(msg.data) as Message;
+
+                        // Call the new message callback if provided
+                        if (onNewMessage) {
+                            onNewMessage(channelId, message);
+                        }
+
                         appendMessage(channelId, message);
                     } catch (err) {
                         console.error('Failed to decode message:', err);
@@ -316,46 +382,21 @@ export const useNatsClient = () => {
             timestamp: new Date().toISOString(),
         };
 
-        const subject = `chat.${channel}`;
+        let subject: string;
+
+        // Check if this is a virtual Saved Messages channel
+        if (channel.startsWith('saved-messages-')) {
+            console.log(`[NATS] Publishing to Saved Messages channel: ${channel}`);
+            const pubkey = channel.replace('saved-messages-', '');
+            subject = `chat.saved.${pubkey}`;
+        } else {
+            subject = `chat.${channel}`;
+        }
+
         ncRef.current.publish(subject, codecRef.current.encode(message));
     };
 
-    const createChannel = async (name: string, description: string) => {
-        try {
-            const response = await fetch('/api/channels', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({ name, description }),
-            });
-
-            if (response.ok) {
-                const newChannel = await response.json();
-                setChannels((prev) => [...prev, newChannel]);
-                return newChannel;
-            } else {
-                // Try to get error message from response
-                let errorMessage = 'Failed to create channel';
-                try {
-                    const errorData = await response.json();
-                    if (errorData.message) {
-                        errorMessage = errorData.message;
-                    } else if (errorData.data?.message) {
-                        errorMessage = errorData.data.message;
-                    }
-                } catch {
-                    // If parsing fails, use status text
-                    errorMessage = `Failed to create channel: ${response.statusText}`;
-                }
-                throw new Error(errorMessage);
-            }
-        } catch (err) {
-            console.error('Failed to create channel:', err);
-            throw err;
-        }
-    };
-
+    
     return {
         connected,
         channels,
@@ -363,7 +404,6 @@ export const useNatsClient = () => {
         subscribeToChannel,
         unsubscribeFromChannel,
         publishMessage,
-        createChannel,
-        refreshChannels,
+        setChannelList, // Allow external components to set channels
     };
 };

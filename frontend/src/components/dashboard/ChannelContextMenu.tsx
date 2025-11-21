@@ -107,23 +107,42 @@ export default function ChannelContextMenu({
                     </button>
 
                     <div className="h-px bg-border my-1" />
-                    <button
-                        className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-destructive hover:text-destructive-foreground text-destructive w-full text-left"
-                        onClick={() => openDeleteDialog(channel)}
-                    >
-                        <Trash2 className="mr-2 h-4 w-4" />
-                        Delete Channel
-                    </button>
+                    {channel.type !== 'dm' && (
+                        <button
+                            className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-destructive hover:text-destructive-foreground text-destructive w-full text-left"
+                            onClick={() => openDeleteDialog(channel)}
+                        >
+                            <Trash2 className="mr-2 h-4 w-4" />
+                            Delete Channel
+                        </button>
+                    )}
                 </>
             ) : (
-                !isPushSupported && (
-                    <button
-                        className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground w-full text-left text-muted-foreground cursor-not-allowed"
-                        disabled
-                    >
-                        No actions available
-                    </button>
-                )
+                <>
+                    {/* For non-admin users, show leave chat option for DM channels */}
+                    {channel.type === 'dm' && (
+                        <>
+                            <div className="h-px bg-border my-1" />
+                            <button
+                                className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-destructive hover:text-destructive-foreground text-destructive w-full text-left"
+                                onClick={() => openDeleteDialog(channel)}
+                            >
+                                <Trash2 className="mr-2 h-4 w-4" />
+                                Leave Chat
+                            </button>
+                        </>
+                    )}
+
+                    {/* Show no actions message if push is not supported and it's not a DM channel */}
+                    {!isPushSupported && channel.type !== 'dm' && (
+                        <button
+                            className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground w-full text-left text-muted-foreground cursor-not-allowed"
+                            disabled
+                        >
+                            No actions available
+                        </button>
+                    )}
+                </>
             )}
         </div>
     );

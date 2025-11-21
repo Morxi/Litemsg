@@ -23,7 +23,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         // Set initial state after a frame to avoid synchronous setState
         const frame = requestAnimationFrame(() => {
-            setUser(pb.authStore.model);
+            setUser(pb.authStore.record as AuthModel);
             setIsLoading(false);
         });
 
@@ -44,5 +44,5 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
 }
 
-export { AuthContext }
+export { AuthContext };
 

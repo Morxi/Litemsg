@@ -30,6 +30,16 @@ type Message struct {
 	Signature string    `json:"signature"`      // Ed25519 signature (hex encoded)
 }
 
+// ChannelEvent represents a channel-related system event
+type ChannelEvent struct {
+	Type      string    `json:"type"`        // "created", "updated", "deleted", "member_added", "member_removed"
+	ChannelID string    `json:"channel_id"`  // Channel ID
+	Channel   *Channel  `json:"channel,omitempty"` // Channel data (for created/updated events)
+	UserID    string    `json:"user_id,omitempty"`    // User ID (for member events)
+	CreatedAt time.Time `json:"createdAt"`
+	CreatedBy string    `json:"createdBy,omitempty"`  // User who triggered the event
+}
+
 // Manager handles NATS connection
 type Manager struct {
 	nc            *nats.Conn
@@ -177,6 +187,24 @@ func (nm *Manager) PublishMessage(msg Message) error {
 	}
 
 	subject := fmt.Sprintf("chat.%s", msg.Channel)
+	return nm.nc.Publish(subject, data)
+}
+
+// PublishChannelEvent publishes a channel-related system event
+func (nm *Manager) PublishChannelEvent(event ChannelEvent) error {
+	nm.mu.RLock()
+	defer nm.mu.RUnlock()
+
+	if nm.nc == nil || !nm.nc.IsConnected() {
+		return nats.ErrConnectionClosed
+	}
+
+	data, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+
+	subject := fmt.Sprintf("system.channels.%s", event.Type)
 	return nm.nc.Publish(subject, data)
 }
 

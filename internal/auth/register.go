@@ -104,6 +104,17 @@ func Register(e *core.RequestEvent) error {
 	record.Set("is_admin", false)
 
 	if err := e.App.Save(record); err != nil {
+		// Check for uniqueness constraint violations
+		errMsg := err.Error()
+		if strings.Contains(errMsg, "UNIQUE constraint failed") {
+			if strings.Contains(errMsg, "nickname") {
+				return e.BadRequestError("Nickname already taken. Please choose a different nickname.", nil)
+			}
+			if strings.Contains(errMsg, "site_host") {
+				// This shouldn't normally happen, but handle it gracefully
+				return e.InternalServerError("Site configuration conflict. Please try again.", nil)
+			}
+		}
 		return e.InternalServerError("Failed to create user", err)
 	}
 
@@ -187,6 +198,17 @@ func RegisterExistingUser(e *core.RequestEvent) error {
 	record.Set("is_admin", false)
 
 	if err := e.App.Save(record); err != nil {
+		// Check for uniqueness constraint violations
+		errMsg := err.Error()
+		if strings.Contains(errMsg, "UNIQUE constraint failed") {
+			if strings.Contains(errMsg, "nickname") {
+				return e.BadRequestError("Nickname already taken. Please choose a different nickname.", nil)
+			}
+			if strings.Contains(errMsg, "site_host") {
+				// This shouldn't normally happen, but handle it gracefully
+				return e.InternalServerError("Site configuration conflict. Please try again.", nil)
+			}
+		}
 		return e.InternalServerError("Failed to create user", err)
 	}
 

@@ -2,6 +2,7 @@ import { ChannelMemberDialog } from "@/components/ChannelMemberDialog";
 import BotManagementDialog from "@/components/dashboard/BotManagementDialog";
 import SmartChannelList from "@/components/dashboard/SmartChannelList";
 import CreateChannelDialog from "@/components/dashboard/CreateChannelDialog";
+import CreateDMDialog from "@/components/dashboard/CreateDMDialog";
 import DeleteChannelDialog from "@/components/dashboard/DeleteChannelDialog";
 import EditChannelDialog from "@/components/dashboard/EditChannelDialog";
 import EditMessageDialog from "@/components/dashboard/EditMessageDialog";
@@ -9,9 +10,11 @@ import SidebarFooter from "@/components/dashboard/SidebarFooter";
 import { Button } from "@/components/ui/button";
 import type { Channel } from "@/hooks/useNatsClient";
 import type { UserChannel } from "@/lib/api";
-import { X } from "lucide-react";
+import { X, MessageSquare } from "lucide-react";
 import type { BotConfig } from "@/components/dashboard/types";
+import { useState } from "react";
 import type { ComponentProps, MouseEvent } from "react";
+import { getPublicKey } from "@/lib/crypto";
 
 interface ChannelSidebarProps {
     mobileMenuOpen: boolean;
@@ -83,6 +86,8 @@ interface ChannelSidebarProps {
     userChannels: UserChannel[];
     isLoadingUserChannels: boolean;
     onChannelsReorder: (channels: UserChannel[]) => void;
+    isAuthenticated: boolean;
+    onRefreshChannels: () => void;
 }
 
 export default function ChannelSidebar({
@@ -152,12 +157,51 @@ export default function ChannelSidebar({
     enableUserSorting,
     userChannels,
     isLoadingUserChannels,
-    onChannelsReorder = () => {}
+    onChannelsReorder = () => {},
+    isAuthenticated,
+    onRefreshChannels
 }: ChannelSidebarProps) {
+
+    // DM dialog state
+    const [dmDialogOpen, setDmDialogOpen] = useState(false);
+
+    // Handle DM created
+    const handleDMCreated = async (dm: any) => {
+        // This will trigger a refresh of the channels in the parent component
+        setDmDialogOpen(false);
+
+        // Refresh the channels list to include the new DM
+        try {
+            await onRefreshChannels();
+
+            // Auto-select the newly created DM channel after refresh
+            if (dm && dm.id) {
+                // Small delay to ensure the channel is available in the list
+                setTimeout(() => {
+                    onSelectChannel(dm.id);
+                    onCloseMobileMenu(); // Close mobile menu if open
+                }, 100);
+            }
+        } catch (error) {
+            console.error('Failed to refresh channels after DM creation:', error);
+            // Still try to select the channel even if refresh fails
+            if (dm && dm.id) {
+                onSelectChannel(dm.id);
+                onCloseMobileMenu();
+            }
+        }
+    };
+
+    // Handle Saved Messages selected
+    const handleSavedMessagesSelected = () => {
+        // Use virtual Saved Messages channel ID
+        onSelectChannel(`saved-messages-${getPublicKey()}`);
+        onCloseMobileMenu(); // Close mobile menu if open
+    };
     return (
         <div
             className={`
-                    fixed inset-y-0 left-0 z-50 w-72 bg-sidebar border-r border-sidebar-border flex flex-col transition-transform duration-200 ease-in-out 
+                    fixed inset-y-0 left-0 z-50 w-72 bg-sidebar border-r border-sidebar-border flex flex-col h-full transition-transform duration-200 ease-in-out
                     md:translate-x-0 md:relative md:w-60 md:flex
                     ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}
                 `}
@@ -166,6 +210,17 @@ export default function ChannelSidebar({
             <div className="h-12 border-b border-sidebar-border flex items-center justify-between px-4">
                 <h3 className="text-sidebar-foreground font-semibold text-sm uppercase tracking-wide">Channels</h3>
                 <div className="flex items-center gap-1">
+                    {isAuthenticated && (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 w-6 p-0 text-muted-foreground hover:text-sidebar-foreground"
+                            onClick={() => setDmDialogOpen(true)}
+                            title="Start Direct Message"
+                        >
+                            <MessageSquare className="h-4 w-4" />
+                        </Button>
+                    )}
                     {isAdmin && (
                         <CreateChannelDialog
                             open={channelDialogOpen}
@@ -253,21 +308,32 @@ export default function ChannelSidebar({
                     channels={channels}
                     onUpdateChannel={onUpdateChannel}
                 />
+
+                {/* Create DM Dialog */}
+                <CreateDMDialog
+                    open={dmDialogOpen}
+                    onOpenChange={setDmDialogOpen}
+                    onDMCreated={handleDMCreated}
+                    onSavedMessagesSelected={handleSavedMessagesSelected}
+                />
             </div>
 
-            <SmartChannelList
-                channels={channels}
-                selectedChannel={selectedChannel}
-                onSelectChannel={onSelectChannel}
-                onContextMenu={onContextMenu}
-                onMobileMenuClose={onCloseMobileMenu}
-                unreadCounts={unreadCounts}
-                isSubscribedTo={isSubscribedTo}
-                enableUserSorting={enableUserSorting}
-                userChannels={userChannels}
-                isLoadingUserChannels={isLoadingUserChannels}
-                onChannelsReorder={onChannelsReorder}
-            />
+            <div className="flex-1 overflow-y-auto">
+                <SmartChannelList
+                    channels={channels}
+                    selectedChannel={selectedChannel}
+                    onSelectChannel={onSelectChannel}
+                    onContextMenu={onContextMenu}
+                    onMobileMenuClose={onCloseMobileMenu}
+                    unreadCounts={unreadCounts}
+                    isSubscribedTo={isSubscribedTo}
+                    isAuthenticated={isAuthenticated}
+                    enableUserSorting={enableUserSorting}
+                    userChannels={userChannels}
+                    isLoadingUserChannels={isLoadingUserChannels}
+                    onChannelsReorder={onChannelsReorder}
+                />
+            </div>
 
             <SidebarFooter {...sidebarFooterProps} />
         </div>

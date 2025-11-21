@@ -13,8 +13,11 @@ import (
 )
 
 func RegisterChannelRoutes(se *core.ServeEvent, natsManager *nats.Manager) {
-	// Get channels list
-	se.Router.GET("/api/channels", ListChannels)
+	// Public channel listing for NATS connections and guest browsing
+	// Returns only basic channel info needed for NATS subscriptions
+	se.Router.GET("/api/channels", func(e *core.RequestEvent) error {
+		return ListPublicChannels(e)
+	})
 
 	// Create new channel (admin only)
 	se.Router.POST("/api/channels", func(e *core.RequestEvent) error {
@@ -22,7 +25,9 @@ func RegisterChannelRoutes(se *core.ServeEvent, natsManager *nats.Manager) {
 	})
 
 	// Create DM channel (authenticated users)
-	se.Router.POST("/api/channels/dm", CreateDMChannel)
+	se.Router.POST("/api/channels/dm", func(e *core.RequestEvent) error {
+		return CreateDMChannel(e, natsManager)
+	})
 
 	// Update channel (admin only)
 	se.Router.PATCH("/api/channels/{id}", func(e *core.RequestEvent) error {
@@ -40,149 +45,45 @@ func RegisterChannelRoutes(se *core.ServeEvent, natsManager *nats.Manager) {
 	})
 }
 
-// ListChannels returns a list of channels based on user's access level
-// @Summary List channels
-// @Description Get a list of all channels visible to the current user. Public channels are always visible. Private channels and DMs are only visible to members.
+// ListPublicChannels returns basic info about active public channels for NATS connections
+// @Summary List public channels
+// @Description Get basic information about active public channels for NATS subscriptions and guest browsing
 // @Tags channels
 // @Accept json
 // @Produce json
-// @Success 200 {object} object
+// @Success 200 {array} object "Array of public channel objects with basic info"
 // @Failure 500 {object} dto.ErrorResponse
 // @Router /api/channels [get]
-func ListChannels(e *core.RequestEvent) error {
-	// We'll return public active channels by default.
-	// For private channels and DMs, we need to check membership if authenticated.
-	// Since GET /channels might be called by guests, we filter based on context.
-
-	var userId string
-	var userNickname string
-
-	// Try to get auth info, but don't fail if not authenticated (guest)
-	pubkey := auth.GetAuthPubkey(e)
-	if pubkey != "" {
-		// Find user ID from pubkey
-		users, err := e.App.FindRecordsByFilter("chat_users", "pubkey = {:pubkey}", "", 1, 0, map[string]interface{}{"pubkey": pubkey})
-		if err == nil && len(users) > 0 {
-			userId = users[0].Id
-			userNickname = users[0].GetString("nickname")
-		}
+func ListPublicChannels(e *core.RequestEvent) error {
+	// Only return active public channels with basic info needed for NATS
+	// No authentication required - this is for NATS connection setup and guest browsing
+	records, err := e.App.FindRecordsByFilter(
+		"channels",
+		"active = true && is_private = false && type = 'public'",
+		"-created",
+		0, 0,
+		nil,
+	)
+	if err != nil {
+		return e.InternalServerError("Failed to fetch public channels", err)
 	}
 
-	publicChannels := []map[string]interface{}{}
-	privateChannels := []map[string]interface{}{}
-	dmChannels := []map[string]interface{}{}
-
-	// If authenticated, get all channels where user is a member
-	if userId != "" {
-		// Find memberships for this user
-		memberships, err := e.App.FindRecordsByFilter("channel_members", "user = {:user}", "", 0, 0, map[string]interface{}{"user": userId})
-		if err == nil {
-			for _, m := range memberships {
-				channelId := m.GetString("channel")
-				// Fetch channel if active
-				channel, err := e.App.FindRecordById("channels", channelId)
-				if err == nil && channel.GetBool("active") {
-					channelData := map[string]interface{}{
-						"id":                     channel.Id,
-						"name":                   channel.GetString("name"),
-						"description":            channel.GetString("description"),
-						"persist_messages":       channel.GetBool("persist_messages"),
-						"message_count":          channel.GetInt("message_count"),
-						"allow_guest_messages":   channel.GetBool("allow_guest_messages"),
-						"allow_guest_uploads":    channel.GetBool("allow_guest_uploads"),
-						"is_private":             channel.GetBool("is_private"),
-						"type":                   channel.GetString("type"),
-						"max_members":            channel.GetInt("max_members"),
-						"role":                   m.GetString("role"), // User's role in this channel
-						"sort_order":             m.GetInt("sort_order"),
-						"created":                channel.GetDateTime("created").Time(),
-						"updated":                channel.GetDateTime("updated").Time(),
-					}
-
-					channelType := channel.GetString("type")
-
-					// For DM channels, we need to show the other user's nickname as the name
-					if channelType == "dm" {
-						// Get the other user in the DM
-						channelMemberships, _ := e.App.FindRecordsByFilter(
-							"channel_members",
-							"channel = {:channel} && user != {:user}",
-							"",
-							1, 0,
-							map[string]interface{}{
-								"channel": channel.Id,
-								"user":    userId,
-							},
-						)
-
-						if len(channelMemberships) > 0 {
-							otherUserId := channelMemberships[0].GetString("user")
-							otherUser, _ := e.App.FindRecordById("chat_users", otherUserId)
-							if otherUser != nil {
-								channelData["name"] = otherUser.GetString("nickname")
-								channelData["target_user"] = map[string]interface{}{
-									"id":       otherUser.Id,
-									"nickname": otherUser.GetString("nickname"),
-									"avatar":   otherUser.GetString("avatar"),
-								}
-							}
-						}
-						dmChannels = append(dmChannels, channelData)
-					} else if channel.GetBool("is_private") {
-						// Private group channels
-						privateChannels = append(privateChannels, channelData)
-					} else {
-						// Public channels the user is a member of
-						publicChannels = append(publicChannels, channelData)
-					}
-				}
-			}
-		}
+	channels := make([]map[string]interface{}, 0, len(records))
+	for _, record := range records {
+		channels = append(channels, map[string]interface{}{
+			"id":                    record.Id,
+			"name":                  record.GetString("name"),
+			"description":           record.GetString("description"),
+			"persist_messages":      record.GetBool("persist_messages"),
+			"allow_guest_messages":  record.GetBool("allow_guest_messages"),
+			"allow_guest_uploads":   record.GetBool("allow_guest_uploads"),
+			"message_count":         record.GetInt("message_count"),
+			"created":               record.GetDateTime("created").Time(),
+			"updated":               record.GetDateTime("updated").Time(),
+		})
 	}
 
-	// If guest or authenticated user, also include public channels they're not a member of
-	// Only include public channels, exclude DMs and private channels
-	allPublicRecords, err := e.App.FindRecordsByFilter("channels", "active = true && is_private = false && type = 'public'", "-created", 0, 0, nil)
-	if err == nil {
-		for _, record := range allPublicRecords {
-			// Skip if user is already a member (already included above)
-			alreadyMember := false
-			for _, ch := range publicChannels {
-				if ch["id"] == record.Id {
-					alreadyMember = true
-					break
-				}
-			}
-
-			if !alreadyMember {
-				publicChannels = append(publicChannels, map[string]interface{}{
-					"id":                     record.Id,
-					"name":                   record.GetString("name"),
-					"description":            record.GetString("description"),
-					"persist_messages":       record.GetBool("persist_messages"),
-					"message_count":          record.GetInt("message_count"),
-					"allow_guest_messages":   record.GetBool("allow_guest_messages"),
-					"allow_guest_uploads":    record.GetBool("allow_guest_uploads"),
-					"is_private":             record.GetBool("is_private"),
-					"type":                   record.GetString("type"),
-					"max_members":            record.GetInt("max_members"),
-					"role":                   nil, // Not a member
-					"sort_order":             0,
-					"created":                record.GetDateTime("created").Time(),
-					"updated":                record.GetDateTime("updated").Time(),
-				})
-			}
-		}
-	}
-
-	// Return categorized channels
-	return e.JSON(http.StatusOK, map[string]interface{}{
-		"public_channels": publicChannels,
-		"private_channels": privateChannels,
-		"dm_channels":      dmChannels,
-		"user_id":          userId,
-		"user_nickname":    userNickname,
-	})
+	return e.JSON(http.StatusOK, channels)
 }
 
 // CreateChannel handles channel creation
@@ -313,6 +214,26 @@ func CreateChannel(e *core.RequestEvent, natsManager *nats.Manager) error {
 
 	// Reload channels in NATS manager
 	natsManager.ReloadChannels()
+
+	// Publish channel creation event to NATS
+	getCreatorPubkey := auth.GetAuthPubkey(e)
+	channelEvent := nats.ChannelEvent{
+		Type:      "created",
+		ChannelID: record.Id,
+		Channel: &nats.Channel{
+			ID:          record.Id,
+			Name:        record.GetString("name"),
+			Description: record.GetString("description"),
+			CreatedAt:   record.GetDateTime("created").Time(),
+		},
+		CreatedAt: time.Now(),
+		CreatedBy: getCreatorPubkey,
+	}
+
+	if err := natsManager.PublishChannelEvent(channelEvent); err != nil {
+		// Log error but don't fail the request
+		log.Printf("[API] Failed to publish channel creation event: %v", err)
+	}
 
 	return e.JSON(http.StatusOK, map[string]interface{}{
 		"id":                   record.Id,
@@ -477,7 +398,7 @@ func DeleteChannel(e *core.RequestEvent, natsManager *nats.Manager, orchestrator
 // @Tags channels
 // @Accept json
 // @Produce json
-// @Param request body CreateDMRequest true "DM creation request"
+// @Param request body object{user_id=string} true "DM creation request"
 // @Success 201 {object} dto.ChannelResponse
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 401 {object} dto.ErrorResponse
@@ -485,7 +406,7 @@ func DeleteChannel(e *core.RequestEvent, natsManager *nats.Manager, orchestrator
 // @Failure 500 {object} dto.ErrorResponse
 // @Security ApiKeyAuth
 // @Router /api/channels/dm [post]
-func CreateDMChannel(e *core.RequestEvent) error {
+func CreateDMChannel(e *core.RequestEvent, natsManager *nats.Manager) error {
 	if err := auth.VerifySignature(e.App)(e); err != nil {
 		return err
 	}
@@ -519,55 +440,7 @@ func CreateDMChannel(e *core.RequestEvent) error {
 		return e.NotFoundError("Target user not found", err)
 	}
 
-	// Check if DM already exists between these users
-	// Get all channels where both users are members
-	authMemberships, err := e.App.FindRecordsByFilter(
-		"channel_members",
-		"user = {:user}",
-		"",
-		0, 0,
-		map[string]interface{}{"user": authUser.Id},
-	)
-	if err != nil {
-		return e.InternalServerError("Failed to check existing DMs", err)
-	}
-
-	for _, membership := range authMemberships {
-		channelRecord, err := e.App.FindRecordById("channels", membership.GetString("channel"))
-		if err != nil {
-			continue
-		}
-
-		// Check if this is a DM channel and contains the target user
-		if channelRecord.GetString("type") == "dm" {
-			targetMemberships, err := e.App.FindRecordsByFilter(
-				"channel_members",
-				"channel = {:channel} && user = {:user}",
-				"",
-				0, 0,
-				map[string]interface{}{
-					"channel": channelRecord.Id,
-					"user":    targetUser.Id,
-				},
-			)
-			if err == nil && len(targetMemberships) > 0 {
-				// DM already exists, return it
-				return e.JSON(http.StatusOK, map[string]interface{}{
-					"id":                     channelRecord.Id,
-					"name":                   targetUser.GetString("nickname"),
-					"description":            channelRecord.GetString("description"),
-					"persist_messages":       channelRecord.GetBool("persist_messages"),
-					"active":                 channelRecord.GetBool("active"),
-					"message_count":          channelRecord.GetInt("message_count"),
-					"allow_guest_messages":   channelRecord.GetBool("allow_guest_messages"),
-					"allow_guest_uploads":    channelRecord.GetBool("allow_guest_uploads"),
-					"is_private":             channelRecord.GetBool("is_private"),
-					"type":                   "dm",
-					"created":                channelRecord.GetDateTime("created").Time(),
-				})
-			}
-		}
-	}
+	// Note: Duplicate checking moved to after name generation for better performance
 
 	// Create new DM channel
 	channelCollection, err := e.App.FindCollectionByNameOrId("channels")
@@ -576,7 +449,62 @@ func CreateDMChannel(e *core.RequestEvent) error {
 	}
 
 	// Generate a unique name for the DM channel (used internally)
-	dmName := fmt.Sprintf("dm_%s_%s", authUser.Id, req.UserID)
+	// Use sorted user IDs to ensure the same DM name regardless of who initiates
+	var dmName string
+	if authUser.Id < req.UserID {
+		dmName = fmt.Sprintf("dm_%s_%s", authUser.Id, req.UserID)
+	} else {
+		dmName = fmt.Sprintf("dm_%s_%s", req.UserID, authUser.Id)
+	}
+
+	// Check if a channel with this name already exists
+	existingChannel, err := e.App.FindFirstRecordByData("channels", "name", dmName)
+	if err == nil && existingChannel != nil {
+		// Channel already exists, check if it's a DM between these users
+		if existingChannel.GetString("type") == "dm" {
+			// Verify this DM has both users as members
+			authMembershipCheck, err := e.App.FindRecordsByFilter(
+				"channel_members",
+				"channel = {:channel} && user = {:user}",
+				"",
+				1, 0,
+				map[string]interface{}{
+					"channel": existingChannel.Id,
+					"user":    authUser.Id,
+				},
+			)
+			if err == nil && len(authMembershipCheck) > 0 {
+				targetMembershipCheck, err := e.App.FindRecordsByFilter(
+					"channel_members",
+					"channel = {:channel} && user = {:user}",
+					"",
+					1, 0,
+					map[string]interface{}{
+						"channel": existingChannel.Id,
+						"user":    targetUser.Id,
+					},
+				)
+				if err == nil && len(targetMembershipCheck) > 0 {
+					// Return existing DM channel
+					return e.JSON(http.StatusOK, map[string]interface{}{
+						"id":                     existingChannel.Id,
+						"name":                   targetUser.GetString("nickname"),
+						"description":            existingChannel.GetString("description"),
+						"persist_messages":       existingChannel.GetBool("persist_messages"),
+						"active":                 existingChannel.GetBool("active"),
+						"message_count":          existingChannel.GetInt("message_count"),
+						"allow_guest_messages":   existingChannel.GetBool("allow_guest_messages"),
+						"allow_guest_uploads":    existingChannel.GetBool("allow_guest_uploads"),
+						"is_private":             existingChannel.GetBool("is_private"),
+						"type":                   "dm",
+						"created":                existingChannel.GetDateTime("created").Time(),
+					})
+				}
+			}
+		}
+		// If name conflicts with non-DM or different users, add timestamp to ensure uniqueness
+		dmName = fmt.Sprintf("%s_%d", dmName, time.Now().Unix())
+	}
 
 	channelRecord := core.NewRecord(channelCollection)
 	channelRecord.Set("name", dmName) // Internal name, will be displayed as other user's nickname
@@ -626,7 +554,7 @@ func CreateDMChannel(e *core.RequestEvent) error {
 	if err == nil {
 		systemMsg := core.NewRecord(messageCollection)
 		systemMsg.Set("message_id", messageID)
-		systemMsg.Set("channel", dmName)
+		systemMsg.Set("channel", channelRecord.Id)
 		systemMsg.Set("nickname", "System")
 		systemMsg.Set("content", fmt.Sprintf("Direct message started between %s and %s",
 			authUser.GetString("nickname"), targetUser.GetString("nickname")))
@@ -634,6 +562,32 @@ func CreateDMChannel(e *core.RequestEvent) error {
 		systemMsg.Set("pubkey", "")
 		systemMsg.Set("signature", "")
 		e.App.Save(systemMsg)
+	}
+
+	// Reload channels in NATS manager to include the new DM channel
+	natsManager.ReloadChannels()
+
+	// Publish DM channel creation event to NATS for real-time updates
+	getCreatorPubkey := auth.GetAuthPubkey(e)
+	channelEvent := nats.ChannelEvent{
+		Type:      "created",
+		ChannelID: channelRecord.Id,
+		Channel: &nats.Channel{
+			ID:          channelRecord.Id,
+			Name:        targetUser.GetString("nickname"), // Display as target user's nickname
+			Description: fmt.Sprintf("Direct message with %s", targetUser.GetString("nickname")),
+			CreatedAt:   channelRecord.GetDateTime("created").Time(),
+		},
+		CreatedAt: time.Now(),
+		CreatedBy: getCreatorPubkey,
+	}
+
+	if err := natsManager.PublishChannelEvent(channelEvent); err != nil {
+		// Log error but don't fail the request - the DM channel is still created
+		log.Printf("[API] Failed to publish DM channel creation event: %v", err)
+	} else {
+		log.Printf("[API] Published DM channel creation event for %s <-> %s",
+			authUser.GetString("nickname"), targetUser.GetString("nickname"))
 	}
 
 	// Return the created DM channel

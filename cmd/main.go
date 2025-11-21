@@ -62,7 +62,7 @@ func main() {
 			time.Sleep(3 * time.Second)
 
 			log.Println("Checking for federated sites to connect...")
-			federatedSites, err := app.FindRecordsByFilter("federated_sites", "enabled = true AND auto_connect = true", "", 0, 0)
+			federatedSites, err := app.FindRecordsByFilter("federated_sites", "enabled = true && auto_connect = true", "", 0, 0)
 			if err != nil {
 				log.Printf("Error loading federated sites: %v", err)
 				return

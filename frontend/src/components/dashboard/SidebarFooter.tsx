@@ -44,6 +44,8 @@ interface SidebarFooterProps {
     handleDownloadPrivateKey: () => void;
     navItems: { href: string; label: string; icon: LucideIcon }[];
     updateAvatar: (avatarUrl: string | null) => Promise<void>;
+    autoSwitchOnNewMessage: boolean;
+    toggleAutoSwitch: () => void;
 }
 
 export default function SidebarFooter({
@@ -76,7 +78,9 @@ export default function SidebarFooter({
     handleCopyPrivateKey,
     handleDownloadPrivateKey,
     navItems,
-    updateAvatar
+    updateAvatar,
+    autoSwitchOnNewMessage,
+    toggleAutoSwitch
 }: SidebarFooterProps) {
     const [isAvatarDialogOpen, setIsAvatarDialogOpen] = useState(false);
 
@@ -219,6 +223,27 @@ export default function SidebarFooter({
                                 </div>
                             )}
 
+                            {/* Auto-switch on new message */}
+                            {isAuthenticated && (
+                                <div className="flex items-center justify-between px-3 py-2 rounded-md border border-border bg-muted/30">
+                                    <div className="flex items-center gap-2">
+                                        <div className="bg-green-500/10 p-1.5 rounded-md">
+                                            <MessageSquare className="h-4 w-4 text-green-500" />
+                                        </div>
+                                        <div className="flex flex-col">
+                                            <span className="text-sm font-medium">Auto-switch</span>
+                                            <span className="text-xs text-muted-foreground">
+                                                Switch to channel on new DM
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <Switch
+                                        checked={autoSwitchOnNewMessage}
+                                        onCheckedChange={toggleAutoSwitch}
+                                    />
+                                </div>
+                            )}
+
                             {/* <ThemeCustomizer>
                                 <Button
                                     variant="outline"
@@ -255,7 +280,7 @@ export default function SidebarFooter({
                                 }}
                             >
                                 <LogOut className="h-4 w-4" />
-                                Logout
+                                Destory Local User Session
                             </Button>
                         </div>
                     </div>

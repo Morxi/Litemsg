@@ -115,7 +115,7 @@ func EnsureCollections(app core.App) error {
 		if channelCollection.Fields.GetByName("type") == nil {
 			channelCollection.Fields.Add(&core.SelectField{
 				Name:      "type",
-				Values:    []string{"public", "dm"},
+				Values:    []string{"public", "dm", "owner"},
 				MaxSelect: 1,
 				Required:  true,
 			})
@@ -144,6 +144,16 @@ func EnsureCollections(app core.App) error {
 		if channelCollection.Fields.GetByName("is_private") == nil {
 			channelCollection.Fields.Add(&core.BoolField{Name: "is_private"})
 			needsUpdate = true
+		}
+
+		// Update existing channels to ensure they have valid type values
+		if needsUpdate || !strings.Contains(channelCollection.Fields.GetByName("type").(*core.SelectField).Values[0], "owner") {
+			// Update the field values to include "owner"
+			typeField := channelCollection.Fields.GetByName("type").(*core.SelectField)
+			if !strings.Contains(strings.Join(typeField.Values, ","), "owner") {
+				typeField.Values = []string{"public", "dm", "owner"}
+				needsUpdate = true
+			}
 		}
 
 		// Update indexes if needed
@@ -250,13 +260,21 @@ func EnsureCollections(app core.App) error {
 		hasCompositeIndex := false
 
 		for _, idx := range chatUserCollection.Indexes {
-			if strings.Contains(idx, "idx_chat_users_nickname") && !strings.Contains(idx, "site") {
-				// Remove old nickname-only index
+			idxLower := strings.ToLower(idx)
+			if strings.Contains(idxLower, "idx_chat_users_nickname_site") {
+				hasCompositeIndex = true
+				newIndexes = append(newIndexes, idx)
+				continue
+			}
+			if strings.Contains(idxLower, "idx_chat_users_nickname") && !strings.Contains(idxLower, "site") {
+				// Remove legacy nickname-only unique index
 				indexChanged = true
 				continue
 			}
-			if strings.Contains(idx, "idx_chat_users_nickname_site") {
-				hasCompositeIndex = true
+			if strings.Contains(idxLower, "idx_chat_users_site") && !strings.Contains(idxLower, "nickname") {
+				// Remove legacy site_host-only unique index
+				indexChanged = true
+				continue
 			}
 			newIndexes = append(newIndexes, idx)
 		}
@@ -748,9 +766,9 @@ func EnsureCollections(app core.App) error {
 	if err != nil {
 		userChannelPermCollection = core.NewBaseCollection("user_channel_permissions")
 		userChannelPermCollection.Fields.Add(
-			&core.TextField{Name: "pubkey", Required: true},       // User's ed25519 public key
-			&core.TextField{Name: "site_host", Required: true},    // User's originating site
-			&core.TextField{Name: "channel_id", Required: true},   // Channel ID user has access to
+			&core.TextField{Name: "pubkey", Required: true},     // User's ed25519 public key
+			&core.TextField{Name: "site_host", Required: true},  // User's originating site
+			&core.TextField{Name: "channel_id", Required: true}, // Channel ID user has access to
 			&core.SelectField{
 				Name:      "permission",
 				Values:    []string{"read", "write", "admin"},
@@ -780,12 +798,12 @@ func EnsureCollections(app core.App) error {
 		federatedSiteCollection.Fields.Add(
 			&core.TextField{Name: "name", Required: true}, // Site name (e.g., "litmsg.local")
 			&core.TextField{Name: "description"},
-			&core.BoolField{Name: "enabled"},              // Whether federation is enabled for this site
-			&core.BoolField{Name: "auto_connect"},         // Whether to auto-connect on startup
-			&core.TextField{Name: "connection_urls"},      // JSON array of connection URLs
-			&core.NumberField{Name: "connect_timeout"},    // Connection timeout in seconds
-			&core.NumberField{Name: "max_reconnects"},     // Maximum reconnection attempts
-			&core.AutodateField{Name: "last_connected", OnUpdate: true},   // Last successful connection time
+			&core.BoolField{Name: "enabled"},                            // Whether federation is enabled for this site
+			&core.BoolField{Name: "auto_connect"},                       // Whether to auto-connect on startup
+			&core.TextField{Name: "connection_urls"},                    // JSON array of connection URLs
+			&core.NumberField{Name: "connect_timeout"},                  // Connection timeout in seconds
+			&core.NumberField{Name: "max_reconnects"},                   // Maximum reconnection attempts
+			&core.AutodateField{Name: "last_connected", OnUpdate: true}, // Last successful connection time
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
@@ -835,7 +853,7 @@ func EnsureCollections(app core.App) error {
 			&core.TextField{Name: "description", Required: false},
 			&core.TextField{Name: "avatar", Required: false},
 			&core.NumberField{Name: "max_members", Required: true}, // Maximum members
-			&core.NumberField{Name: "member_count"}, // Current member count
+			&core.NumberField{Name: "member_count"},                // Current member count
 			&core.RelationField{
 				Name:          "created_by",
 				CollectionId:  chatUserCollection.Id,
@@ -888,8 +906,8 @@ func EnsureCollections(app core.App) error {
 				Required:  true,
 			},
 			&core.TextField{Name: "nickname", Required: false}, // User's nickname in this conversation
-			&core.NumberField{Name: "sort_order"}, // User's custom sort order
-			&core.BoolField{Name: "muted", Required: true}, // Whether notifications are muted
+			&core.NumberField{Name: "sort_order"},              // User's custom sort order
+			&core.BoolField{Name: "muted", Required: true},     // Whether notifications are muted
 			&core.AutodateField{Name: "joined_at", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
@@ -931,11 +949,11 @@ func EnsureCollections(app core.App) error {
 			&core.JSONField{Name: "attachments", MaxSize: 2048}, // Array of attachment metadata
 			&core.DateField{Name: "timestamp", Required: true},
 			&core.TextField{Name: "reply_to", Required: false}, // Reply to message ID
-			&core.BoolField{Name: "edited", Required: true}, // Whether message is edited
+			&core.BoolField{Name: "edited", Required: true},    // Whether message is edited
 			&core.DateField{Name: "edited_at", Required: false},
-			&core.TextField{Name: "pubkey", Required: false}, // Message signer's public key
+			&core.TextField{Name: "pubkey", Required: false},    // Message signer's public key
 			&core.TextField{Name: "signature", Required: false}, // Message signature
-			&core.BoolField{Name: "deleted", Required: true}, // Soft delete flag
+			&core.BoolField{Name: "deleted", Required: true},    // Soft delete flag
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
@@ -982,8 +1000,8 @@ func EnsureCollections(app core.App) error {
 				MaxSelect:     1,
 				Required:      false, // Can be null for public invites
 			},
-			&core.NumberField{Name: "uses", Required: true}, // Number of times used
-			&core.NumberField{Name: "max_uses", Required: true}, // Max allowed uses (0 = unlimited)
+			&core.NumberField{Name: "uses", Required: true},      // Number of times used
+			&core.NumberField{Name: "max_uses", Required: true},  // Max allowed uses (0 = unlimited)
 			&core.DateField{Name: "expires_at", Required: false}, // Expiration date (optional)
 			&core.SelectField{
 				Name:      "status",

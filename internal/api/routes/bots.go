@@ -279,7 +279,7 @@ func RegenerateBotToken(e *core.RequestEvent) error {
 // @Produce json
 // @Param Authorization header string true "Bearer token" example("Bearer your-bot-token")
 // @Param body.body.content body string true "Message content" example("Hello from bot!")
-// @Success 200 {object} nats.Message "Sent message details"
+// @Success 200 {object} map[string]interface{} "Sent message details"
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 401 {object} dto.ErrorResponse
 // @Failure 500 {object} dto.ErrorResponse
