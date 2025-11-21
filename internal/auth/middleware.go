@@ -23,38 +23,41 @@ type SignatureData struct {
 	Timestamp int64  `json:"timestamp"`
 }
 
-// VerifyRequest verifies ed25519 signature from request headers and returns the user record
-func VerifyRequest(app core.App, r *http.Request) (*core.Record, error) {
-	// Extract pubkey and signature from headers
+// VerifyRequestSignatureOnly verifies the signature headers and request payload without checking user existence.
+// It returns the lowercase pubkey hex string if the signature is valid.
+func VerifyRequestSignatureOnly(r *http.Request) (string, error) {
 	pubkeyHex := r.Header.Get("X-Pubkey")
 	signatureHex := r.Header.Get("X-Signature")
 	timestamp := r.Header.Get("X-Timestamp")
 
 	if pubkeyHex == "" || signatureHex == "" || timestamp == "" {
-		return nil, apis.NewUnauthorizedError("Missing authentication headers", nil)
+		return "", apis.NewUnauthorizedError("Missing authentication headers", nil)
 	}
+
+	// Normalize pubkey for consistent DB lookups
+	pubkeyHex = strings.ToLower(pubkeyHex)
 
 	// Verify timestamp (prevent replay attacks - 24 hour window)
 	var ts int64
 	if _, err := fmt.Sscanf(timestamp, "%d", &ts); err != nil {
-		return nil, apis.NewUnauthorizedError("Invalid timestamp", err)
+		return "", apis.NewUnauthorizedError("Invalid timestamp", err)
 	}
 
 	now := time.Now().Unix()
 	if now-ts > 86400 || ts-now > 300 { // 24 hour past window, 5 minute future window
-		return nil, apis.NewUnauthorizedError("Timestamp expired", nil)
+		return "", apis.NewUnauthorizedError("Timestamp expired", nil)
 	}
 
 	// Decode public key
 	pubkey, err := hex.DecodeString(pubkeyHex)
 	if err != nil || len(pubkey) != ed25519.PublicKeySize {
-		return nil, apis.NewUnauthorizedError("Invalid public key", err)
+		return "", apis.NewUnauthorizedError("Invalid public key", err)
 	}
 
 	// Decode signature
 	signature, err := hex.DecodeString(signatureHex)
 	if err != nil || len(signature) != ed25519.SignatureSize {
-		return nil, apis.NewUnauthorizedError("Invalid signature", err)
+		return "", apis.NewUnauthorizedError("Invalid signature", err)
 	}
 
 	// Read body for signature verification
@@ -88,7 +91,17 @@ func VerifyRequest(app core.App, r *http.Request) (*core.Record, error) {
 	// Verify signature
 	if !ed25519.Verify(pubkey, []byte(message), signature) {
 		log.Printf("[Auth] Signature verification FAILED for pubkey: %s", pubkeyHex[:16]+"...")
-		return nil, apis.NewUnauthorizedError("Invalid signature", nil)
+		return "", apis.NewUnauthorizedError("Invalid signature", nil)
+	}
+
+	return pubkeyHex, nil
+}
+
+// VerifyRequest verifies ed25519 signature from request headers and returns the user record
+func VerifyRequest(app core.App, r *http.Request) (*core.Record, error) {
+	pubkeyHex, err := VerifyRequestSignatureOnly(r)
+	if err != nil {
+		return nil, err
 	}
 
 	// Find user by pubkey
@@ -187,6 +200,49 @@ func IsAdmin(e *core.RequestEvent) bool {
 		return isAdmin.(bool)
 	}
 	return false
+}
+
+// GetAuthenticatedUser returns the authenticated user stored by VerifySignature
+// or performs on-demand verification when the middleware hasn't executed yet.
+func GetAuthenticatedUser(e *core.RequestEvent) (*core.Record, error) {
+	if e == nil {
+		return nil, apis.NewUnauthorizedError("Authentication required", nil)
+	}
+
+	if user := e.Get("authUser"); user != nil {
+		if record, ok := user.(*core.Record); ok {
+			return record, nil
+		}
+	}
+
+	user, err := VerifyRequest(e.App, e.Request)
+	if err != nil {
+		return nil, err
+	}
+
+	// Cache auth context for the remainder of the request lifecycle.
+	e.Set("authUser", user)
+	e.Set("authPubkey", user.GetString("pubkey"))
+	e.Set("authNickname", user.GetString("nickname"))
+	e.Set("authSiteHost", user.GetString("site_host"))
+	e.Set("isAdmin", user.GetBool("is_admin"))
+
+	return user, nil
+}
+
+// GetRequestSignature exposes the raw signature headers for the current request.
+func GetRequestSignature(e *core.RequestEvent) (string, string) {
+	if e == nil || e.Request == nil {
+		return "", ""
+	}
+
+	pubkey := strings.ToLower(e.Request.Header.Get("X-Pubkey"))
+	signature := e.Request.Header.Get("X-Signature")
+	if pubkey == "" || signature == "" {
+		return "", ""
+	}
+
+	return pubkey, signature
 }
 
 // ExtractBotAuth extracts bot authentication from Authorization header

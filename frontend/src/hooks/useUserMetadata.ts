@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef } from 'react';
-import { getUserByPubkey, type UserProfile } from '@/lib/api';
+import { getUserByPubkey, discoverUser, type UserProfile } from '@/lib/api';
 
 export type UserMetadata = UserProfile;
 
@@ -14,7 +14,13 @@ export function useUserMetadata() {
   const [cache, setCache] = useState<Map<string, CacheEntry>>(new Map());
   const fetchingRef = useRef<Set<string>>(new Set());
 
-  const getUserMetadata = useCallback(async (pubkey: string): Promise<UserMetadata | null> => {
+  type DiscoveryOptions = {
+    nickname?: string;
+    siteHost?: string;
+    avatar?: string;
+  };
+
+  const getUserMetadata = useCallback(async (pubkey: string, discoveryOptions?: DiscoveryOptions): Promise<UserMetadata | null> => {
     if (!pubkey) return null;
 
     // Check cache
@@ -34,7 +40,7 @@ export function useUserMetadata() {
             resolve(entry.data);
           }
         }, 100);
-        
+
         // Timeout after 5 seconds
         setTimeout(() => {
           clearInterval(checkInterval);
@@ -45,20 +51,52 @@ export function useUserMetadata() {
 
     // Fetch from API
     fetchingRef.current.add(pubkey);
-    
+
     try {
       const userData = await getUserByPubkey(pubkey);
       const entry: CacheEntry = {
         data: userData,
         timestamp: Date.now(),
       };
-      
+
       setCache(prev => new Map(prev).set(pubkey, entry));
       fetchingRef.current.delete(pubkey);
-      
+
       return userData;
     } catch (error) {
       console.error(`Failed to fetch user metadata for ${pubkey.substring(0, 8)}...`, error);
+
+      // If user not found, try to discover and import them
+      if (error instanceof Error && (error.message.includes('User not found') || error.message.includes('404'))) {
+        console.log(`User ${pubkey.substring(0, 8)}... not found locally, attempting discovery...`);
+
+        try {
+          // Provide default discovery options if not provided
+          const discoveryOptionsWithDefaults = {
+            nickname: discoveryOptions?.nickname || `user_${pubkey.substring(0, 8)}`,
+            siteHost: discoveryOptions?.siteHost,
+            avatar: discoveryOptions?.avatar,
+          };
+
+          const discoveredUser = await discoverUser(pubkey, discoveryOptionsWithDefaults);
+          console.log(`User discovered with status:`, discoveredUser.status);
+
+          const entry: CacheEntry = {
+            data: discoveredUser,
+            timestamp: Date.now(),
+          };
+
+          setCache(prev => new Map(prev).set(pubkey, entry));
+          fetchingRef.current.delete(pubkey);
+
+          return discoveredUser;
+        } catch (discoveryError) {
+          console.error(`Failed to discover user ${pubkey.substring(0, 8)}...:`, discoveryError);
+          fetchingRef.current.delete(pubkey);
+          return null;
+        }
+      }
+
       fetchingRef.current.delete(pubkey);
       return null;
     }

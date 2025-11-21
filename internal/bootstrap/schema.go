@@ -78,11 +78,18 @@ func EnsureCollections(app core.App) error {
 		channelCollection.Fields.Add(
 			&core.TextField{Name: "name", Required: true},
 			&core.TextField{Name: "description"},
+			&core.SelectField{
+				Name:      "type",
+				Values:    []string{"public", "dm"},
+				MaxSelect: 1,
+				Required:  true,
+			},
 			&core.BoolField{Name: "persist_messages"},     // Whether to persist messages to DB
 			&core.BoolField{Name: "active"},               // Whether channel is active
 			&core.NumberField{Name: "message_count"},      // Total messages sent
 			&core.NumberField{Name: "max_age_days"},       // Max age for non-persistent channels (days)
 			&core.NumberField{Name: "max_msgs"},           // Max messages for non-persistent channels
+			&core.NumberField{Name: "max_members"},        // Maximum members (2 for DM)
 			&core.BoolField{Name: "allow_guest_messages"}, // Whether guests can send messages
 			&core.BoolField{Name: "allow_guest_uploads"},  // Whether guests can upload files
 			&core.BoolField{Name: "is_private"},           // Whether channel is private (not listed for guests/non-members)
@@ -90,9 +97,12 @@ func EnsureCollections(app core.App) error {
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
 
-		// Add unique index for channel name
+		// Add indexes for better query performance
 		channelCollection.Indexes = []string{
 			"CREATE UNIQUE INDEX idx_channels_name ON channels (name)",
+			"CREATE INDEX idx_channels_type ON channels (type)",
+			"CREATE INDEX idx_channels_is_private ON channels (is_private)",
+			"CREATE INDEX idx_channels_updated ON channels (updated)",
 		}
 
 		if err := app.Save(channelCollection); err != nil {
@@ -102,12 +112,25 @@ func EnsureCollections(app core.App) error {
 	} else {
 		// Update existing collection to add new fields if missing
 		needsUpdate := false
+		if channelCollection.Fields.GetByName("type") == nil {
+			channelCollection.Fields.Add(&core.SelectField{
+				Name:      "type",
+				Values:    []string{"public", "dm"},
+				MaxSelect: 1,
+				Required:  true,
+			})
+			needsUpdate = true
+		}
 		if channelCollection.Fields.GetByName("max_age_days") == nil {
 			channelCollection.Fields.Add(&core.NumberField{Name: "max_age_days"})
 			needsUpdate = true
 		}
 		if channelCollection.Fields.GetByName("max_msgs") == nil {
 			channelCollection.Fields.Add(&core.NumberField{Name: "max_msgs"})
+			needsUpdate = true
+		}
+		if channelCollection.Fields.GetByName("max_members") == nil {
+			channelCollection.Fields.Add(&core.NumberField{Name: "max_members"})
 			needsUpdate = true
 		}
 		if channelCollection.Fields.GetByName("allow_guest_messages") == nil {
@@ -122,11 +145,66 @@ func EnsureCollections(app core.App) error {
 			channelCollection.Fields.Add(&core.BoolField{Name: "is_private"})
 			needsUpdate = true
 		}
+
+		// Update indexes if needed
+		indexChanged := false
+		newIndexes := []string{}
+		hasTypeIndex := false
+		hasPrivateIndex := false
+		hasUpdatedIndex := false
+
+		for _, idx := range channelCollection.Indexes {
+			newIndexes = append(newIndexes, idx)
+			if strings.Contains(idx, "idx_channels_type") {
+				hasTypeIndex = true
+			}
+			if strings.Contains(idx, "idx_channels_is_private") {
+				hasPrivateIndex = true
+			}
+			if strings.Contains(idx, "idx_channels_updated") {
+				hasUpdatedIndex = true
+			}
+		}
+
+		if !hasTypeIndex {
+			newIndexes = append(newIndexes, "CREATE INDEX idx_channels_type ON channels (type)")
+			indexChanged = true
+		}
+		if !hasPrivateIndex {
+			newIndexes = append(newIndexes, "CREATE INDEX idx_channels_is_private ON channels (is_private)")
+			indexChanged = true
+		}
+		if !hasUpdatedIndex {
+			newIndexes = append(newIndexes, "CREATE INDEX idx_channels_updated ON channels (updated)")
+			indexChanged = true
+		}
+
+		if indexChanged {
+			channelCollection.Indexes = newIndexes
+			needsUpdate = true
+		}
+
 		if needsUpdate {
 			if err := app.Save(channelCollection); err != nil {
 				return err
 			}
-			log.Println("Updated collection: channels (added new config fields)")
+			log.Println("Updated collection: channels (added type and other fields)")
+		}
+
+		// Set default values for existing records that don't have type field
+		existingChannels, err := app.FindRecordsByFilter("channels", "", "", 0, 0)
+		if err == nil {
+			for _, channel := range existingChannels {
+				if channel.GetString("type") == "" {
+					channel.Set("type", "public") // Default to public for existing channels
+					if channel.GetInt("max_members") == 0 {
+						channel.Set("max_members", 1000) // Default max members
+					}
+					if err := app.Save(channel); err != nil {
+						log.Printf("Failed to update existing channel %s: %v", channel.Id, err)
+					}
+				}
+			}
 		}
 	}
 
@@ -227,6 +305,7 @@ func EnsureCollections(app core.App) error {
 				MaxSelect: 1,
 				Required:  true,
 			},
+			&core.NumberField{Name: "sort_order"}, // User's custom sort order for this channel
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
@@ -234,12 +313,50 @@ func EnsureCollections(app core.App) error {
 		// Add unique index to prevent duplicate memberships
 		memberCollection.Indexes = []string{
 			"CREATE UNIQUE INDEX idx_channel_members_channel_user ON channel_members (channel, user)",
+			"CREATE INDEX idx_channel_members_user_sort ON channel_members (user, sort_order)",
 		}
 
 		if err := app.Save(memberCollection); err != nil {
 			return err
 		}
 		log.Println("Created collection: channel_members")
+	} else {
+		// Update existing collection to add sort_order field if missing
+		needsUpdate := false
+		if memberCollection.Fields.GetByName("sort_order") == nil {
+			memberCollection.Fields.Add(&core.NumberField{Name: "sort_order"})
+			needsUpdate = true
+		}
+
+		// Check if we need to add the sort index
+		indexChanged := false
+		newIndexes := []string{}
+		hasSortIndex := false
+
+		for _, idx := range memberCollection.Indexes {
+			newIndexes = append(newIndexes, idx)
+			if strings.Contains(idx, "idx_channel_members_user_sort") {
+				hasSortIndex = true
+			}
+		}
+
+		// Add sort index if it doesn't exist
+		if !hasSortIndex {
+			newIndexes = append(newIndexes, "CREATE INDEX idx_channel_members_user_sort ON channel_members (user, sort_order)")
+			indexChanged = true
+		}
+
+		if indexChanged {
+			memberCollection.Indexes = newIndexes
+			needsUpdate = true
+		}
+
+		if needsUpdate {
+			if err := app.Save(memberCollection); err != nil {
+				return err
+			}
+			log.Println("Updated collection: channel_members (added sort_order field and index)")
+		}
 	}
 
 	// 9. channel_invitations (for invitation links)
@@ -701,6 +818,196 @@ func EnsureCollections(app core.App) error {
 		} else {
 			log.Println("Created default nats instance record")
 		}
+	}
+
+	// 14. private_conversations (for DM and group chats)
+	privateConvCollection, err := app.FindCollectionByNameOrId("private_conversations")
+	if err != nil {
+		privateConvCollection = core.NewBaseCollection("private_conversations")
+		privateConvCollection.Fields.Add(
+			&core.TextField{Name: "name", Required: false}, // Group name, null for DM
+			&core.SelectField{
+				Name:      "type",
+				Values:    []string{"dm", "group"},
+				MaxSelect: 1,
+				Required:  true,
+			},
+			&core.TextField{Name: "description", Required: false},
+			&core.TextField{Name: "avatar", Required: false},
+			&core.NumberField{Name: "max_members", Required: true}, // Maximum members
+			&core.NumberField{Name: "member_count"}, // Current member count
+			&core.RelationField{
+				Name:          "created_by",
+				CollectionId:  chatUserCollection.Id,
+				CascadeDelete: false,
+				MaxSelect:     1,
+				Required:      true,
+			},
+			&core.BoolField{Name: "active", Required: true}, // Whether conversation is active
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		// Add indexes for better query performance
+		privateConvCollection.Indexes = []string{
+			"CREATE INDEX idx_private_conversations_type ON private_conversations (type)",
+			"CREATE INDEX idx_private_conversations_created_by ON private_conversations (created_by)",
+			"CREATE INDEX idx_private_conversations_active ON private_conversations (active)",
+			"CREATE INDEX idx_private_conversations_updated ON private_conversations (updated)",
+		}
+
+		if err := app.Save(privateConvCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: private_conversations")
+	}
+
+	// 15. private_conversation_members (for conversation membership)
+	privateConvMemberCollection, err := app.FindCollectionByNameOrId("private_conversation_members")
+	if err != nil {
+		privateConvMemberCollection = core.NewBaseCollection("private_conversation_members")
+		privateConvMemberCollection.Fields.Add(
+			&core.RelationField{
+				Name:          "conversation",
+				CollectionId:  privateConvCollection.Id,
+				CascadeDelete: true,
+				MaxSelect:     1,
+				Required:      true,
+			},
+			&core.RelationField{
+				Name:          "user",
+				CollectionId:  chatUserCollection.Id,
+				CascadeDelete: true,
+				MaxSelect:     1,
+				Required:      true,
+			},
+			&core.SelectField{
+				Name:      "role",
+				Values:    []string{"owner", "admin", "member"},
+				MaxSelect: 1,
+				Required:  true,
+			},
+			&core.TextField{Name: "nickname", Required: false}, // User's nickname in this conversation
+			&core.NumberField{Name: "sort_order"}, // User's custom sort order
+			&core.BoolField{Name: "muted", Required: true}, // Whether notifications are muted
+			&core.AutodateField{Name: "joined_at", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		// Add indexes for better query performance
+		privateConvMemberCollection.Indexes = []string{
+			"CREATE UNIQUE INDEX idx_private_conv_members_conv_user ON private_conversation_members (conversation, user)",
+			"CREATE INDEX idx_private_conv_members_user ON private_conversation_members (user)",
+			"CREATE INDEX idx_private_conv_members_role ON private_conversation_members (role)",
+		}
+
+		if err := app.Save(privateConvMemberCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: private_conversation_members")
+	}
+
+	// 16. private_messages (for DM and group chat messages)
+	privateMsgCollection, err := app.FindCollectionByNameOrId("private_messages")
+	if err != nil {
+		privateMsgCollection = core.NewBaseCollection("private_messages")
+		privateMsgCollection.Fields.Add(
+			&core.TextField{Name: "conversation_id", Required: true},
+			&core.TextField{Name: "message_id", Required: true}, // Unique message ID
+			&core.RelationField{
+				Name:          "sender",
+				CollectionId:  chatUserCollection.Id,
+				CascadeDelete: true,
+				MaxSelect:     1,
+				Required:      true,
+			},
+			&core.TextField{Name: "content", Required: true},
+			&core.SelectField{
+				Name:      "message_type",
+				Values:    []string{"text", "image", "file", "system"},
+				MaxSelect: 1,
+				Required:  true,
+			},
+			&core.JSONField{Name: "attachments", MaxSize: 2048}, // Array of attachment metadata
+			&core.DateField{Name: "timestamp", Required: true},
+			&core.TextField{Name: "reply_to", Required: false}, // Reply to message ID
+			&core.BoolField{Name: "edited", Required: true}, // Whether message is edited
+			&core.DateField{Name: "edited_at", Required: false},
+			&core.TextField{Name: "pubkey", Required: false}, // Message signer's public key
+			&core.TextField{Name: "signature", Required: false}, // Message signature
+			&core.BoolField{Name: "deleted", Required: true}, // Soft delete flag
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		// Add indexes for better query performance
+		privateMsgCollection.Indexes = []string{
+			"CREATE UNIQUE INDEX idx_private_messages_message_id ON private_messages (message_id)",
+			"CREATE INDEX idx_private_messages_conversation ON private_messages (conversation_id)",
+			"CREATE INDEX idx_private_messages_sender ON private_messages (sender)",
+			"CREATE INDEX idx_private_messages_timestamp ON private_messages (timestamp)",
+			"CREATE INDEX idx_private_messages_deleted ON private_messages (deleted)",
+		}
+
+		if err := app.Save(privateMsgCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: private_messages")
+	}
+
+	// 17. conversation_invitations (for conversation invites)
+	conversationInviteCollection, err := app.FindCollectionByNameOrId("conversation_invitations")
+	if err != nil {
+		conversationInviteCollection = core.NewBaseCollection("conversation_invitations")
+		conversationInviteCollection.Fields.Add(
+			&core.RelationField{
+				Name:          "conversation",
+				CollectionId:  privateConvCollection.Id,
+				CascadeDelete: true,
+				MaxSelect:     1,
+				Required:      true,
+			},
+			&core.TextField{Name: "invite_code", Required: true}, // Unique invite code
+			&core.RelationField{
+				Name:          "invited_by",
+				CollectionId:  chatUserCollection.Id,
+				CascadeDelete: false,
+				MaxSelect:     1,
+				Required:      true,
+			},
+			&core.RelationField{
+				Name:          "target_user",
+				CollectionId:  chatUserCollection.Id,
+				CascadeDelete: false,
+				MaxSelect:     1,
+				Required:      false, // Can be null for public invites
+			},
+			&core.NumberField{Name: "uses", Required: true}, // Number of times used
+			&core.NumberField{Name: "max_uses", Required: true}, // Max allowed uses (0 = unlimited)
+			&core.DateField{Name: "expires_at", Required: false}, // Expiration date (optional)
+			&core.SelectField{
+				Name:      "status",
+				Values:    []string{"pending", "accepted", "expired", "revoked"},
+				MaxSelect: 1,
+				Required:  true,
+			},
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		// Add indexes for better query performance
+		conversationInviteCollection.Indexes = []string{
+			"CREATE UNIQUE INDEX idx_conv_invitations_code ON conversation_invitations (invite_code)",
+			"CREATE INDEX idx_conv_invitations_conversation ON conversation_invitations (conversation)",
+			"CREATE INDEX idx_conv_invitations_target_user ON conversation_invitations (target_user)",
+			"CREATE INDEX idx_conv_invitations_status ON conversation_invitations (status)",
+			"CREATE INDEX idx_conv_invitations_expires ON conversation_invitations (expires_at)",
+		}
+
+		if err := app.Save(conversationInviteCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: conversation_invitations")
 	}
 
 	// Create default admin user if not present

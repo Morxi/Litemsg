@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/morxi/NiteChat/internal/api/dto"
+	"github.com/morxi/NiteChat/internal/auth"
 	"github.com/morxi/NiteChat/internal/notifications"
 	"github.com/pocketbase/pocketbase/core"
 )
@@ -46,6 +47,10 @@ func RegisterNotificationRoutes(se *core.ServeEvent, notifManager *notifications
 // @Failure 500 {object} dto.ErrorResponse
 // @Router /api/push/subscriptions [post]
 func GetSubscriptions(e *core.RequestEvent) error {
+	if err := auth.VerifySignature(e.App)(e); err != nil {
+		return err
+	}
+
 	data := struct {
 		Endpoint string `json:"endpoint"`
 	}{}
@@ -57,15 +62,32 @@ func GetSubscriptions(e *core.RequestEvent) error {
 		return e.BadRequestError("Endpoint is required", nil)
 	}
 
+	authUser, err := auth.GetAuthenticatedUser(e)
+	if err != nil {
+		return e.UnauthorizedError("Authentication required", err)
+	}
+
 	subRecord, err := e.App.FindFirstRecordByFilter("push_subscriptions", "endpoint = {:endpoint}", map[string]interface{}{
 		"endpoint": data.Endpoint,
 	})
 
 	var channels []string
-	if err == nil {
-		channels = subRecord.GetStringSlice("channels")
-	} else {
+	if err != nil {
 		channels = []string{}
+	} else {
+		owner := subRecord.GetString("user")
+		if owner != "" && owner != authUser.Id {
+			return e.JSON(http.StatusOK, map[string]interface{}{"channels": []string{}})
+		}
+
+		if owner == "" {
+			subRecord.Set("user", authUser.Id)
+			if saveErr := e.App.Save(subRecord); saveErr != nil {
+				return e.InternalServerError("Failed to update subscription owner", saveErr)
+			}
+		}
+
+		channels = subRecord.GetStringSlice("channels")
 	}
 
 	return e.JSON(http.StatusOK, map[string]interface{}{"channels": channels})
@@ -83,6 +105,10 @@ func GetSubscriptions(e *core.RequestEvent) error {
 // @Failure 500 {object} dto.ErrorResponse
 // @Router /api/push/subscribe [post]
 func Subscribe(e *core.RequestEvent) error {
+	if err := auth.VerifySignature(e.App)(e); err != nil {
+		return err
+	}
+
 	data := dto.SubscriptionRequest{}
 	if err := e.BindBody(&data); err != nil {
 		return e.BadRequestError("Invalid request body", err)
@@ -90,6 +116,11 @@ func Subscribe(e *core.RequestEvent) error {
 
 	if data.Endpoint == "" || data.Keys.P256dh == "" || data.Keys.Auth == "" || data.Channel == "" {
 		return e.BadRequestError("Missing required fields", nil)
+	}
+
+	authUser, err := auth.GetAuthenticatedUser(e)
+	if err != nil {
+		return e.UnauthorizedError("Authentication required", err)
 	}
 
 	// Find channel by name or ID
@@ -108,6 +139,7 @@ func Subscribe(e *core.RequestEvent) error {
 		"endpoint": data.Endpoint,
 	})
 
+	var channels []string
 	if err != nil {
 		// Create new subscription
 		collection, err := e.App.FindCollectionByNameOrId("push_subscriptions")
@@ -117,28 +149,30 @@ func Subscribe(e *core.RequestEvent) error {
 
 		subRecord = core.NewRecord(collection)
 		subRecord.Set("endpoint", data.Endpoint)
-		subRecord.Set("p256dh", data.Keys.P256dh)
-		subRecord.Set("auth", data.Keys.Auth)
-		subRecord.Set("channels", []string{channelRecord.Id})
+		channels = []string{}
 	} else {
-		// Update existing subscription
-		channels := subRecord.GetStringSlice("channels")
-		// Add channel if not present
-		found := false
-		for _, ch := range channels {
-			if ch == channelRecord.Id {
-				found = true
-				break
-			}
+		channels = subRecord.GetStringSlice("channels")
+		if owner := subRecord.GetString("user"); owner != "" && owner != authUser.Id {
+			channels = []string{}
 		}
-		if !found {
-			channels = append(channels, channelRecord.Id)
-			subRecord.Set("channels", channels)
-		}
-		// Update keys just in case they changed (though endpoint usually changes with keys)
-		subRecord.Set("p256dh", data.Keys.P256dh)
-		subRecord.Set("auth", data.Keys.Auth)
 	}
+
+	// Append the requested channel if missing
+	found := false
+	for _, ch := range channels {
+		if ch == channelRecord.Id {
+			found = true
+			break
+		}
+	}
+	if !found {
+		channels = append(channels, channelRecord.Id)
+	}
+
+	subRecord.Set("channels", channels)
+	subRecord.Set("p256dh", data.Keys.P256dh)
+	subRecord.Set("auth", data.Keys.Auth)
+	subRecord.Set("user", authUser.Id)
 
 	if err := e.App.Save(subRecord); err != nil {
 		return e.InternalServerError("Failed to save subscription", err)
@@ -159,6 +193,10 @@ func Subscribe(e *core.RequestEvent) error {
 // @Failure 500 {object} dto.ErrorResponse
 // @Router /api/push/unsubscribe [post]
 func Unsubscribe(e *core.RequestEvent) error {
+	if err := auth.VerifySignature(e.App)(e); err != nil {
+		return err
+	}
+
 	data := dto.UnsubscribeRequest{}
 	if err := e.BindBody(&data); err != nil {
 		return e.BadRequestError("Invalid request body", err)
@@ -168,12 +206,25 @@ func Unsubscribe(e *core.RequestEvent) error {
 		return e.BadRequestError("Endpoint is required", nil)
 	}
 
+	authUser, err := auth.GetAuthenticatedUser(e)
+	if err != nil {
+		return e.UnauthorizedError("Authentication required", err)
+	}
+
 	subRecord, err := e.App.FindFirstRecordByFilter("push_subscriptions", "endpoint = {:endpoint}", map[string]interface{}{
 		"endpoint": data.Endpoint,
 	})
 	if err != nil {
 		// Already unsubscribed or not found
 		return e.JSON(http.StatusOK, map[string]string{"status": "unsubscribed"})
+	}
+
+	if owner := subRecord.GetString("user"); owner != "" && owner != authUser.Id {
+		return e.ForbiddenError("Subscription belongs to another user", nil)
+	}
+
+	if owner := subRecord.GetString("user"); owner == "" {
+		subRecord.Set("user", authUser.Id)
 	}
 
 	if data.Channel != "" {

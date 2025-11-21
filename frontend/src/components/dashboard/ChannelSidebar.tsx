@@ -1,6 +1,6 @@
 import { ChannelMemberDialog } from "@/components/ChannelMemberDialog";
 import BotManagementDialog from "@/components/dashboard/BotManagementDialog";
-import ChannelList from "@/components/dashboard/ChannelList";
+import SmartChannelList from "@/components/dashboard/SmartChannelList";
 import CreateChannelDialog from "@/components/dashboard/CreateChannelDialog";
 import DeleteChannelDialog from "@/components/dashboard/DeleteChannelDialog";
 import EditChannelDialog from "@/components/dashboard/EditChannelDialog";
@@ -8,6 +8,7 @@ import EditMessageDialog from "@/components/dashboard/EditMessageDialog";
 import SidebarFooter from "@/components/dashboard/SidebarFooter";
 import { Button } from "@/components/ui/button";
 import type { Channel } from "@/hooks/useNatsClient";
+import type { UserChannel } from "@/lib/api";
 import { X } from "lucide-react";
 import type { BotConfig } from "@/components/dashboard/types";
 import type { ComponentProps, MouseEvent } from "react";
@@ -76,6 +77,12 @@ interface ChannelSidebarProps {
     unreadCounts: Map<string, number>;
     isSubscribedTo: (channelId: string) => boolean;
     sidebarFooterProps: ComponentProps<typeof SidebarFooter>;
+
+    // User channel sorting props
+    enableUserSorting: boolean;
+    userChannels: UserChannel[];
+    isLoadingUserChannels: boolean;
+    onChannelsReorder: (channels: UserChannel[]) => void;
 }
 
 export default function ChannelSidebar({
@@ -141,7 +148,11 @@ export default function ChannelSidebar({
     onContextMenu,
     unreadCounts,
     isSubscribedTo,
-    sidebarFooterProps
+    sidebarFooterProps,
+    enableUserSorting,
+    userChannels,
+    isLoadingUserChannels,
+    onChannelsReorder = () => {}
 }: ChannelSidebarProps) {
     return (
         <div
@@ -244,7 +255,7 @@ export default function ChannelSidebar({
                 />
             </div>
 
-            <ChannelList
+            <SmartChannelList
                 channels={channels}
                 selectedChannel={selectedChannel}
                 onSelectChannel={onSelectChannel}
@@ -252,6 +263,10 @@ export default function ChannelSidebar({
                 onMobileMenuClose={onCloseMobileMenu}
                 unreadCounts={unreadCounts}
                 isSubscribedTo={isSubscribedTo}
+                enableUserSorting={enableUserSorting}
+                userChannels={userChannels}
+                isLoadingUserChannels={isLoadingUserChannels}
+                onChannelsReorder={onChannelsReorder}
             />
 
             <SidebarFooter {...sidebarFooterProps} />

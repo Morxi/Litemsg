@@ -129,6 +129,87 @@ func Register(e *core.RequestEvent) error {
 	})
 }
 
+// RegisterExistingUser registers the caller using their current pubkey/signature (no key generation).
+// This is used when a user imports keys on a new Homeland server.
+func RegisterExistingUser(e *core.RequestEvent) error {
+	// Verify the signature first (this also normalizes the body for binding)
+	pubkeyHex, err := VerifyRequestSignatureOnly(e.Request)
+	if err != nil {
+		return err
+	}
+
+	var req RegisterRequest
+	if err := e.BindBody(&req); err != nil {
+		return e.BadRequestError("Invalid request body", err)
+	}
+
+	if req.Nickname == "" {
+		return e.BadRequestError("Nickname is required", nil)
+	}
+
+	// Check if the user already exists
+	users, err := e.App.FindRecordsByFilter(
+		"chat_users",
+		"pubkey = {:pubkey}",
+		"",
+		1,
+		0,
+		map[string]interface{}{"pubkey": pubkeyHex},
+	)
+	if err != nil {
+		return e.InternalServerError("Failed to query existing users", err)
+	}
+
+	if len(users) > 0 {
+		user := users[0]
+		return e.JSON(http.StatusOK, map[string]interface{}{
+			"user_id":            user.Id,
+			"nickname":           user.GetString("nickname"),
+			"federated_nickname": user.GetString("nickname") + "@" + user.GetString("site_host"),
+			"site_host":          user.GetString("site_host"),
+			"public_key":         user.GetString("pubkey"),
+			"is_admin":           user.GetBool("is_admin"),
+			"was_created":        false,
+		})
+	}
+
+	siteName := GetCurrentUserSite(e.App)
+
+	collection, err := e.App.FindCollectionByNameOrId("chat_users")
+	if err != nil {
+		return e.InternalServerError("Failed to find chat_users collection", err)
+	}
+
+	record := core.NewRecord(collection)
+	record.Set("nickname", req.Nickname)
+	record.Set("pubkey", pubkeyHex)
+	record.Set("site_host", siteName)
+	record.Set("is_admin", false)
+
+	if err := e.App.Save(record); err != nil {
+		return e.InternalServerError("Failed to create user", err)
+	}
+
+	if err := GrantDefaultChannelPermissions(e.App, pubkeyHex, siteName); err != nil {
+		log.Printf("[Auth] Warning: Failed to grant default channel permissions for existing key: %v", err)
+	}
+
+	federatedNickname := fmt.Sprintf("%s@%s", req.Nickname, siteName)
+
+	log.Printf("[Auth] Existing key registered on homeland: %s (site: %s, pubkey: %s)",
+		req.Nickname, siteName, pubkeyHex[:16]+"...")
+
+	return e.JSON(http.StatusOK, map[string]interface{}{
+		"user_id":            record.Id,
+		"nickname":           req.Nickname,
+		"federated_nickname": federatedNickname,
+		"site_host":          siteName,
+		"public_key":         pubkeyHex,
+		"is_admin":           false,
+		"was_created":        true,
+	})
+}
+
 // GetUserInfo returns information about the authenticated user
 func GetUserInfo(e *core.RequestEvent) error {
 	authUser := e.Get("authUser")
@@ -148,14 +229,14 @@ func GetUserInfo(e *core.RequestEvent) error {
 	}
 
 	return e.JSON(http.StatusOK, map[string]interface{}{
-		"id":                user.Id,
-		"nickname":          user.GetString("nickname"),
+		"id":                 user.Id,
+		"nickname":           user.GetString("nickname"),
 		"federated_nickname": federatedNickname,
-		"site_host":         siteHost,
-		"pubkey":            user.GetString("pubkey"),
-		"is_admin":          user.GetBool("is_admin"),
-		"avatar":            user.GetString("avatar"),
-		"created":           user.GetDateTime("created").Time(),
+		"site_host":          siteHost,
+		"pubkey":             user.GetString("pubkey"),
+		"is_admin":           user.GetBool("is_admin"),
+		"avatar":             user.GetString("avatar"),
+		"created":            user.GetDateTime("created").Time(),
 	})
 }
 

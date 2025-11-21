@@ -15,7 +15,9 @@ func RegisterMessageRoutes(se *core.ServeEvent, natsManager *nats.Manager) {
 	se.Router.GET("/api/channels/{channel}/messages/persisted", GetPersistedChannelMessages)
 
 	// Get messages from JetStream
-	se.Router.GET("/api/channels/{channel}/messages", GetChannelMessages)
+	se.Router.GET("/api/channels/{channel}/messages", func(e *core.RequestEvent) error {
+		return GetChannelMessages(e, natsManager)
+	})
 
 	// Send a new message
 	se.Router.POST("/api/messages", func(e *core.RequestEvent) error {
@@ -74,28 +76,38 @@ func GetPersistedChannelMessages(e *core.RequestEvent) error {
 // @Accept json
 // @Produce json
 // @Param channel path string true "Channel name or ID"
+// @Param limit query int false "Limit number of messages returned" example(50)
 // @Success 200 {array} nats.Message "Array of messages from JetStream"
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 403 {object} dto.ErrorResponse
-// @Failure 404 {object} dto.ErrorResponse
+// @Failure 500 {object} dto.ErrorResponse
 // @Router /api/channels/{channel}/messages [get]
-func GetChannelMessages(e *core.RequestEvent) error {
+func GetChannelMessages(e *core.RequestEvent, natsManager *nats.Manager) error {
 	channel := e.Request.PathValue("channel")
 	if channel == "" {
 		return e.BadRequestError("Channel is required", nil)
 	}
 
-	// Find the channel record
+	// Find the channel record in database
 	channelRecords, err := e.App.FindRecordsByFilter("channels", "name = {:name}", "", 1, 0, map[string]interface{}{"name": channel})
-	if err != nil || len(channelRecords) == 0 {
-		return e.NotFoundError("Channel not found", err)
+	var channelRecord *core.Record
+	var isPrivate bool
+	var channelExistsInDB bool
+
+	if err == nil && len(channelRecords) > 0 {
+		channelRecord = channelRecords[0]
+		isPrivate = channelRecord.GetBool("is_private")
+		channelExistsInDB = true
+	} else {
+		// Channel not found in database, it might exist only in JetStream
+		// Treat as public channel for safety (guests can read)
+		log.Printf("[Messages] Channel %s not found in database, checking JetStream", channel)
+		isPrivate = false
+		channelExistsInDB = false
 	}
 
-	channelRecord := channelRecords[0]
-	isPrivate := channelRecord.GetBool("is_private")
-
 	// Permission check for private channels
-	if isPrivate {
+	if isPrivate && channelExistsInDB {
 		// Try to verify authentication
 		userRecord, authErr := auth.VerifyRequest(e.App, e.Request)
 
@@ -130,18 +142,33 @@ func GetChannelMessages(e *core.RequestEvent) error {
 			}
 		}
 	}
-	// For public channels, no authentication required - guests can read messages
+	// For public channels or channels not in DB, no authentication required - guests can read messages
 
-	// var limit int
-	// if rawLimit := e.Request.URL.Query().Get("limit"); rawLimit != "" {
-	// 	if parsed, err := strconv.Atoi(rawLimit); err == nil {
-	// 		limit = parsed
-	// 	}
-	// }
+	// Parse limit parameter
+	limit := parseLimit(e.Request.URL.Query().Get("limit"), 50)
 
-	// For JetStream messages, we need to initialize natsManager properly in main
-	// This is a placeholder - need to pass natsManager to this function
-	// messages, err := natsManager.FetchHistory(channel, limit)
+	// Fetch messages from JetStream
+	if natsManager != nil {
+		messages, err := natsManager.FetchHistory(channel, limit)
+		if err != nil {
+			log.Printf("[Messages] Failed to fetch JetStream history for channel %s: %v", channel, err)
+			// If JetStream fails and channel doesn't exist in DB, return empty array
+			if !channelExistsInDB {
+				return e.JSON(http.StatusOK, []nats.Message{})
+			}
+			return e.InternalServerError("Failed to fetch messages", err)
+		}
+
+		// Log if we found messages for a channel not in the database
+		if !channelExistsInDB && len(messages) > 0 {
+			log.Printf("[Messages] Found %d messages in JetStream for channel %s (not in DB)", len(messages), channel)
+		}
+
+		return e.JSON(http.StatusOK, messages)
+	}
+
+	// Fallback: return empty array if NATS manager is not available
+	log.Printf("[Messages] NATS manager not available for channel %s", channel)
 	return e.JSON(http.StatusOK, []nats.Message{})
 }
 

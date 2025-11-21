@@ -57,6 +57,8 @@ export default function MessageList({
                     const msgPubkey = message.pubkey;
                     const userMeta = msgPubkey ? userMetadataMap.get(msgPubkey) : null;
                     const isUserAdmin = userMeta?.is_admin || false;
+                    const isUserDeleted = msgPubkey && userMeta?.id === null;
+                    const displayName = isUserDeleted ? "[removed account]" : message.nickname;
                     const attachmentPayload = parseAttachmentPayload(message.content);
                     const attachments = collectAttachments(attachmentPayload);
                     const hasAttachmentCards = attachmentPayload?.type === "attachment" && attachments.length > 0;
@@ -67,8 +69,8 @@ export default function MessageList({
                             className="flex items-start gap-3 group"
                             onContextMenu={(e) => onMessageContextMenu(e, message)}
                         >
-                            <UserAvatar name={message.nickname} src={userMeta?.avatar ?? null}>
-                                {msgPubkey && (
+                            <UserAvatar name={displayName} src={userMeta?.avatar ?? null}>
+                                {msgPubkey && !isUserDeleted && (
                                     <div className="absolute -bottom-1 -right-1 bg-background rounded-full p-0.5">
                                         <CheckCircle2 className="h-3 w-3 text-green-500 fill-green-500/20" />
                                     </div>
@@ -77,8 +79,8 @@ export default function MessageList({
                             <div className="flex-1 min-w-0">
                                 <div className="flex items-baseline gap-2 mb-1 relative">
                                     <span className="text-foreground font-semibold text-sm flex items-center gap-1">
-                                        {message.nickname}
-                                        <UserBadge isAdmin={isUserAdmin} isVerified={!!msgPubkey} verifiedVariant="shield" />
+                                        {displayName}
+                                        {!isUserDeleted && <UserBadge isAdmin={isUserAdmin} isVerified={!!msgPubkey} verifiedVariant="shield" />}
                                     </span>
 
                                     <span className="text-muted-foreground text-xs group-hover:hidden">

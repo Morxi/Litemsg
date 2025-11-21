@@ -17,10 +17,22 @@ export interface Channel {
     name: string;
     description: string;
     createdAt: string;
+    created: string;
+    updated: string;
     persist_messages: boolean;
     allow_guest_messages: boolean;
     allow_guest_uploads: boolean;
     is_private: boolean;
+    type: 'public' | 'dm';
+    max_members: number;
+    role?: 'owner' | 'admin' | 'member'; // User's role in this channel (if member)
+    sort_order: number; // User's custom sort order
+    message_count: number;
+    target_user?: { // For DM channels only
+        id: string;
+        nickname: string;
+        avatar?: string;
+    };
 }
 
 const HISTORY_LIMIT = 50;
@@ -158,10 +170,17 @@ export const useNatsClient = () => {
             const response = await fetch('/api/channels');
             if (response.ok) {
                 const data = await response.json();
-                setChannels(data);
+                // Backend returns categorized channels, we need to flatten them
+                const allChannels = [
+                    ...(data.public_channels || []),
+                    ...(data.private_channels || []),
+                    ...(data.dm_channels || [])
+                ];
+                setChannels(allChannels);
             }
         } catch (err) {
             console.error('Failed to fetch channels:', err);
+            setChannels([]); // Set to empty array on error to prevent map errors
         }
     };
 

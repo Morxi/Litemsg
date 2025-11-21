@@ -1,5 +1,5 @@
-import { getMe, updateAvatar as updateAvatarApi } from "@/lib/api";
-import { clearKeys, getPublicKey, hasKeys } from "@/lib/crypto";
+import { getMe, registerHomeland, updateAvatar as updateAvatarApi } from "@/lib/api";
+import { clearKeys, getPrivateKey, getPublicKey, hasKeys, saveKeys } from "@/lib/crypto";
 import type { ReactNode } from "react";
 import { createContext, useEffect, useState } from "react";
 
@@ -54,6 +54,45 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
         // If API call fails with auth error, clear keys and logout
         // For other errors (network, server), keep keys but don't authenticate
         const errorMessage = error instanceof Error ? error.message : String(error);
+        const normalizedError = errorMessage.toLowerCase();
+
+        // Attempt to auto-register this pubkey on the current server if the user record is missing
+        if (normalizedError.includes("user not found")) {
+          const pubkeyValue = getPublicKey();
+          const privateKeyValue = getPrivateKey();
+          const storedNickname = localStorage.getItem("chat_nickname")?.trim();
+          const fallbackNickname = storedNickname && storedNickname.length > 0
+            ? storedNickname
+            : (pubkeyValue ? `user-${pubkeyValue.substring(0, 8)}` : null);
+
+          if (pubkeyValue && privateKeyValue && fallbackNickname) {
+            try {
+              await registerHomeland(fallbackNickname);
+              const userInfo = await getMe();
+
+              // Persist refreshed metadata for exports and future sessions
+              saveKeys(pubkeyValue, privateKeyValue, {
+                nickname: userInfo.nickname,
+                userId: userInfo.id,
+                isAdmin: userInfo.is_admin ?? false,
+                avatar: userInfo.avatar ?? null,
+                siteHost: userInfo.site_host,
+              });
+
+              setIsAuthenticated(true);
+              setIsGuest(false);
+              setNickname(userInfo.nickname);
+              setPublicKey(pubkeyValue);
+              setUserId(userInfo.id);
+              setIsAdmin(userInfo.is_admin || false);
+              setAvatar(userInfo.avatar || null);
+              setHasLocalKeys(true);
+              return;
+            } catch (registerError) {
+              console.error("Automatic homeland registration failed:", registerError);
+            }
+          }
+        }
 
         if (errorMessage.includes("401") || errorMessage.includes("Not authenticated") || errorMessage.includes("User not found")) {
           clearKeys();
@@ -161,4 +200,3 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
 }
 
 export { CryptoAuthContext }
-

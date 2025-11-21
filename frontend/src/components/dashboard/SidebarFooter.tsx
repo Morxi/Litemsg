@@ -1,18 +1,17 @@
+import RegisterDialog from "@/components/RegisterDialog";
+import { UserAvatar } from "@/components/UserAvatar";
+import { UserBadge } from "@/components/UserBadge";
+import AvatarSettingsDialog from "@/components/dashboard/AvatarSettingsDialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
-import { UserBadge } from "@/components/UserBadge";
-import { ThemeCustomizer } from "@/components/theme-customizer";
-import { AlertTriangle, Copy, Download, Key, LogOut, MessageSquare, Settings, User } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
-import { Link } from "react-router-dom";
-import type { Location } from "react-router-dom";
-import { cn } from "@/lib/utils";
 import type { Channel } from "@/hooks/useNatsClient";
-import RegisterDialog from "@/components/RegisterDialog";
+import { cn } from "@/lib/utils";
+import type { LucideIcon } from "lucide-react";
+import { AlertTriangle, Copy, Download, Key, LogOut, MessageSquare, Settings, User } from "lucide-react";
 import { useState } from "react";
-import { UserAvatar } from "@/components/UserAvatar";
-import AvatarSettingsDialog from "@/components/dashboard/AvatarSettingsDialog";
+import type { Location } from "react-router-dom";
+import { Link } from "react-router-dom";
 
 interface SidebarFooterProps {
     isSettingsOpen: boolean;
@@ -220,7 +219,7 @@ export default function SidebarFooter({
                                 </div>
                             )}
 
-                            <ThemeCustomizer>
+                            {/* <ThemeCustomizer>
                                 <Button
                                     variant="outline"
                                     className="w-full justify-start gap-2"
@@ -231,7 +230,7 @@ export default function SidebarFooter({
                                     <Settings className="h-4 w-4" />
                                     Theme Settings
                                 </Button>
-                            </ThemeCustomizer>
+                            </ThemeCustomizer> */}
 
                             {(isAuthenticated || hasLocalKeys) && (
                                 <Button

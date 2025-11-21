@@ -33,6 +33,9 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 	// Register message routes
 	routes.RegisterMessageRoutes(se, natsManager)
 
+	// Register conversation message routes
+	routes.RegisterConversationMessageRoutes(se)
+
 	// Register bot management routes
 	routes.RegisterBotRoutes(se, natsManager)
 
@@ -47,6 +50,9 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 
 	// Register User Permission routes
 	routes.RegisterUserPermissionRoutes(se)
+
+	// Register User Channel routes
+	routes.RegisterUserChannelRoutes(se)
 
 	// Register file upload hook
 	registerFileUploadHook(se, natsManager)

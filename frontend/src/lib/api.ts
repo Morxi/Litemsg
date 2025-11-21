@@ -161,12 +161,30 @@ export interface RegisterResponse {
   is_admin?: boolean;
 }
 
+export interface HomelandRegisterResponse {
+  user_id: string;
+  nickname: string;
+  federated_nickname: string;
+  site_host: string;
+  public_key: string;
+  is_admin?: boolean;
+  was_created: boolean;
+}
+
 export async function register(nickname: string): Promise<RegisterResponse> {
   return apiRequest<RegisterResponse>({
     method: 'POST',
     path: '/auth/register',
     body: { nickname },
     requiresAuth: false,
+  });
+}
+
+export async function registerHomeland(nickname: string): Promise<HomelandRegisterResponse> {
+  return apiRequest<HomelandRegisterResponse>({
+    method: 'POST',
+    path: '/auth/register/homeland',
+    body: { nickname },
   });
 }
 
@@ -195,6 +213,20 @@ export async function getUserByPubkey(pubkey: string): Promise<UserProfile> {
   });
 }
 
+// Discover user info by public key with automatic import/registration
+export async function discoverUser(pubkey: string, options?: {
+  nickname?: string;
+  siteHost?: string;
+  avatar?: string;
+}): Promise<UserProfile & { status: string }> {
+  return apiRequest<UserProfile & { status: string }>({
+    method: 'POST',
+    path: `/users/${pubkey}/discover`,
+    body: options || {},
+    requiresAuth: false,
+  });
+}
+
 export async function updateNickname(nickname: string): Promise<AuthUser> {
   return apiRequest<AuthUser>({
     method: 'PATCH',
@@ -211,12 +243,33 @@ export async function updateAvatar(avatarUrl: string | null): Promise<UpdateAvat
   });
 }
 
+// Channels API Types
+export interface CreateDMPayload {
+  user_id: string;
+}
+
+export interface ChannelsResponse {
+  public_channels: Channel[];
+  private_channels: Channel[];
+  dm_channels: Channel[];
+  user_id: string;
+  user_nickname: string;
+}
+
 // Channels API
-export async function getChannels(): Promise<Channel[]> {
-  return apiRequest<Channel[]>({
+export async function getChannels(): Promise<ChannelsResponse> {
+  return apiRequest<ChannelsResponse>({
     method: 'GET',
     path: '/channels',
     requiresAuth: false,
+  });
+}
+
+export async function createDM(userId: string): Promise<Channel> {
+  return apiRequest<Channel>({
+    method: 'POST',
+    path: '/channels/dm',
+    body: { user_id: userId },
   });
 }
 
@@ -294,44 +347,83 @@ export async function deleteMessage(messageId: string): Promise<ApiSuccessRespon
 }
 
 // File upload API (requires authentication)
+// User Channels API for sort order management
+export interface UserChannel {
+  id: string;
+  name: string;
+  description: string;
+  sort_order: number;
+  role: string;
+  member_id: string;
+  created: string;
+}
+
+export interface UserChannelsResponse {
+  channels: UserChannel[];
+  total: number;
+}
+
+export interface UpdateChannelSortRequest {
+  channels: Array<{
+    id: string;
+    sort_order: number;
+  }>;
+}
+
+export async function getUserChannels(pubkey: string): Promise<UserChannelsResponse> {
+  return apiRequest<UserChannelsResponse>({
+    method: 'GET',
+    path: `/users/${pubkey}/channels`,
+  });
+}
+
+export async function updateChannelSortOrder(pubkey: string, channels: UpdateChannelSortRequest['channels']): Promise<ApiSuccessResponse> {
+  return apiRequest<ApiSuccessResponse>({
+    method: 'PUT',
+    path: `/users/${pubkey}/channels/sort`,
+    body: { channels },
+  });
+}
+
+// File upload API (requires authentication)
 export async function uploadFile(file: File, channelId?: string): Promise<UploadFileResponse> {
   const formData = new FormData();
   formData.append('file', file);
-  
+
   // Include channel ID if provided (for permission checks)
   if (channelId) {
     formData.append('channel_id', channelId);
   }
-  
+
   // Get authentication credentials (optional for guest users)
   const timestamp = Math.floor(Date.now() / 1000).toString(); // Unix timestamp in seconds
   const publicKey = getPublicKey();
   const privateKey = getPrivateKey();
-  
+
   // Prepare headers object
   const headers: Record<string, string> = {};
-  
+
   // If authenticated, add signature headers
   if (publicKey && privateKey) {
     // Sign the request
     // For standard create, the path is /api/collections/chat_attachments/records
     // Method is POST.
     // Body is treated as empty string for multipart signature verification (as agreed in backend).
-    
+
     const method = 'POST';
     const path = '/api/collections/chat_attachments/records';
     const body = ''; // Empty body for multipart/form-data signature
     const message = `${method}|${path}|${body}|${timestamp}`;
-    
+
     // Sign the message
     const signature = await signMessage(message, privateKey);
-    
+
     headers['X-Pubkey'] = publicKey;
     headers['X-Timestamp'] = timestamp;
     headers['X-Signature'] = signature;
   }
   // If not authenticated (guest user), headers remain empty and backend will handle accordingly
-  
+
   try {
     // Use PocketBase SDK to upload
     const record = await pb.collection<PocketBaseAttachmentRecord>('chat_attachments').create(formData, {
@@ -354,4 +446,3 @@ export async function uploadFile(file: File, channelId?: string): Promise<Upload
     throw new Error(`Upload failed: ${message}`);
   }
 }
-

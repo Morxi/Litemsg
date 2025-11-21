@@ -8,11 +8,11 @@ import { useCryptoAuth } from "@/hooks/use-crypto-auth";
 import { useNatsClient, type Channel } from "@/hooks/useNatsClient";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { useUserMetadata } from "@/hooks/useUserMetadata";
-import { createChannel as apiCreateChannel, deleteChannel as apiDeleteChannel, deleteMessage as apiDeleteMessage, editMessage as apiEditMessage, sendMessage as apiSendMessage, updateChannel as apiUpdateChannel, uploadFile as apiUploadFile } from "@/lib/api";
+import { createChannel as apiCreateChannel, deleteChannel as apiDeleteChannel, deleteMessage as apiDeleteMessage, editMessage as apiEditMessage, sendMessage as apiSendMessage, updateChannel as apiUpdateChannel, uploadFile as apiUploadFile, getUserChannels, type UserChannel } from "@/lib/api";
 import { getPrivateKey } from "@/lib/crypto";
 import { signChatMessage } from "@/lib/message";
 import { LayoutDashboard, Server } from "lucide-react";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, useCallback, type RefObject } from "react";
 import { useLocation } from "react-router-dom";
 
 import type { AttachmentMeta, AttachmentPayload, BotConfig, Message } from "@/components/dashboard/types";
@@ -77,6 +77,11 @@ export default function Dashboard() {
     const [lastReadTimestamp, setLastReadTimestamp] = useState<Map<string, string>>(new Map());
     const [userMetadataMap, setUserMetadataMap] = useState<Map<string, { is_admin: boolean; avatar?: string | null; id?: string }>>(new Map());
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+    // User channel sorting state
+    const [userChannels, setUserChannels] = useState<UserChannel[]>([]);
+    const [isLoadingUserChannels, setIsLoadingUserChannels] = useState(false);
+    const [enableUserSorting, setEnableUserSorting] = useState(false);
     const contextMenuRef = useRef<HTMLDivElement>(null);
     const messageContextMenuRef = useRef<HTMLDivElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -84,6 +89,39 @@ export default function Dashboard() {
     // Member Management State
     const [memberDialogOpen, setMemberDialogOpen] = useState(false);
     const [manageMemberChannel, setManageMemberChannel] = useState<Channel | null>(null);
+
+    // Load user channels with custom sort order
+    const loadUserChannels = useCallback(async () => {
+        if (!isAuthenticated || !publicKey) {
+            setUserChannels([]);
+            setEnableUserSorting(false);
+            return;
+        }
+
+        try {
+            setIsLoadingUserChannels(true);
+            const response = await getUserChannels(publicKey);
+
+            setUserChannels(response.channels);
+            setEnableUserSorting(response.channels.length > 0);
+        } catch (error) {
+            console.error("Failed to load user channels:", error);
+            setUserChannels([]);
+            setEnableUserSorting(false);
+        } finally {
+            setIsLoadingUserChannels(false);
+        }
+    }, [isAuthenticated, publicKey]);
+
+    // Load user channels when user authenticates
+    useEffect(() => {
+        loadUserChannels();
+    }, [loadUserChannels]);
+
+    // Handle channel reordering
+    const handleChannelsReorder = useCallback((newChannels: UserChannel[]) => {
+        setUserChannels(newChannels);
+    }, []);
 
     const {
         isSupported: isPushSupported,
@@ -215,6 +253,13 @@ export default function Dashboard() {
                         is_admin: metadata.is_admin,
                         avatar: metadata.avatar ?? null,
                         id: metadata.id,
+                    }));
+                } else {
+                    // User not found or deleted, provide fallback metadata
+                    setUserMetadataMap(prev => new Map(prev).set(pubkey, {
+                        is_admin: false,
+                        avatar: null,
+                        id: null,
                     }));
                 }
             });
@@ -771,6 +816,10 @@ export default function Dashboard() {
                     unreadCounts={unreadCounts}
                     isSubscribedTo={isSubscribedTo}
                     sidebarFooterProps={sidebarFooterProps}
+                    enableUserSorting={enableUserSorting}
+                    userChannels={userChannels}
+                    isLoadingUserChannels={isLoadingUserChannels}
+                    onChannelsReorder={handleChannelsReorder}
                 />
 
                 {/* Main Content Area */}
