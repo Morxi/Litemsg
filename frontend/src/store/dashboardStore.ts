@@ -82,6 +82,10 @@ interface DashboardState {
     setDeleteChannelDialogOpen: (value: boolean) => void;
     channelToDelete: Channel | null;
     setChannelToDelete: (channel: Channel | null) => void;
+    leaveChannelDialogOpen: boolean;
+    setLeaveChannelDialogOpen: (value: boolean) => void;
+    channelToLeave: Channel | null;
+    setChannelToLeave: (channel: Channel | null) => void;
     contextMenu: ContextMenuState;
     setContextMenu: (value: ContextMenuState) => void;
     botDialogOpen: boolean;
@@ -126,10 +130,16 @@ interface DashboardState {
     setIsLoadingUserChannels: (value: boolean) => void;
     enableUserSorting: boolean;
     setEnableUserSorting: (value: boolean) => void;
+    showChannelExplorer: boolean;
+    setShowChannelExplorer: (show: boolean) => void;
     memberDialogOpen: boolean;
     setMemberDialogOpen: (value: boolean) => void;
     manageMemberChannel: Channel | null;
     setManageMemberChannel: (channel: Channel | null) => void;
+    connected: boolean;
+    setConnected: (value: boolean) => void;
+    messages: Map<string, any[]>;
+    setMessages: (updater: StateUpdater<Map<string, any[]>>) => void;
 }
 
 export const useDashboardStore = create<DashboardState>((set, get) => ({
@@ -183,6 +193,10 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
     setDeleteChannelDialogOpen: (value) => set({ deleteChannelDialogOpen: value }),
     channelToDelete: null,
     setChannelToDelete: (channel) => set({ channelToDelete: channel }),
+    leaveChannelDialogOpen: false,
+    setLeaveChannelDialogOpen: (value) => set({ leaveChannelDialogOpen: value }),
+    channelToLeave: null,
+    setChannelToLeave: (channel) => set({ channelToLeave: channel }),
     contextMenu: null,
     setContextMenu: (value) => set({ contextMenu: value }),
     botDialogOpen: false,
@@ -239,8 +253,17 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
     setIsLoadingUserChannels: (value) => set({ isLoadingUserChannels: value }),
     enableUserSorting: false,
     setEnableUserSorting: (value) => set({ enableUserSorting: value }),
+    showChannelExplorer: false,
+    setShowChannelExplorer: (value) => set({ showChannelExplorer: value }),
     memberDialogOpen: false,
     setMemberDialogOpen: (value) => set({ memberDialogOpen: value }),
     manageMemberChannel: null,
     setManageMemberChannel: (channel) => set({ manageMemberChannel: channel }),
+    connected: false,
+    setConnected: (value) => set({ connected: value }),
+    messages: new Map(),
+    setMessages: (updater) =>
+        set((state) => ({
+            messages: resolveUpdater(updater, state.messages),
+        })),
 }));

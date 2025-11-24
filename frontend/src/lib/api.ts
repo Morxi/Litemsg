@@ -297,7 +297,7 @@ export async function getPublicChannels(): Promise<PublicChannel[]> {
 
 // Private Conversations API Types
 export interface CreateConversationPayload {
-  type: 'dm' | 'group';
+  type: 'private_message' | 'group';
   user_ids: string[];
   name?: string; // For group conversations
   description?: string;
@@ -307,7 +307,7 @@ export interface CreateConversationPayload {
 export interface Conversation {
   id: string;
   name: string;
-  type: 'dm' | 'group';
+  type: 'private_message' | 'group';
   description: string;
   avatar: string;
   max_members: number;
@@ -498,7 +498,7 @@ export async function markConversationAsRead(id: string): Promise<{ message: str
 // Helper function to create a DM conversation (simplified interface)
 export async function createDM(userId: string): Promise<Conversation> {
   return createConversation({
-    type: 'dm',
+    type: 'private_message',
     user_ids: [userId],
   });
 }
@@ -539,26 +539,109 @@ export async function deleteChannel(id: string): Promise<ApiSuccessResponse> {
   });
 }
 
-// Messages API
-export async function sendMessage(
+
+// Channel message API
+export async function sendChannelMessage(
   channel: string,
   content: string,
   messageId: string,
   timestamp: number,
   messagePubkey: string,
-  messageSignature: string
+  messageSignature: string,
+  messageType?: string,
+  replyTo?: string
 ): Promise<ApiSuccessResponse> {
+  const body: any = {
+    channel,
+    content,
+    message_id: messageId,
+    timestamp,
+    message_pubkey: messagePubkey,
+    message_signature: messageSignature,
+  };
+
+  if (messageType) {
+    body.message_type = messageType;
+  }
+
+  if (replyTo) {
+    body.reply_to = replyTo;
+  }
+
   return apiRequest<ApiSuccessResponse>({
     method: 'POST',
-    path: '/messages',
-    body: {
-      channel,
-      content,
-      message_id: messageId,
-      timestamp,
-      message_pubkey: messagePubkey,
-      message_signature: messageSignature,
-    },
+    path: '/channel-messages',
+    body,
+  });
+}
+
+// Private message API (for DM channels)
+export async function sendPrivateMessage(
+  conversationId: string,
+  content: string,
+  messageId: string,
+  timestamp: number,
+  messagePubkey: string,
+  messageSignature: string,
+  messageType?: string,
+  replyTo?: string
+): Promise<ApiSuccessResponse> {
+  const body: any = {
+    conversation_id: conversationId,
+    content,
+    message_id: messageId,
+    timestamp,
+    message_pubkey: messagePubkey,
+    message_signature: messageSignature,
+  };
+
+  if (messageType) {
+    body.message_type = messageType;
+  }
+
+  if (replyTo) {
+    body.reply_to = replyTo;
+  }
+
+  return apiRequest<ApiSuccessResponse>({
+    method: 'POST',
+    path: '/private-messages',
+    body,
+  });
+}
+
+// Group message API (for group channels)
+export async function sendGroupMessage(
+  groupId: string,
+  content: string,
+  messageId: string,
+  timestamp: number,
+  messagePubkey: string,
+  messageSignature: string,
+  messageType?: string,
+  replyTo?: string
+): Promise<ApiSuccessResponse> {
+  const body: any = {
+    channel: groupId, // Use 'channel' instead of 'group_id' to match backend API
+    content,
+    message_id: messageId,
+    timestamp,
+    message_pubkey: messagePubkey,
+    message_signature: messageSignature,
+  };
+
+  if (messageType) {
+    body.message_type = messageType;
+  }
+
+  if (replyTo) {
+    body.reply_to = replyTo;
+  }
+
+  return apiRequest<ApiSuccessResponse>({
+    method: 'POST',
+    path: '/group-messages',
+    body,
   });
 }
 
@@ -653,6 +736,13 @@ export async function leaveChannel(pubkey: string, channelId: string): Promise<A
   return apiRequest<ApiSuccessResponse>({
     method: 'DELETE',
     path: `/users/${pubkey}/channels/${channelId}`,
+  });
+}
+
+export async function joinChannel(pubkey: string, channelId: string): Promise<ApiSuccessResponse> {
+  return apiRequest<ApiSuccessResponse>({
+    method: 'POST',
+    path: `/users/${pubkey}/channels/${channelId}/join`,
   });
 }
 

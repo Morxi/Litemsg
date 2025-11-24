@@ -17,6 +17,11 @@ func RegisterChannelRoutes(se *core.ServeEvent, natsManager *nats.Manager) {
 		return ListPublicChannels(e)
 	})
 
+	// Get channel details by ID
+	se.Router.GET("/api/channels/{id}", func(e *core.RequestEvent) error {
+		return GetChannelDetails(e)
+	})
+
 	// Create new channel (admin only)
 	se.Router.POST("/api/channels", func(e *core.RequestEvent) error {
 		return CreateChannel(e, natsManager)
@@ -78,6 +83,56 @@ func ListPublicChannels(e *core.RequestEvent) error {
 	}
 
 	return e.JSON(http.StatusOK, channels)
+}
+
+// GetChannelDetails returns detailed information about a specific channel
+// @Summary Get channel details
+// @Description Get detailed information about a specific channel by ID
+// @Tags channels
+// @Accept json
+// @Produce json
+// @Param id path string true "Channel ID"
+// @Success 200 {object} object "Channel details with permissions and configuration"
+// @Failure 404 {object} dto.ErrorResponse
+// @Failure 500 {object} dto.ErrorResponse
+// @Router /api/channels/{id} [get]
+func GetChannelDetails(e *core.RequestEvent) error {
+	channelId := e.Request.PathValue("id")
+	if channelId == "" {
+		return e.BadRequestError("Channel ID is required", nil)
+	}
+
+	// Find the channel
+	channel, err := e.App.FindRecordById("channels", channelId)
+	if err != nil {
+		return e.NotFoundError("Channel not found", err)
+	}
+
+	// Check if channel is active
+	if !channel.GetBool("active") {
+		return e.NotFoundError("Channel is not active", nil)
+	}
+
+	// Return channel details
+	channelDetails := map[string]interface{}{
+		"id":                    channel.Id,
+		"name":                  channel.GetString("name"),
+		"description":           channel.GetString("description"),
+		"type":                  channel.GetString("type"),
+		"is_private":            channel.GetBool("is_private"),
+		"persist_messages":      channel.GetBool("persist_messages"),
+		"allow_guest_messages":  channel.GetBool("allow_guest_messages"),
+		"allow_guest_uploads":   channel.GetBool("allow_guest_uploads"),
+		"require_auth_to_send":  channel.GetBool("require_auth_to_send"),
+		"allowed_senders":       channel.GetString("allowed_senders"),
+		"message_count":         channel.GetInt("message_count"),
+		"max_members":           channel.GetInt("max_members"),
+		"member_count":          channel.GetInt("member_count"),
+		"created":               channel.GetDateTime("created").Time(),
+		"updated":               channel.GetDateTime("updated").Time(),
+	}
+
+	return e.JSON(http.StatusOK, channelDetails)
 }
 
 // CreateChannel handles channel creation

@@ -2,17 +2,19 @@ import { ChannelMemberDialog } from "@/components/ChannelMemberDialog";
 import BotManagementDialog from "@/components/dashboard/BotManagementDialog";
 import SmartChannelList from "@/components/dashboard/SmartChannelList";
 import CreateChannelDialog from "@/components/dashboard/CreateChannelDialog";
-import CreateDMDialog from "@/components/dashboard/CreateDMDialog";
 import DeleteChannelDialog from "@/components/dashboard/DeleteChannelDialog";
+import LeaveChannelDialog from "@/components/dashboard/LeaveChannelDialog";
 import EditChannelDialog from "@/components/dashboard/EditChannelDialog";
 import EditMessageDialog from "@/components/dashboard/EditMessageDialog";
+import SavedMessagePage from "@/components/dashboard/SavedMessagePage";
+import { SavedMessageProvider } from "@/components/dashboard/SavedMessageManager";
 import SidebarFooter from "@/components/dashboard/SidebarFooter";
 import { Button } from "@/components/ui/button";
 import type { Channel } from "@/hooks/useNatsClient";
-import type { UserChannel, Conversation } from "@/lib/api";
-import { X, MessageSquare, Bookmark } from "lucide-react";
-import type { BotConfig } from "@/components/dashboard/types";
+import type { UserChannel } from "@/lib/api";
+import { X, Bookmark } from "lucide-react";
 import { useState } from "react";
+import type { BotConfig } from "@/components/dashboard/types";
 import type { ComponentProps, MouseEvent } from "react";
 
 interface ChannelSidebarProps {
@@ -39,6 +41,11 @@ interface ChannelSidebarProps {
     channelToDelete: Channel | null;
     onDeleteChannel: () => Promise<void>;
     onCancelDeleteChannel: () => void;
+    leaveChannelDialogOpen: boolean;
+    setLeaveChannelDialogOpen: (open: boolean) => void;
+    channelToLeave: Channel | null;
+    onLeaveChannel: () => Promise<void>;
+    onCancelLeaveChannel: () => void;
     memberDialogOpen: boolean;
     setMemberDialogOpen: (open: boolean) => void;
     manageMemberChannel: Channel | null;
@@ -86,7 +93,6 @@ interface ChannelSidebarProps {
     isLoadingUserChannels: boolean;
     onChannelsReorder: (channels: UserChannel[]) => void;
     isAuthenticated: boolean;
-    onRefreshChannels: () => void;
 }
 
 export default function ChannelSidebar({
@@ -113,6 +119,11 @@ export default function ChannelSidebar({
     channelToDelete,
     onDeleteChannel,
     onCancelDeleteChannel,
+    leaveChannelDialogOpen,
+    setLeaveChannelDialogOpen,
+    channelToLeave,
+    onLeaveChannel,
+    onCancelLeaveChannel,
     memberDialogOpen,
     setMemberDialogOpen,
     manageMemberChannel,
@@ -157,126 +168,45 @@ export default function ChannelSidebar({
     userChannels,
     isLoadingUserChannels,
     onChannelsReorder = () => {},
-    isAuthenticated,
-    onRefreshChannels
+    isAuthenticated
 }: ChannelSidebarProps) {
 
-    // DM dialog state
-    const [dmDialogOpen, setDmDialogOpen] = useState(false);
+    const [showSavedMessagesPage, setShowSavedMessagesPage] = useState(false);
 
-    // Handle DM created
-    const handleDMCreated = async (dm: Conversation) => {
-        // This will trigger a refresh of the channels in the parent component
-        setDmDialogOpen(false);
-
-        if (!dm?.id) {
-            console.error('DM created without valid ID:', dm);
-            return;
-        }
-
-        // Try to select the channel immediately
-        const trySelectChannel = async (retryCount = 0): Promise<boolean> => {
-            try {
-                // First refresh the channels to ensure we have the latest data
-                await onRefreshChannels();
-
-                // Attempt to select the channel
-                onSelectChannel(dm.id);
-                onCloseMobileMenu();
-                return true;
-            } catch (error) {
-                console.error(`Failed to select DM channel (attempt ${retryCount + 1}):`, error);
-
-                // If we've tried less than 3 times, wait a bit and retry
-                if (retryCount < 2) {
-                    // Exponential backoff: 100ms, 200ms, 400ms
-                    const delay = Math.pow(2, retryCount) * 100;
-                    await new Promise(resolve => setTimeout(resolve, delay));
-                    return trySelectChannel(retryCount + 1);
-                }
-
-                // Final attempt: try without refresh
-                try {
-                    onSelectChannel(dm.id);
-                    onCloseMobileMenu();
-                    return true;
-                } catch (finalError) {
-                    console.error('Final attempt to select DM channel failed:', finalError);
-                    return false;
-                }
-            }
-        };
-
-        try {
-            const success = await trySelectChannel();
-            if (!success) {
-                console.error('Failed to select DM channel after multiple attempts:', dm.id);
-                // Could show user-facing error here
-            }
-        } catch (error) {
-            console.error('Unexpected error in DM channel selection:', error);
-        }
-    };
-
-    // Handle Saved Messages selected
-    const handleSavedMessagesSelected = () => {
-        // Select Saved Messages only if it already exists (avoid auto-creating to prevent backend 500)
-        const saved = channels.find(ch => ch.type === 'owner' || ch.name === 'Saved Messages');
-        if (saved) {
-            onSelectChannel(saved.id);
-            onCloseMobileMenu();
-        } else {
-            // Inform user without triggering a create
-            setErrorMessage('Saved Messages not found. Please contact admin to enable or create it.');
-        }
-    };
-
-    // Go to Saved Messages (no implicit creation)
-    const handleGotoSavedMessages = () => {
-        setErrorMessage("");
-        const saved = channels.find(ch => ch.type === 'owner' || ch.name === 'Saved Messages');
-        if (saved) {
-            onSelectChannel(saved.id);
-            onCloseMobileMenu();
-        } else {
-            setErrorMessage('Saved Messages not found for this account.');
-        }
+    // Handle going back from Saved Messages page
+    const handleBackFromSavedMessages = () => {
+        setShowSavedMessagesPage(false);
     };
     return (
-        <div
-            className={`
-                    fixed inset-y-0 left-0 z-50 w-72 bg-sidebar border-r border-sidebar-border flex flex-col h-full transition-transform duration-200 ease-in-out
-                    md:translate-x-0 md:relative md:w-60 md:flex
-                    ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}
-                `}
-        >
-            {/* Channel Categories */}
-            <div className="h-12 border-b border-sidebar-border flex items-center justify-between px-4">
-                <h3 className="text-sidebar-foreground font-semibold text-sm uppercase tracking-wide">Channels</h3>
-                <div className="flex items-center gap-1">
-                    {isAuthenticated && (
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-6 w-6 p-0 text-muted-foreground hover:text-sidebar-foreground"
-                            onClick={() => setDmDialogOpen(true)}
-                            title="Start Direct Message"
-                        >
-                            <MessageSquare className="h-4 w-4" />
-                        </Button>
-                    )}
-                    {isAuthenticated && (
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-6 w-6 p-0 text-muted-foreground hover:text-sidebar-foreground"
-                            onClick={handleGotoSavedMessages}
-                            title="Go to Saved Messages"
-                        >
-                            <Bookmark className="h-4 w-4" />
-                        </Button>
-                    )}
-                    {isAdmin && (
+        <SavedMessageProvider>
+            <div
+                className={`
+                        fixed inset-y-0 left-0 z-50 w-72 bg-sidebar border-r border-sidebar-border flex flex-col h-full transition-transform duration-200 ease-in-out
+                        md:translate-x-0 md:relative md:w-60 md:flex
+                        ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}
+                    `}
+            >
+                {showSavedMessagesPage ? (
+                    // Show Saved Messages Page
+                    <SavedMessagePage onBack={handleBackFromSavedMessages} />
+                ) : (
+                    <>
+                        {/* Channel Categories */}
+                        <div className="h-12 border-b border-sidebar-border flex items-center justify-between px-4">
+                            <h3 className="text-sidebar-foreground font-semibold text-sm uppercase tracking-wide">Channels</h3>
+                            <div className="flex items-center gap-1">
+                                {isAuthenticated && (
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-6 w-6 p-0 text-muted-foreground hover:text-sidebar-foreground"
+                                        onClick={() => setShowSavedMessagesPage(true)}
+                                        title="Go to Saved Messages"
+                                    >
+                                        <Bookmark className="h-4 w-4" />
+                                    </Button>
+                                )}
+                                {isAdmin && (
                         <CreateChannelDialog
                             open={channelDialogOpen}
                             onOpenChange={setChannelDialogOpen}
@@ -314,6 +244,15 @@ export default function ChannelSidebar({
                     channelToDelete={channelToDelete}
                     onDeleteChannel={onDeleteChannel}
                     onCancel={onCancelDeleteChannel}
+                />
+
+                {/* Leave Channel Confirmation Dialog */}
+                <LeaveChannelDialog
+                    open={leaveChannelDialogOpen}
+                    onOpenChange={setLeaveChannelDialogOpen}
+                    channelToLeave={channelToLeave}
+                    onLeaveChannel={onLeaveChannel}
+                    onCancel={onCancelLeaveChannel}
                 />
 
                 {/* Channel Member Dialog */}
@@ -364,14 +303,7 @@ export default function ChannelSidebar({
                     onUpdateChannel={onUpdateChannel}
                 />
 
-                {/* Create DM Dialog */}
-                <CreateDMDialog
-                    open={dmDialogOpen}
-                    onOpenChange={setDmDialogOpen}
-                    onDMCreated={handleDMCreated}
-                    onSavedMessagesSelected={handleSavedMessagesSelected}
-                />
-            </div>
+                            </div>
 
             <div className="flex-1 overflow-y-auto">
                 <SmartChannelList
@@ -388,9 +320,12 @@ export default function ChannelSidebar({
                     isLoadingUserChannels={isLoadingUserChannels}
                     onChannelsReorder={onChannelsReorder}
                 />
-            </div>
+                    </div>
 
-            <SidebarFooter {...sidebarFooterProps} />
-        </div>
+                    <SidebarFooter {...sidebarFooterProps} />
+                </>
+                )}
+            </div>
+        </SavedMessageProvider>
     );
 }

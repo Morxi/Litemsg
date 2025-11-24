@@ -17,9 +17,8 @@ export default function DeleteChannelDialog({
     onDeleteChannel,
     onCancel
 }: DeleteChannelDialogProps) {
-    const isDMChannel = channelToDelete?.type === 'dm';
-    const actionText = isDMChannel ? 'Leave Chat' : 'Delete Channel';
-    const channelDisplayName = isDMChannel ? channelToDelete?.name : `#${channelToDelete?.name}`;
+    const actionText = 'Delete Channel';
+    const channelDisplayName = `#${channelToDelete?.name}`;
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -32,11 +31,9 @@ export default function DeleteChannelDialog({
                         Are you sure you want to {actionText.toLowerCase()} <span className="font-semibold text-foreground">{channelDisplayName}</span>?
                     </p>
                     <p className="text-sm text-muted-foreground">
-                        {isDMChannel ? (
-                            <>This will remove you from this direct message chat. The other person will still be able to access the conversation.</>
-                        ) : (
-                            <>This will deactivate the channel. All existing messages will be preserved, but users won't be able to access this channel anymore.</>
-                        )}
+                        <span className="text-destructive font-semibold">Warning:</span> This will permanently delete the channel for all users.
+                        All existing messages will be preserved, but no one will be able to access this channel anymore.
+                        This action cannot be undone.
                     </p>
                     <div className="flex gap-2 justify-end">
                         <Button
@@ -50,7 +47,7 @@ export default function DeleteChannelDialog({
                             onClick={onDeleteChannel}
                             variant="destructive"
                         >
-                            {actionText}
+                            Delete Channel
                         </Button>
                     </div>
                 </div>

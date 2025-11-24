@@ -57,6 +57,9 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 	// Register User Channel routes
 	routes.RegisterUserChannelRoutes(se)
 
+	// Register Saved Messages routes
+	routes.RegisterSavedMessagesRoutes(se)
+
 	// Register file upload hook
 	registerFileUploadHook(se, natsManager)
 }

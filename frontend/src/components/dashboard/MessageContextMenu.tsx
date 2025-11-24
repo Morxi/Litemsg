@@ -4,7 +4,7 @@ import type { RefObject } from "react";
 
 interface MessageContextMenuProps {
     contextMenu: { x: number; y: number; message: Message } | null;
-    contextMenuRef: RefObject<HTMLDivElement>;
+    contextMenuRef: RefObject<HTMLDivElement | null>;
     nickname?: string | null;
     openEditMessageDialog: () => void;
     onDeleteMessage: (message: Message) => void;

@@ -23,7 +23,7 @@ function ChannelHeader({
     // Determine channel icon based on type
     const ChannelIcon = (() => {
         if (!selectedChannelInfo && title === 'Saved Messages') return Bookmark;
-        if (selectedChannelInfo?.type === 'dm' || selectedChannelInfo?.type === 'conversation') return User;
+        if (selectedChannelInfo?.type === 'private_message') return User;
         if (selectedChannelInfo?.is_private) return Lock;
         if (selectedChannelInfo?.type === 'owner') return Bookmark;
         return Hash;

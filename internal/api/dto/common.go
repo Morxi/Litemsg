@@ -6,6 +6,24 @@ type ErrorResponse struct {
 	Code    string `json:"code,omitempty" example:"INVALID_INPUT"`
 }
 
+// ApiSuccessResponse represents a generic API success response
+type ApiSuccessResponse struct {
+	Success bool        `json:"success" example:"true"`
+	Message string      `json:"message" example:"Operation completed successfully"`
+	Data    interface{} `json:"data,omitempty"`
+}
+
+// ChannelSortOrder represents a channel with its sort order
+type ChannelSortOrder struct {
+	ID        string `json:"id" example:"channel123"`
+	SortOrder int64  `json:"sort_order" example:"1"`
+}
+
+// UpdateChannelSortOrderRequest represents a request to update channel sort order
+type UpdateChannelSortOrderRequest struct {
+	Channels []ChannelSortOrder `json:"channels"`
+}
+
 // ValidationError represents a validation error
 type ValidationError struct {
 	Field   string `json:"field" example:"nickname"`

@@ -60,8 +60,8 @@ export function useAutoSwitch({ selectedChannel, publicKey, localChannels, isAdm
         const shouldAutoSwitch = !selectedChannel || selectedIsSaved ||
             (selectedChannel === channelId && !document.hasFocus()); // if same channel but user not focused
 
-        // Higher priority for DM messages
-        const isDMChannel = localChannels.find(ch => ch.id === channelId && ch.type === 'dm');
+        // Higher priority for private_message messages
+        const isDMChannel = localChannels.find(ch => ch.id === channelId && ch.type === 'private_message');
         const isHighPriority = isDMChannel ||
             message.is_mention ||
             message.is_private ||

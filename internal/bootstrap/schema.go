@@ -75,7 +75,31 @@ func EnsureCollections(app core.App) error {
 	channelCollection, err := app.FindCollectionByNameOrId("channels")
 	if err != nil {
 		// Get chat_users collection for the created_by relation
-		chatUserCollection, _ := app.FindCollectionByNameOrId("chat_users")
+		chatUserCollection, chatErr := app.FindCollectionByNameOrId("chat_users")
+		if chatErr != nil {
+			// If chat_users doesn't exist, create it first
+			chatUserCollection = core.NewBaseCollection("chat_users")
+			chatUserCollection.Fields.Add(
+				&core.TextField{Name: "nickname", Required: true},
+				&core.TextField{Name: "pubkey", Required: true}, // Ed25519 public key (hex encoded)
+				&core.TextField{Name: "site_host"},              // Site host for federated identity (e.g., "example.com")
+				&core.BoolField{Name: "is_admin"},               // Administrator flag
+				&core.TextField{Name: "avatar"},                 // Avatar URL or identifier
+				&core.AutodateField{Name: "created", OnCreate: true},
+				&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+			)
+
+			// Add unique index for public key and composite index for federated users
+			chatUserCollection.Indexes = []string{
+				"CREATE UNIQUE INDEX idx_chat_users_pubkey ON chat_users (pubkey)",
+				"CREATE UNIQUE INDEX idx_chat_users_nickname_site ON chat_users (nickname, site_host)",
+			}
+
+			if err := app.Save(chatUserCollection); err != nil {
+				return err
+			}
+			log.Println("Created collection: chat_users (pre-creation for channels)")
+		}
 
 		channelCollection = core.NewBaseCollection("channels")
 		channelCollection.Fields.Add(
@@ -83,7 +107,7 @@ func EnsureCollections(app core.App) error {
 			&core.TextField{Name: "description"},
 			&core.SelectField{
 				Name:      "type",
-				Values:    []string{"public", "dm", "owner"},
+				Values:    []string{"public", "private_message", "owner", "group"},
 				MaxSelect: 1,
 				Required:  true,
 			},
@@ -96,6 +120,13 @@ func EnsureCollections(app core.App) error {
 			&core.BoolField{Name: "allow_guest_messages"}, // Whether guests can send messages
 			&core.BoolField{Name: "allow_guest_uploads"},  // Whether guests can upload files
 			&core.BoolField{Name: "is_private"},           // Whether channel is private (not listed for guests/non-members)
+			&core.BoolField{Name: "require_auth_to_send"}, // Whether authentication is required to send messages
+			&core.SelectField{                         // Who can send messages
+				Name:      "allowed_senders",
+				Values:    []string{"all", "members", "admins", "owners"},
+				MaxSelect: 1,
+				Required:  true,
+			},
 			&core.RelationField{                           // Add created_by field
 				Name:          "created_by",
 				CollectionId:  chatUserCollection.Id,
@@ -125,7 +156,7 @@ func EnsureCollections(app core.App) error {
 		if channelCollection.Fields.GetByName("type") == nil {
 			channelCollection.Fields.Add(&core.SelectField{
 				Name:      "type",
-				Values:    []string{"public", "dm", "owner"},
+				Values:    []string{"public", "private_message", "owner"},
 				MaxSelect: 1,
 				Required:  true,
 			})
@@ -166,13 +197,26 @@ func EnsureCollections(app core.App) error {
 			channelCollection.Fields.Add(&core.BoolField{Name: "is_private"})
 			needsUpdate = true
 		}
+		if channelCollection.Fields.GetByName("require_auth_to_send") == nil {
+			channelCollection.Fields.Add(&core.BoolField{Name: "require_auth_to_send"})
+			needsUpdate = true
+		}
+		if channelCollection.Fields.GetByName("allowed_senders") == nil {
+			channelCollection.Fields.Add(&core.SelectField{
+				Name:      "allowed_senders",
+				Values:    []string{"all", "members", "admins", "owners"},
+				MaxSelect: 1,
+				Required:  true,
+			})
+			needsUpdate = true
+		}
 
 		// Update existing channels to ensure they have valid type values
-		if needsUpdate || !strings.Contains(channelCollection.Fields.GetByName("type").(*core.SelectField).Values[0], "owner") {
-			// Update the field values to include "owner"
+		if needsUpdate || !strings.Contains(strings.Join(channelCollection.Fields.GetByName("type").(*core.SelectField).Values, ","), "group") || !strings.Contains(strings.Join(channelCollection.Fields.GetByName("type").(*core.SelectField).Values, ","), "private_message") {
+			// Update the field values to include "group" and "private_message"
 			typeField := channelCollection.Fields.GetByName("type").(*core.SelectField)
-			if !strings.Contains(strings.Join(typeField.Values, ","), "owner") {
-				typeField.Values = []string{"public", "dm", "owner"}
+			if !strings.Contains(strings.Join(typeField.Values, ","), "group") || !strings.Contains(strings.Join(typeField.Values, ","), "private_message") {
+				typeField.Values = []string{"public", "private_message", "owner", "group"}
 				needsUpdate = true
 			}
 		}
@@ -531,91 +575,117 @@ func EnsureCollections(app core.App) error {
 		}
 	}
 
-	// 5. chat_messages (for persistent message storage)
-	messageCollection, err := app.FindCollectionByNameOrId("chat_messages")
+	// 5. channel_messages (for persistent message storage with enhanced permissions)
+	channelMessageCollection, err := app.FindCollectionByNameOrId("channel_messages")
 	if err != nil {
-		messageCollection = core.NewBaseCollection("chat_messages")
-		messageCollection.Fields.Add(
+		channelMessageCollection = core.NewBaseCollection("channel_messages")
+		channelMessageCollection.Fields.Add(
 			&core.TextField{Name: "message_id", Required: true},
 			&core.TextField{Name: "channel", Required: true},
-			&core.TextField{Name: "nickname"}, // Required only for guest users
-			&core.TextField{Name: "user_id"},  // Required for registered users
+			&core.TextField{Name: "sender_id"},           // User ID for registered users (optional for guests)
+			&core.TextField{Name: "sender_nickname"},     // Sender nickname
 			&core.TextField{Name: "content", Required: true},
+			&core.SelectField{
+				Name:      "message_type",
+				Values:    []string{"text", "image", "file", "system"},
+				MaxSelect: 1,
+				Required:  true,
+			},
+			&core.TextField{Name: "reply_to"},            // Reply to message ID (optional)
 			&core.DateField{Name: "timestamp", Required: true},
-			&core.NumberField{Name: "nats_sequence"},
-			&core.TextField{Name: "pubkey"},           // Message signer's public key
-			&core.TextField{Name: "signature"},        // Message signature
-			&core.BoolField{Name: "archived"},         // Flag for archived messages
-			&core.TextField{Name: "archive_location"}, // S3/WebDAV path if archived
-			&core.BoolField{Name: "edited"},           // Flag for edited messages
-			&core.DateField{Name: "edited_at"},        // Last edit timestamp
+			&core.NumberField{Name: "nats_sequence"},    // NATS stream sequence number
+			&core.TextField{Name: "sender_pubkey"},      // Message signer's public key
+			&core.TextField{Name: "signature"},          // Message signature
+			&core.BoolField{Name: "archived"},           // Flag for archived messages
+			&core.TextField{Name: "archive_location"},   // S3/WebDAV path if archived
+			&core.BoolField{Name: "edited"},             // Flag for edited messages
+			&core.DateField{Name: "edited_at"},          // Last edit timestamp
+			&core.JSONField{Name: "attachments", MaxSize: 4096}, // JSON array of attachment metadata
 			&core.RelationField{
-				Name:          "attachments",
-				CollectionId:  attachmentCollection.Id,
+				Name:          "channel_record",
+				CollectionId:  channelCollection.Id,
 				CascadeDelete: false,
-				MaxSelect:     10, // Allow up to 10 attachments per message
+				MaxSelect:     1,
+				Required:      false, // Allow messages for channels not in DB
 			},
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
 
 		// Add indexes for better query performance
-		messageCollection.Indexes = []string{
-			"CREATE INDEX idx_chat_messages_channel ON chat_messages (channel)",
-			"CREATE INDEX idx_chat_messages_timestamp ON chat_messages (timestamp)",
-			"CREATE INDEX idx_chat_messages_archived ON chat_messages (archived)",
-			"CREATE UNIQUE INDEX idx_chat_messages_message_id ON chat_messages (message_id)",
+		channelMessageCollection.Indexes = []string{
+			"CREATE INDEX idx_channel_messages_channel ON channel_messages (channel)",
+			"CREATE INDEX idx_channel_messages_timestamp ON channel_messages (timestamp)",
+			"CREATE INDEX idx_channel_messages_sender ON channel_messages (sender_id)",
+			"CREATE INDEX idx_channel_messages_type ON channel_messages (message_type)",
+			"CREATE INDEX idx_channel_messages_archived ON channel_messages (archived)",
+			"CREATE UNIQUE INDEX idx_channel_messages_message_id ON channel_messages (message_id)",
 		}
 
-		if err := app.Save(messageCollection); err != nil {
+		if err := app.Save(channelMessageCollection); err != nil {
 			return err
 		}
-		log.Println("Created collection: chat_messages")
+		log.Println("Created collection: channel_messages")
 	} else {
 		// Update existing collection to add new fields if missing
 		needsUpdate := false
-		if messageCollection.Fields.GetByName("pubkey") == nil {
-			messageCollection.Fields.Add(&core.TextField{Name: "pubkey"})
+		if channelMessageCollection.Fields.GetByName("sender_id") == nil {
+			channelMessageCollection.Fields.Add(&core.TextField{Name: "sender_id"})
 			needsUpdate = true
 		}
-		if messageCollection.Fields.GetByName("signature") == nil {
-			messageCollection.Fields.Add(&core.TextField{Name: "signature"})
+		if channelMessageCollection.Fields.GetByName("sender_nickname") == nil {
+			channelMessageCollection.Fields.Add(&core.TextField{Name: "sender_nickname"})
 			needsUpdate = true
 		}
-		if messageCollection.Fields.GetByName("edited") == nil {
-			messageCollection.Fields.Add(&core.BoolField{Name: "edited"})
-			needsUpdate = true
-		}
-		if messageCollection.Fields.GetByName("edited_at") == nil {
-			messageCollection.Fields.Add(&core.DateField{Name: "edited_at"})
-			needsUpdate = true
-		}
-		if messageCollection.Fields.GetByName("attachments") == nil {
-			messageCollection.Fields.Add(&core.RelationField{
-				Name:          "attachments",
-				CollectionId:  attachmentCollection.Id,
-				CascadeDelete: false,
-				MaxSelect:     10,
+		if channelMessageCollection.Fields.GetByName("message_type") == nil {
+			channelMessageCollection.Fields.Add(&core.SelectField{
+				Name:      "message_type",
+				Values:    []string{"text", "image", "file", "system"},
+				MaxSelect: 1,
+				Required:  true,
 			})
 			needsUpdate = true
 		}
-		if messageCollection.Fields.GetByName("user_id") == nil {
-			messageCollection.Fields.Add(&core.TextField{Name: "user_id"})
+		if channelMessageCollection.Fields.GetByName("reply_to") == nil {
+			channelMessageCollection.Fields.Add(&core.TextField{Name: "reply_to"})
 			needsUpdate = true
 		}
-		// Make nickname optional if it was required
-		if nicknameField := messageCollection.Fields.GetByName("nickname"); nicknameField != nil {
-			if tf, ok := nicknameField.(*core.TextField); ok && tf.Required {
-				tf.Required = false
-				needsUpdate = true
-			}
+		if channelMessageCollection.Fields.GetByName("sender_pubkey") == nil {
+			channelMessageCollection.Fields.Add(&core.TextField{Name: "sender_pubkey"})
+			needsUpdate = true
+		}
+		if channelMessageCollection.Fields.GetByName("signature") == nil {
+			channelMessageCollection.Fields.Add(&core.TextField{Name: "signature"})
+			needsUpdate = true
+		}
+		if channelMessageCollection.Fields.GetByName("edited") == nil {
+			channelMessageCollection.Fields.Add(&core.BoolField{Name: "edited"})
+			needsUpdate = true
+		}
+		if channelMessageCollection.Fields.GetByName("edited_at") == nil {
+			channelMessageCollection.Fields.Add(&core.DateField{Name: "edited_at"})
+			needsUpdate = true
+		}
+		if channelMessageCollection.Fields.GetByName("attachments") == nil {
+			channelMessageCollection.Fields.Add(&core.JSONField{Name: "attachments", MaxSize: 4096})
+			needsUpdate = true
+		}
+		if channelMessageCollection.Fields.GetByName("channel_record") == nil {
+			channelMessageCollection.Fields.Add(&core.RelationField{
+				Name:          "channel_record",
+				CollectionId:  channelCollection.Id,
+				CascadeDelete: false,
+				MaxSelect:     1,
+				Required:      false,
+			})
+			needsUpdate = true
 		}
 
 		if needsUpdate {
-			if err := app.Save(messageCollection); err != nil {
+			if err := app.Save(channelMessageCollection); err != nil {
 				return err
 			}
-			log.Println("Updated collection: chat_messages (added pubkey, signature, editing, user_id and attachment fields)")
+			log.Println("Updated collection: channel_messages (added enhanced fields)")
 		}
 	}
 
@@ -690,6 +760,7 @@ func EnsureCollections(app core.App) error {
 			{"random", "Random chat", true, true, true, false},
 			{"announcements", "Important announcements", true, false, false, false},
 			{"temp", "Temporary chat (no persistence)", false, true, true, false},
+			{"groups", "Group discussions (requires membership)", true, false, false, true},
 		}
 
 		for _, ch := range defaultChannels {
@@ -703,6 +774,17 @@ func EnsureCollections(app core.App) error {
 			record.Set("allow_guest_messages", ch.allowGuestMessages)
 			record.Set("allow_guest_uploads", ch.allowGuestUploads)
 			record.Set("is_private", ch.isPrivate)
+
+			// Set permissions based on channel type
+			if ch.name == "groups" {
+				record.Set("type", "group")
+				record.Set("require_auth_to_send", true)
+				record.Set("allowed_senders", "members")
+			} else {
+				record.Set("type", "public")
+				record.Set("require_auth_to_send", false)
+				record.Set("allowed_senders", "all")
+			}
 
 			if err := app.Save(record); err != nil {
 				log.Printf("Failed to create default channel %s: %v", ch.name, err)
@@ -840,10 +922,10 @@ func EnsureCollections(app core.App) error {
 	if err != nil {
 		privateConvCollection = core.NewBaseCollection("private_conversations")
 		privateConvCollection.Fields.Add(
-			&core.TextField{Name: "name", Required: false}, // Group name, null for DM
+			&core.TextField{Name: "name", Required: false}, // Group name, null for private_message
 			&core.SelectField{
 				Name:      "type",
-				Values:    []string{"dm", "group"},
+				Values:    []string{"private_message", "group"},
 				MaxSelect: 1,
 				Required:  true,
 			},
@@ -1040,6 +1122,73 @@ func EnsureCollections(app core.App) error {
 			return err
 		}
 		log.Println("Created collection: conversation_invitations")
+	}
+
+	// 18. saved_messages (for user saved messages)
+	savedMessagesCollection, err := app.FindCollectionByNameOrId("saved_messages")
+	if err != nil {
+		savedMessagesCollection = core.NewBaseCollection("saved_messages")
+		savedMessagesCollection.Fields.Add(
+			&core.TextField{Name: "user_id", Required: true}, // User who saved the message
+			&core.TextField{Name: "message_id", Required: true}, // Original message ID
+			&core.TextField{Name: "channel_id", Required: true}, // Original channel ID
+			&core.TextField{Name: "content", Required: true}, // Message content
+			&core.SelectField{
+				Name:      "message_type",
+				Values:    []string{"text", "image", "file", "system"},
+				MaxSelect: 1,
+				Required:  true,
+			},
+			&core.TextField{Name: "original_timestamp", Required: true}, // Original message timestamp
+			&core.TextField{Name: "channel_name", Required: true}, // Channel name for display
+			&core.TextField{Name: "sender", Required: true}, // Message sender
+			&core.JSONField{Name: "tags", MaxSize: 1024}, // Optional tags array
+			&core.TextField{Name: "group_id"}, // Optional group ID
+			&core.AutodateField{Name: "saved_at", OnCreate: true}, // When message was saved
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		// Add indexes for better query performance
+		savedMessagesCollection.Indexes = []string{
+			"CREATE INDEX idx_saved_messages_user_id ON saved_messages (user_id)",
+			"CREATE INDEX idx_saved_messages_message_id ON saved_messages (message_id)",
+			"CREATE INDEX idx_saved_messages_channel_id ON saved_messages (channel_id)",
+			"CREATE INDEX idx_saved_messages_saved_at ON saved_messages (saved_at)",
+			"CREATE INDEX idx_saved_messages_group_id ON saved_messages (group_id)",
+			"CREATE UNIQUE INDEX idx_saved_messages_user_message ON saved_messages (user_id, message_id)",
+		}
+
+		if err := app.Save(savedMessagesCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: saved_messages")
+	}
+
+	// 19. saved_message_groups (for organizing saved messages)
+	savedMessageGroupsCollection, err := app.FindCollectionByNameOrId("saved_message_groups")
+	if err != nil {
+		savedMessageGroupsCollection = core.NewBaseCollection("saved_message_groups")
+		savedMessageGroupsCollection.Fields.Add(
+			&core.TextField{Name: "user_id", Required: true}, // User who owns the group
+			&core.TextField{Name: "name", Required: true}, // Group name
+			&core.TextField{Name: "description"}, // Group description
+			&core.TextField{Name: "color"}, // Group color (hex)
+			&core.NumberField{Name: "message_count", Required: true}, // Number of messages in group
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+
+		// Add indexes for better query performance
+		savedMessageGroupsCollection.Indexes = []string{
+			"CREATE INDEX idx_saved_message_groups_user_id ON saved_message_groups (user_id)",
+			"CREATE UNIQUE INDEX idx_saved_message_groups_user_name ON saved_message_groups (user_id, name)",
+		}
+
+		if err := app.Save(savedMessageGroupsCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: saved_message_groups")
 	}
 
 	// Create default admin user if not present

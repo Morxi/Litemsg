@@ -1,5 +1,6 @@
 import { generateUUID } from '@/lib/utils';
 import { logger } from '@/lib/logger';
+import { apiRequest } from '@/lib/api';
 // No Saved Messages alias handling; always use real channel IDs
 import { connect, JSONCodec, type NatsConnection, type Subscription } from 'nats.ws';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -15,6 +16,27 @@ export interface Message {
     is_mention?: boolean;
     is_private?: boolean;
     sender_type?: 'user' | 'bot' | 'system';
+}
+
+export interface SavedMessage {
+    id: string;
+    messageId: string;
+    channelId: string;
+    content: string;
+    messageType: 'text' | 'image' | 'file' | 'system';
+    originalTimestamp: string;
+    savedAt: string;
+    channelName: string;
+    sender: string;
+    tags?: string[];
+    groupId?: string;
+    attachments?: Array<{
+      id: string;
+      type: string;
+      url: string;
+      filename: string;
+      size: number;
+    }>;
 }
 
 export interface ChannelEvent {
@@ -48,17 +70,20 @@ export interface Channel {
     allow_guest_messages: boolean;
     allow_guest_uploads: boolean;
     is_private: boolean;
-    type: 'public' | 'dm' | 'owner' | 'conversation';
+    type: 'public' | 'private_message' | 'owner' | 'group' | 'conversation' | 'dm';
     max_members: number;
     role?: 'owner' | 'admin' | 'member'; // User's role in this channel (if member)
     sort_order: number; // User's custom sort order
     message_count: number;
     isLeft?: boolean; // Whether the user has left/left the channel
+    require_auth_to_send?: boolean; // Whether authentication is required to send messages
+    allowed_senders?: 'all' | 'members' | 'admins' | 'owners'; // Who can send messages
     target_user?: { // For DM/conversations, the other user's info
         id: string;
         nickname: string;
         avatar?: string;
     } | undefined;
+    conversation_type?: 'private_message' | 'group';
 }
 
 const HISTORY_LIMIT = 50;
@@ -181,6 +206,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                                         // Determine channel type based on available data
                                         const isDM = event.channel!.name.startsWith('dm_') ||
                                                    event.channel!.type === 'dm' ||
+                                                   event.channel!.type === 'private_message' ||
                                                    event.channel!.description?.includes('Direct message with');
 
                                         const isSavedMessages = event.channel!.name === 'Saved Messages';
@@ -197,11 +223,12 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                                             allow_guest_messages: event.channel!.allow_guest_messages ?? !isDM,
                                             allow_guest_uploads: event.channel!.allow_guest_uploads ?? !isDM,
                                             is_private: event.channel!.is_private ?? isDM,
-                                            type: (event.channel!.type ?? (isDM ? 'dm' : isSavedMessages ? 'owner' : 'public')) as 'public' | 'dm' | 'owner',
+                                            type: (event.channel!.type ?? (isDM ? 'private_message' : isSavedMessages ? 'owner' : 'public')) as Channel['type'],
                                             max_members: event.channel!.max_members ?? (isDM ? 2 : 1000),
                                             sort_order: 999999, // Put at the end
                                             message_count: 0,
                                             role: 'member' as const, // Default role for new channels
+                                            conversation_type: isDM ? 'private_message' : undefined,
                                         };
 
                                         logger.log(`[NATS] Added new channel from event:`, newChannel);
@@ -232,11 +259,11 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                                 if (event.type === 'member_removed' && event.channel_id) {
                                     logger.log(`[NATS] User removed from channel ${event.channel_id}`);
 
-                                    // For DM channels, mark as left instead of removing from list
+                                    // For private_message channels, mark as left instead of removing from list
                                     setChannels(prev => {
                                         const updatedChannels = prev.map(ch => {
-                                            if (ch.id === event.channel_id && ch.type === 'dm') {
-                                                logger.log(`[NATS] Marking DM channel as left: ${ch.name}`);
+                                            if (ch.id === event.channel_id && (ch.type === 'private_message' || ch.type === 'dm')) {
+                                                logger.log(`[NATS] Marking private_message channel as left: ${ch.name}`);
                                                 return { ...ch, isLeft: true };
                                             }
                                             return ch;
@@ -327,21 +354,69 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
             if (!channel) {
                 try {
                     logger.log(`[NATS] Channel ${channelId} not found locally, fetching from API`);
-                    const channelResponse = await fetch(`/api/channels/${channelId}`);
-                    if (channelResponse.ok) {
-                        const channelData = await channelResponse.json();
+
+                    let channelData: any = null;
+                    let fetchedFromConversation = false;
+
+                    try {
+                        channelData = await apiRequest<any>({
+                            method: 'GET',
+                            path: `/channels/${channelId}`,
+                        });
                         isPersisted = channelData.persist_messages ?? false;
                         logger.log(`[NATS] Fetched channel info: persist_messages=${isPersisted}`);
-                    } else {
-                        logger.log(`[NATS] Failed to fetch channel info (${channelResponse.status}), cleaning up`);
-                        // Channel not accessible, clean up
-                        setMessages(prev => {
-                            const newMap = new Map(prev);
-                            newMap.delete(channelId);
-                            return newMap;
-                        });
-                        return;
+                    } catch (channelError) {
+                        logger.log(`[NATS] Channel lookup failed, trying conversations API`, channelError);
+                        // If not found in channels, try conversations API (for DMs/conversations)
+                        try {
+                            channelData = await apiRequest<any>({
+                                method: 'GET',
+                                path: `/conversations/${channelId}`,
+                            });
+                            fetchedFromConversation = true;
+                            // For conversations, we consider them as persisted by default
+                            isPersisted = true;
+                            logger.log(`[NATS] Fetched conversation info: type=${channelData.type}`);
+                        } catch (conversationError) {
+                            logger.log(`[NATS] Failed to fetch channel/conversation info, cleaning up`, conversationError);
+                            // Channel not accessible, clean up
+                            setMessages(prev => {
+                                const newMap = new Map(prev);
+                                newMap.delete(channelId);
+                                return newMap;
+                            });
+                            return;
+                        }
                     }
+
+                    // Update channel info with fetched data for the endpoint selection logic below
+                    const rawType = (channelData.type || 'public') as Channel['type'];
+                    const normalizedType: Channel['type'] = fetchedFromConversation ? 'conversation' : rawType;
+                    const inferredConversationType: Channel['conversation_type'] | undefined = fetchedFromConversation
+                        ? (channelData.type === 'group' ? 'group' : 'private_message')
+                        : undefined;
+                    const createdAt = channelData.createdAt || channelData.created || new Date().toISOString();
+                    channel = {
+                        id: channelData.id,
+                        name: channelData.name || '',
+                        description: channelData.description || '',
+                        createdAt,
+                        created: createdAt,
+                        updated: channelData.updated || createdAt,
+                        persist_messages: isPersisted,
+                        allow_guest_messages: fetchedFromConversation ? false : (channelData.allow_guest_messages || false),
+                        allow_guest_uploads: fetchedFromConversation ? false : (channelData.allow_guest_uploads || false),
+                        is_private: fetchedFromConversation ? true : (channelData.is_private || false),
+                        type: normalizedType,
+                        conversation_type: inferredConversationType,
+                        max_members: channelData.max_members || (fetchedFromConversation ? (channelData.max_members || 2) : 1000),
+                        role: 'member',
+                        sort_order: 0,
+                        message_count: channelData.message_count || 0,
+                        require_auth_to_send: channelData.require_auth_to_send || false,
+                        allowed_senders: channelData.allowed_senders || 'all',
+                        target_user: fetchedFromConversation ? channelData.target_user : undefined
+                    };
                 } catch (error) {
                     logger.log(`[NATS] Error fetching channel info, cleaning up:`, error);
                     // Clean up on error
@@ -354,19 +429,40 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                 }
             }
 
-            // Use the appropriate endpoint based on persistence setting
-            const endpoint = isPersisted
-                ? `/api/channels/${channelId}/messages/persisted?limit=${limit}`
-                : `/api/channels/${channelId}/messages?limit=${limit}`;
+            // Use the appropriate endpoint based on channel type
+            let apiPath: string;
+            const isConversationChannel =
+                !!channel &&
+                (channel.type === 'conversation' ||
+                    channel.type === 'private_message' ||
+                    channel.type === 'dm' ||
+                    typeof channel.conversation_type !== 'undefined');
 
-            logger.log(`[NATS] Using endpoint: ${endpoint} (persisted: ${isPersisted})`);
+            if (isConversationChannel) {
+                // For conversations (DMs or groups), use the conversations API
+                apiPath = `/conversations/${channelId}/messages?limit=${limit}`;
+                logger.log(
+                    `[NATS] Using conversation endpoint: /api${apiPath} (type: ${channel?.type}, conversation_type: ${channel?.conversation_type || 'unknown'})`
+                );
+            } else {
+                // For regular channels, use the channels API
+                apiPath = isPersisted
+                    ? `/channels/${channelId}/messages/persisted?limit=${limit}`
+                    : `/channels/${channelId}/messages?limit=${limit}`;
+                logger.log(`[NATS] Using channel endpoint: /api${apiPath} (persisted: ${isPersisted})`);
+            }
 
-            const response = await fetch(endpoint);
-            if (!response.ok) {
-                logger.error(`Failed to fetch history for ${channelId}:`, response.statusText);
+            let history: Message[] = [];
+            try {
+                const data = await apiRequest<Message[]>({
+                    method: 'GET',
+                    path: apiPath,
+                });
+                history = Array.isArray(data) ? data : [];
+            } catch (error) {
+                logger.error(`Failed to fetch history for ${channelId}:`, error);
                 return;
             }
-            const history: Message[] = await response.json();
             logger.log(`[NATS] Fetched ${history.length} messages for ${channelId}`);
 
             setMessages((prev) => {
@@ -468,11 +564,11 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                     try {
                         const message = codecRef.current.decode(msg.data) as Message;
 
-                        // Check if this is a message in a left DM channel - if so, reactivate it
+                        // Check if this is a message in a left private_message channel - if so, reactivate it
                         setChannels(prev => {
                             const channel = prev.find(ch => ch.id === channelId);
-                            if (channel && channel.type === 'dm' && channel.isLeft) {
-                                logger.log(`[NATS] Reactivating left DM channel: ${channel.name}`);
+                            if (channel && (channel.type === 'private_message' || channel.type === 'dm') && channel.isLeft) {
+                                logger.log(`[NATS] Reactivating left private_message channel: ${channel.name}`);
                                 const updatedChannels = prev.map(ch => {
                                     if (ch.id === channelId) {
                                         return { ...ch, isLeft: false };
@@ -541,7 +637,87 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
         ncRef.current.publish(subject, codecRef.current.encode(message));
     };
 
-    
+    // Saved Messages functionality
+    const subscribeToSavedMessages = useCallback((
+        onSavedMessage: (message: SavedMessage) => void,
+        onSavedMessageDeleted: (messageId: string) => void
+    ) => {
+        if (!ncRef.current || !connected) {
+            logger.error('Not connected to NATS for saved messages');
+            return;
+        }
+
+        const subject = 'saved-messages.updates';
+        logger.log(`[NATS] Subscribing to saved messages: ${subject}`);
+
+        try {
+            const sub = ncRef.current.subscribe(subject);
+
+            (async () => {
+                for await (const msg of sub) {
+                    try {
+                        const data = codecRef.current.decode(msg.data);
+
+                        if (data.type === 'saved' && data.message) {
+                            onSavedMessage(data.message as SavedMessage);
+                        } else if (data.type === 'deleted' && data.messageId) {
+                            onSavedMessageDeleted(data.messageId);
+                        }
+                    } catch (err) {
+                        logger.error('Failed to decode saved message:', err);
+                    }
+                }
+            })();
+        } catch (err) {
+            logger.error('Failed to subscribe to saved messages:', err);
+        }
+    }, [connected]);
+
+    const unsubscribeFromSavedMessages = useCallback(() => {
+        // This would typically store the subscription reference for cleanup
+        // For now, this is handled in the cleanup useEffect
+    }, []);
+
+    const saveMessageToChannel = useCallback(async (
+        messageId: string,
+        channelId: string,
+        content: string,
+        messageType: string,
+        originalTimestamp: string,
+        channelName: string,
+        sender: string,
+        tags?: string[]
+    ) => {
+        try {
+            const response = await apiRequest({
+                method: 'POST',
+                path: '/messages/save',
+                body: {
+                    messageId,
+                    channelId,
+                    content,
+                    messageType,
+                    originalTimestamp,
+                    channelName,
+                    sender,
+                    tags: tags || [],
+                },
+            });
+
+            logger.info('Message saved successfully:', response);
+            return response;
+        } catch (error) {
+            logger.error('Failed to save message:', error);
+            throw error;
+        }
+    }, []);
+
+    const getSavedMessage = useCallback((messageId: string): SavedMessage | undefined => {
+        // This would typically fetch from local state or API
+        // For now, this is handled by the SavedMessageManager
+        return undefined;
+    }, []);
+
     return {
         connected,
         channels,
@@ -550,5 +726,9 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
         unsubscribeFromChannel,
         publishMessage,
         setChannelList, // Allow external components to set channels
+        subscribeToSavedMessages,
+        unsubscribeFromSavedMessages,
+        saveMessageToChannel,
+        getSavedMessage,
     };
 };

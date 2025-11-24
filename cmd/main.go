@@ -1,4 +1,4 @@
-//go:generate bash -c "export PATH=$PATH:$HOME/go/bin && swag init -g ../internal/api/routes/auth.go --output docs"
+//go:generate bash -c "export PATH=$PATH:$HOME/go/bin && swag init -g ./main.go -o ../docs --parseDependency --parseInternal"
 
 package main
 
@@ -19,6 +19,26 @@ import (
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 )
+
+// @title NiteChat API
+// @version 1.0
+// @description A lightweight messaging application with ed25519 signature authentication
+// @termsOfService http://swagger.io/terms/
+
+// @contact.name API Support
+// @contact.email support@litmsg.com
+
+// @license.name MIT
+// @license.url https://opensource.org/licenses/MIT
+
+// @host localhost:8090
+// @BasePath /
+
+// @securityDefinitions.apikey ApiKeyAuth
+// @in header
+// @name X-Pubkey
+// @name X-Signature
+// @name X-Timestamp
 
 func main() {
 	app := pocketbase.New()

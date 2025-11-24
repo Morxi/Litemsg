@@ -45,7 +45,7 @@ func RegisterConversationRoutes(se *core.ServeEvent, natsManager *nats.Manager) 
 type ConversationResponse struct {
 	ID             string                 `json:"id"`
 	Name           string                 `json:"name"`
-	Type           string                 `json:"type"` // "dm" or "group"
+	Type           string                 `json:"type"` // "private_message" or "group"
 	Description    string                 `json:"description"`
 	Avatar         string                 `json:"avatar"`
 	MaxMembers     int                    `json:"max_members"`
@@ -55,7 +55,7 @@ type ConversationResponse struct {
 	Updated        time.Time              `json:"updated"`
 	LastMessage    *MessageInfo           `json:"last_message,omitempty"`
 	Members        []ConversationMember   `json:"members,omitempty"`
-	TargetUser     *map[string]interface{} `json:"target_user,omitempty"` // For DM conversations
+	TargetUser     *map[string]interface{} `json:"target_user,omitempty"` // For private_message conversations
 	UnreadCount    int                    `json:"unread_count"`
 	UserRole       string                 `json:"user_role"`
 	Muted          bool                   `json:"muted"`
@@ -82,15 +82,15 @@ type MessageInfo struct {
 
 type CreateConversationRequest struct {
 	Name        string   `json:"name"`
-	Type        string   `json:"type"` // "dm" or "group"
+	Type        string   `json:"type"` // "private_message" or "group"
 	Description string   `json:"description"`
-	UserIDs     []string `json:"user_ids"` // For DM: [target_user_id], for group: [user1, user2, ...]
+	UserIDs     []string `json:"user_ids"` // For private_message: [target_user_id], for group: [user1, user2, ...]
 	MaxMembers  int      `json:"max_members"`
 }
 
 // GetUserConversations returns all conversations for the authenticated user
 // @Summary Get user conversations
-// @Description Get all private conversations (DMs and groups) for the authenticated user
+// @Description Get all private conversations (private_messages and groups) for the authenticated user
 // @Tags conversations
 // @Accept json
 // @Produce json
@@ -178,9 +178,9 @@ func GetUserConversations(e *core.RequestEvent) error {
 			Muted:       muted,
 		}
 
-		// For DM conversations, show the other user's info
-		if conversation.GetString("type") == "dm" {
-			// Get the other user in the DM
+		// For private_message conversations, show the other user's info
+		if conversation.GetString("type") == "private_message" {
+			// Get the other user in the private message
 			conversationMemberships, _ := e.App.FindRecordsByFilter(
 				"private_conversation_members",
 				"conversation = {:conversation} && user != {:user}",
@@ -217,7 +217,7 @@ func GetUserConversations(e *core.RequestEvent) error {
 
 // CreateConversation creates a new private conversation
 // @Summary Create conversation
-// @Description Create a new private conversation (DM or group)
+// @Description Create a new private conversation (private_message or group)
 // @Tags conversations
 // @Accept json
 // @Produce json
@@ -249,19 +249,19 @@ func CreateConversation(e *core.RequestEvent, natsManager *nats.Manager) error {
 	if req.Type == "" {
 		return e.BadRequestError("Conversation type is required", nil)
 	}
-	if req.Type != "dm" && req.Type != "group" {
-		return e.BadRequestError("Conversation type must be 'dm' or 'group'", nil)
+	if req.Type != "private_message" && req.Type != "group" {
+		return e.BadRequestError("Conversation type must be 'private_message' or 'group'", nil)
 	}
 
-	// For DM conversations
-	if req.Type == "dm" {
+	// For private_message conversations
+	if req.Type == "private_message" {
 		if len(req.UserIDs) != 1 {
-			return e.BadRequestError("DM conversations must have exactly one target user", nil)
+			return e.BadRequestError("Private message conversations must have exactly one target user", nil)
 		}
 
 		targetUserID := req.UserIDs[0]
 		if targetUserID == authUser.Id {
-			return e.BadRequestError("Cannot create DM with yourself", nil)
+			return e.BadRequestError("Cannot create private message with yourself", nil)
 		}
 
 		// Check if target user exists
@@ -270,10 +270,10 @@ func CreateConversation(e *core.RequestEvent, natsManager *nats.Manager) error {
 			return e.NotFoundError("Target user not found", err)
 		}
 
-		// Check if DM already exists between these users
+		// Check if private message already exists between these users
 		existingConversations, err := e.App.FindRecordsByFilter(
 			"private_conversations",
-			"type = 'dm'",
+			"type = 'private_message'",
 			"",
 			0, 0,
 			nil,
@@ -293,11 +293,11 @@ func CreateConversation(e *core.RequestEvent, natsManager *nats.Manager) error {
 				)
 
 				if authMembership != nil && targetMembership != nil {
-					// DM already exists, return it
+					// Private message already exists, return it
 					convResponse := ConversationResponse{
 						ID:          conv.Id,
 						Name:        targetUser.GetString("nickname"),
-						Type:        "dm",
+						Type:        "private_message",
 						Description: conv.GetString("description"),
 						MaxMembers:  2,
 						MemberCount: 2,
@@ -316,8 +316,8 @@ func CreateConversation(e *core.RequestEvent, natsManager *nats.Manager) error {
 			}
 		}
 
-		// Create new DM conversation
-		return createNewDMConversation(e, natsManager, authUser, targetUser)
+		// Create new private message conversation
+		return createNewPrivateMessageConversation(e, natsManager, authUser, targetUser)
 	}
 
 	// For group conversations
@@ -342,8 +342,8 @@ func CreateConversation(e *core.RequestEvent, natsManager *nats.Manager) error {
 	return createNewGroupConversation(e, natsManager, authUser, req)
 }
 
-// Helper function to create new DM conversation
-func createNewDMConversation(e *core.RequestEvent, natsManager *nats.Manager, authUser, targetUser *core.Record) error {
+// Helper function to create new private message conversation
+func createNewPrivateMessageConversation(e *core.RequestEvent, natsManager *nats.Manager, authUser, targetUser *core.Record) error {
 	// Create conversation record
 	conversationCollection, err := e.App.FindCollectionByNameOrId("private_conversations")
 	if err != nil {
@@ -351,7 +351,7 @@ func createNewDMConversation(e *core.RequestEvent, natsManager *nats.Manager, au
 	}
 
 	conversation := core.NewRecord(conversationCollection)
-	conversation.Set("type", "dm")
+	conversation.Set("type", "private_message")
 	conversation.Set("max_members", 2)
 	conversation.Set("member_count", 2)
 	conversation.Set("created_by", authUser.Id)
@@ -395,7 +395,7 @@ func createNewDMConversation(e *core.RequestEvent, natsManager *nats.Manager, au
 		systemMsg.Set("conversation_id", conversation.Id)
 		systemMsg.Set("message_id", messageID)
 		systemMsg.Set("sender", authUser.Id)
-		systemMsg.Set("content", fmt.Sprintf("Direct message started with %s", targetUser.GetString("nickname")))
+		systemMsg.Set("content", fmt.Sprintf("Private message started with %s", targetUser.GetString("nickname")))
 		systemMsg.Set("message_type", "system")
 		systemMsg.Set("timestamp", time.Now().UTC())
 		systemMsg.Set("edited", false)
@@ -407,7 +407,7 @@ func createNewDMConversation(e *core.RequestEvent, natsManager *nats.Manager, au
 	convResponse := ConversationResponse{
 		ID:          conversation.Id,
 		Name:        targetUser.GetString("nickname"),
-		Type:        "dm",
+		Type:        "private_message",
 		Description: "",
 		MaxMembers:  2,
 		MemberCount: 2,
@@ -592,8 +592,8 @@ func GetConversationDetails(e *core.RequestEvent) error {
 		Muted:       membership.GetBool("muted"),
 	}
 
-	// For DM conversations, show the other user's info
-	if conversation.GetString("type") == "dm" {
+	// For private_message conversations, show the other user's info
+	if conversation.GetString("type") == "private_message" {
 		for _, member := range memberDetails {
 			if member.UserID != authUser.Id {
 				convResponse.Name = member.Nickname
@@ -710,14 +710,14 @@ func LeaveConversation(e *core.RequestEvent) error {
 		return e.NotFoundError("Conversation not found", err)
 	}
 
-	// For DM conversations, just remove the user
-	if conversation.GetString("type") == "dm" {
+	// For private_message conversations, just remove the user
+	if conversation.GetString("type") == "private_message" {
 		if err := e.App.Delete(membership); err != nil {
 			return e.InternalServerError("Failed to leave conversation", err)
 		}
 
 		return e.JSON(http.StatusOK, map[string]string{
-			"message": "Left DM conversation successfully",
+			"message": "Left private message conversation successfully",
 		})
 	}
 

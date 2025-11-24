@@ -1,10 +1,10 @@
 import type { Channel } from "@/hooks/useNatsClient";
-import { Bot, Edit, Trash2, Users, Volume2 } from "lucide-react";
+import { Bot, Edit, Trash2, Users, Volume2, LogOut } from "lucide-react";
 import type { RefObject } from "react";
 
 interface ChannelContextMenuProps {
     contextMenu: { x: number; y: number; channel: Channel } | null;
-    contextMenuRef: RefObject<HTMLDivElement>;
+    contextMenuRef: RefObject<HTMLDivElement | null>;
     isPushSupported: boolean;
     isSubscribedTo: (channelId: string) => boolean;
     subscribePush: (channelId: string) => void;
@@ -15,6 +15,7 @@ interface ChannelContextMenuProps {
     openBotDialog: (channel: Channel) => void;
     openMemberDialog: (channel: Channel) => void;
     openDeleteDialog: (channel: Channel) => void;
+    openLeaveDialog: (channel: Channel) => void;
     onClose: () => void;
 }
 
@@ -31,6 +32,7 @@ export default function ChannelContextMenu({
     openBotDialog,
     openMemberDialog,
     openDeleteDialog,
+    openLeaveDialog,
     onClose
 }: ChannelContextMenuProps) {
     if (!contextMenu) return null;
@@ -82,7 +84,8 @@ export default function ChannelContextMenu({
 
             {isAdmin ? (
                 <>
-                    {channel.type !== 'dm' && (
+                    {/* Admin-only actions for regular channels */}
+                    {channel.type !== 'private_message' && (
                         <>
                             <button
                                 className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground w-full text-left"
@@ -108,40 +111,43 @@ export default function ChannelContextMenu({
                                 Manage Members
                             </button>
 
-                            <button
-                                className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-destructive hover:text-destructive-foreground text-destructive w-full text-left"
-                                onClick={() => openDeleteDialog(channel)}
-                            >
-                                <Trash2 className="mr-2 h-4 w-4" />
-                                Delete Channel
-                            </button>
+                            <div className="h-px bg-border my-1" />
                         </>
                     )}
-                    {channel.type === 'dm' && (
+
+                    {/* Admin can both leave and delete channels - separate options */}
+                    <button
+                        className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-orange-600 hover:text-orange-50 text-orange-600 w-full text-left"
+                        onClick={() => openLeaveDialog(channel)}
+                    >
+                        <LogOut className="mr-2 h-4 w-4" />
+                        {channel.type === 'private_message' ? 'Leave Chat' : 'Leave Channel'}
+                    </button>
+
+                    {/* Admin can delete regular channels (but not private chats) */}
+                    {channel.type !== 'private_message' && (
                         <button
                             className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-destructive hover:text-destructive-foreground text-destructive w-full text-left"
                             onClick={() => openDeleteDialog(channel)}
                         >
                             <Trash2 className="mr-2 h-4 w-4" />
-                            Leave Chat
+                            Delete Channel
                         </button>
                     )}
                 </>
             ) : (
                 <>
-                    {/* For non-admin users, show leave chat option for DM channels */}
-                    {channel.type === 'dm' && (
-                        <button
-                            className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-destructive hover:text-destructive-foreground text-destructive w-full text-left"
-                            onClick={() => openDeleteDialog(channel)}
-                        >
-                            <Trash2 className="mr-2 h-4 w-4" />
-                            Leave Chat
-                        </button>
-                    )}
+                    {/* For non-admin users, only show leave option */}
+                    <button
+                        className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-orange-600 hover:text-orange-50 text-orange-600 w-full text-left"
+                        onClick={() => openLeaveDialog(channel)}
+                    >
+                        <LogOut className="mr-2 h-4 w-4" />
+                        {channel.type === 'private_message' ? 'Leave Chat' : 'Leave Channel'}
+                    </button>
 
-                    {/* Show no actions message if push is not supported and it's not a DM channel */}
-                    {!isPushSupported && channel.type !== 'dm' && (
+                    {/* Show no actions message if push is not supported */}
+                    {!isPushSupported && (
                         <button
                             className="relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground w-full text-left text-muted-foreground cursor-not-allowed"
                             disabled

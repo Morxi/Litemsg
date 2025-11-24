@@ -24,10 +24,11 @@ type Message struct {
 	Nickname  string    `json:"nickname"`
 	Content   string    `json:"content"`
 	Timestamp time.Time `json:"timestamp"`
-	Type      string    `json:"type,omitempty"` // "message", "update", "delete"
-	Pubkey    string    `json:"pubkey"`         // Ed25519 public key (hex encoded)
-	SiteHost  string    `json:"site_host"`      // User's originating site
-	Signature string    `json:"signature"`      // Ed25519 signature (hex encoded)
+	Type      string    `json:"type,omitempty"`      // "message", "update", "delete"
+	ReplyTo   string    `json:"reply_to,omitempty"`  // Reply to message ID
+	Pubkey    string    `json:"pubkey"`             // Ed25519 public key (hex encoded)
+	SiteHost  string    `json:"site_host"`          // User's originating site
+	Signature string    `json:"signature"`          // Ed25519 signature (hex encoded)
 }
 
 // ChannelEvent represents a channel-related system event

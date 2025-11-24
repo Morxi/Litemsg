@@ -1,28 +1,28 @@
-import { useState, useCallback } from 'react';
-import {
-  DndContext,
-  closestCenter,
-  KeyboardSensor,
-  PointerSensor,
-  useSensor,
-  useSensors,
-  DragOverlay,
-  type DragStartEvent,
-  type DragEndEvent,
-} from '@dnd-kit/core';
-import {
-  arrayMove,
-  SortableContext,
-  sortableKeyboardCoordinates,
-  verticalListSortingStrategy,
-  useSortable,
-} from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
-import { Database, GripVertical, Hash, Volume2, User, Lock, Bookmark } from "lucide-react";
-import type { MouseEvent } from "react";
 import type { UserChannel } from "@/lib/api";
 import { updateChannelSortOrder } from "@/lib/api";
 import { getPublicKey } from "@/lib/crypto";
+import {
+    closestCenter,
+    DndContext,
+    DragOverlay,
+    KeyboardSensor,
+    PointerSensor,
+    useSensor,
+    useSensors,
+    type DragEndEvent,
+    type DragStartEvent
+} from '@dnd-kit/core';
+import {
+    arrayMove,
+    SortableContext,
+    sortableKeyboardCoordinates,
+    useSortable,
+    verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { Bookmark, Database, GripVertical, Hash, Lock, User, Volume2 } from "lucide-react";
+import type { MouseEvent } from "react";
+import { useCallback, useState } from 'react';
 
 interface SortableChannelListProps {
     channels: UserChannel[];
@@ -87,27 +87,26 @@ function SortableChannelItem({
             style={style}
             className="group"
         >
+            <div
+                {...attributes}
+                {...listeners}
+                className="cursor-grab active:cursor-grabbing opacity-0 group-hover:opacity-50 transition-opacity duration-200 absolute inset-0 z-10"
+                style={{ touchAction: 'none' }}
+            />
             <button
                 onClick={handleClick}
                 onContextMenu={handleContextMenu}
-                className={`w-full flex items-center gap-2 px-4 py-2 text-left transition-colors ${
-                    isSelected
+                className={`w-full flex items-center gap-2 px-4 py-2 text-left transition-colors relative z-0 ${isSelected
                         ? 'bg-accent text-accent-foreground'
                         : 'text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground'
-                }`}
+                    }`}
                 title={channel.description}
             >
-                {/* Drag handle */}
-                <div
-                    {...attributes}
-                    {...listeners}
-                    className="cursor-grab active:cursor-grabbing opacity-50 group-hover:opacity-100 transition-all duration-200 hover:opacity-80"
-                >
-                    <GripVertical className="h-4 w-4 text-muted-foreground" />
-                </div>
+                {/* Drag handle indicator */}
+                <GripVertical className="h-4 w-4 text-muted-foreground flex-shrink-0" />
 
                 {/* Channel icon based on type */}
-                {channel.type === 'dm' ? (
+                {channel.type === 'private_message' ? (
                     <User className="h-4 w-4 text-purple-500" />
                 ) : channel.type === 'owner' ? (
                     <Bookmark className="h-4 w-4 text-green-500" />
@@ -140,10 +139,14 @@ function DragOverlayItem({ channel }: { channel: UserChannel | null }) {
     if (!channel) return null;
 
     return (
-        <div className="w-full flex items-center gap-2 px-4 py-2 text-left bg-accent/80 text-accent-foreground border-2 border-dashed border-accent-foreground/20">
-            <GripVertical className="h-4 w-4" />
+        <div
+            className="w-full flex items-center gap-2 px-4 py-2 text-left bg-accent text-accent-foreground border border-accent-foreground/20 shadow-lg opacity-90"
+        >
+            {/* Drag handle indicator */}
+            <GripVertical className="h-4 w-4 flex-shrink-0" />
+
             {/* Channel icon based on type */}
-            {channel.type === 'dm' ? (
+            {channel.type === 'private_message' ? (
                 <User className="h-4 w-4 text-purple-500" />
             ) : channel.type === 'owner' ? (
                 <Bookmark className="h-4 w-4 text-green-500" />

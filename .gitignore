@@ -39,3 +39,6 @@ pb_public/
 **/node_modules/
 
 *.log
+
+
+**/*.bak

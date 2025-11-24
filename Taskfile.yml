@@ -13,7 +13,7 @@ tasks:
       - echo "Generating Swagger documentation..."
       - |
         export PATH=$PATH:$HOME/go/bin && \
-        swag init -g internal/api/routes/auth.go --output docs
+        go generate generate.go
       - echo "✓ Documentation generated in docs/"
 
   install-swag:

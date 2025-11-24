@@ -1,42 +1,29 @@
-import ChannelHeader from "@/components/dashboard/ChannelHeader";
-import ChannelSidebar from "@/components/dashboard/ChannelSidebar";
-import ChatArea from "@/components/dashboard/ChatArea";
-import ChannelContextMenu from "@/components/dashboard/ChannelContextMenu";
-import MessageContextMenu from "@/components/dashboard/MessageContextMenu";
-import StatsSidebar from "@/components/dashboard/StatsSidebar";
-import { useCryptoAuth } from "@/hooks/use-crypto-auth";
-import { useNatsClient, type Channel, type ChannelEvent, type Message as NatsMessage } from "@/hooks/useNatsClient";
-import { usePushNotifications } from "@/hooks/usePushNotifications";
-import { useUserMetadata } from "@/hooks/useUserMetadata";
-import { createChannel as apiCreateChannel, deleteChannel as apiDeleteChannel, deleteMessage as apiDeleteMessage, editMessage as apiEditMessage, leaveChannel, sendMessage as apiSendMessage, updateChannel as apiUpdateChannel, uploadFile as apiUploadFile, getUserChannels, getPublicChannels, type UserChannel } from "@/lib/api";
-import { getPrivateKey } from "@/lib/crypto";
-import { logger } from "@/lib/logger";
-import { signChatMessage } from "@/lib/message";
-import { LayoutDashboard, Server } from "lucide-react";
-import { useEffect, useRef, useCallback, type RefObject } from "react";
+import { useCallback } from "react";
 import { useLocation } from "react-router-dom";
 
-import type { AttachmentMeta, AttachmentPayload, Message as DashboardMessage } from "@/components/dashboard/types";
+import { usePushNotifications } from "@/hooks/usePushNotifications";
+import { logger } from "@/lib/logger";
 import { useDashboardStore } from "@/store/dashboardStore";
+import { getPrivateKey } from "@/lib/crypto";
+import { LayoutDashboard, Server } from "lucide-react";
+import type { Channel } from "@/hooks/useNatsClient";
+
+// New modular components and hooks
+import { DashboardShell } from "@/components/dashboard/DashboardShell";
+import ChatLayout from "@/components/dashboard/ChatLayout";
+import FileUploadManager from "@/components/dashboard/FileUploadManager";
+import ContextMenuManager from "@/components/dashboard/ContextMenuManager";
+import { useChannelData } from "@/hooks/useChannelData";
+import { useChannelActions } from "@/hooks/useChannelActions";
+import ChannelExplorerPage from "@/components/dashboard/ChannelExplorerPage";
+
+import type { Message as DashboardMessage } from "@/components/dashboard/types";
 
 export default function Dashboard() {
-    const {
-        isAuthenticated,
-        isGuest,
-        isAdmin,
-        nickname,
-        userId,
-        publicKey,
-        avatar,
-        isLoading,
-        logout,
-        hasLocalKeys,
-        refreshAuth,
-        updateAvatar
-    } = useCryptoAuth();
-    const { getUserMetadata, prefetchUsers } = useUserMetadata();
     const location = useLocation();
 
+    // Store selectors - get only what we need
+    const store = useDashboardStore();
     const {
         isSettingsOpen,
         setIsSettingsOpen,
@@ -80,6 +67,10 @@ export default function Dashboard() {
         setDeleteChannelDialogOpen,
         channelToDelete,
         setChannelToDelete,
+        leaveChannelDialogOpen,
+        setLeaveChannelDialogOpen,
+        channelToLeave,
+        setChannelToLeave,
         contextMenu,
         setContextMenu,
         botDialogOpen,
@@ -96,8 +87,6 @@ export default function Dashboard() {
         setNewBotDescription,
         botError,
         setBotError,
-        isDragging,
-        setIsDragging,
         uploadingFiles,
         setUploadingFiles,
         messageContextMenu,
@@ -110,7 +99,6 @@ export default function Dashboard() {
         setEditMessageContent,
         unreadCounts,
         setUnreadCounts,
-        lastReadTimestamp,
         setLastReadTimestamp,
         userMetadataMap,
         setUserMetadataMap,
@@ -124,1053 +112,541 @@ export default function Dashboard() {
         setIsLoadingUserChannels,
         enableUserSorting,
         setEnableUserSorting,
+        showChannelExplorer,
+        setShowChannelExplorer,
         memberDialogOpen,
         setMemberDialogOpen,
         manageMemberChannel,
         setManageMemberChannel
-    } = useDashboardStore();
-    const showRegisterDialog = !isAuthenticated && !isGuest;
-    const handleToggleAutoSwitch = useCallback(() => {
-        const next = !autoSwitchOnNewMessage;
-        logger.log(`[Dashboard] Toggling auto-switch from ${autoSwitchOnNewMessage} to ${next}`);
-        toggleAutoSwitch();
-        if (typeof window !== "undefined") {
-            const stored = window.localStorage.getItem('litechat-auto-switch');
-            logger.log(`[Dashboard] Stored value in localStorage: ${stored}`);
-            logger.log(`[Dashboard] Auto-switch on new message: ${next ? 'enabled' : 'disabled'}`);
-        }
-    }, [autoSwitchOnNewMessage, toggleAutoSwitch]);
-    const contextMenuRef = useRef<HTMLDivElement>(null);
-    const messageContextMenuRef = useRef<HTMLDivElement>(null);
-    const fileInputRef = useRef<HTMLInputElement>(null);
-    const setChannelListRef = useRef<((channels: Channel[]) => void) | null>(null);
+    } = store;
 
-    // Load channels - different logic for authenticated vs guest users
-    const refreshAllChannelData = useCallback(async () => {
-        try {
-            setIsLoadingUserChannels(true);
-
-            if (isAuthenticated && publicKey) {
-                // Authenticated user: get complete user channel information
-                const response = await getUserChannels(publicKey);
-                const userChannelsData = response.channels;
-
-                // Convert UserChannel to Channel format for NATS client
-                const channelsForNats: Channel[] = userChannelsData.map(uc => ({
-                    id: uc.id,
-                    name: uc.name,
-                    description: uc.description,
-                    createdAt: uc.created || '',
-                    created: uc.created || '',
-                    updated: uc.updated || '',
-                    max_members: uc.max_members || 1000,
-                    is_private: uc.is_private || false,
-                    type: uc.type as 'public' | 'dm' | 'owner' || 'public',
-                    persist_messages: uc.persist_messages,
-                    allow_guest_messages: uc.allow_guest_messages,
-                    allow_guest_uploads: uc.allow_guest_uploads,
-                    message_count: uc.message_count,
-                    role: (uc.role as 'owner' | 'admin' | 'member') || 'member',
-                    sort_order: uc.sort_order,
-                    target_user: uc.target_user ? {
-                        id: uc.target_user.id,
-                        nickname: uc.target_user.nickname,
-                        avatar: uc.target_user.avatar
-                    } : undefined
-                }));
-
-                logger.log('[Dashboard] Loaded user channels');
-
-                // Update both local state and NATS client state
-                setLocalChannels(channelsForNats); // Use Channel[] format for consistency
-                setChannelListRef.current?.(channelsForNats); // Update NATS client with correct type
-                setUserChannels(userChannelsData);
-                setEnableUserSorting(true);
-            } else {
-                // Guest user: only get public channels
-                const publicChannelsData = await getPublicChannels();
-
-                // Convert PublicChannel to Channel format
-                const channelsForNats: Channel[] = publicChannelsData.map(channel => ({
-                    id: channel.id,
-                    name: channel.name,
-                    description: channel.description,
-                    sort_order: 0,
-                    type: 'public' as const,
-                    is_private: false,
-                    created: channel.created,
-                    updated: channel.updated,
-                    createdAt: channel.created,
-                    persist_messages: channel.persist_messages,
-                    allow_guest_messages: channel.allow_guest_messages,
-                    allow_guest_uploads: channel.allow_guest_uploads,
-                    message_count: channel.message_count,
-                    max_members: 1000, // Default value
-                }));
-
-                // Update both local state and NATS client state
-                setLocalChannels(channelsForNats); // Use Channel[] format for consistency
-                setChannelListRef.current?.(channelsForNats); // Update NATS client
-                setUserChannels([]); // Empty for guests
-                setEnableUserSorting(false); // No sorting for guests
-            }
-
-        } catch (error) {
-            logger.error('Failed to refresh channel data:', error);
-            setLocalChannels([]);
-            setChannelListRef.current?.([]); // Update NATS client
-            setUserChannels([]);
-            setEnableUserSorting(false);
-        } finally {
-            setIsLoadingUserChannels(false);
-        }
-    }, [isAuthenticated, publicKey, setEnableUserSorting, setIsLoadingUserChannels, setLocalChannels, setUserChannels]);
-
-    // Load channels when auth state changes
-    useEffect(() => {
-        refreshAllChannelData();
-    }, [refreshAllChannelData]);
-
-    // Handle channel events from NATS
-    const handleChannelEvent = useCallback((event: ChannelEvent) => {
-        logger.log('[Dashboard] Channel event received:', event);
-
-        // When a new channel is created, refresh the channel list
-        if (event.type === 'created') {
-            logger.log('[Dashboard] New channel created, refreshing list...');
-            refreshAllChannelData();
-        }
-    }, [refreshAllChannelData]);
-
-    // Handle new messages and auto-switch to channel
-    const handleNewMessage = useCallback((channelId: string, message: NatsMessage) => {
-        logger.log(`[Dashboard] New message in channel ${channelId} from ${message.nickname}:`, message.content);
-        logger.log(`[Dashboard] Auto-switch enabled: ${autoSwitchOnNewMessage}`);
-
-        // Don't process messages from current user for unread counts
-        if (message.pubkey !== publicKey) {
-            // Only increment unread count if not currently viewing this channel
-            // OR if viewing the channel but page doesn't have focus
-            if (selectedChannel !== channelId || !document.hasFocus()) {
-                setUnreadCounts(prev => {
-                    const newCounts = new Map(prev);
-                    const currentCount = newCounts.get(channelId) || 0;
-                    newCounts.set(channelId, currentCount + 1);
-                    return newCounts;
-                });
-            }
-        }
-
-        // Check if auto-switch is enabled
-        if (!autoSwitchOnNewMessage) {
-            logger.log(`[Dashboard] Auto-switch is disabled, skipping auto-switch logic`);
-            return;
-        }
-
-        // Don't switch if the message is from the current user
-        if (message.pubkey === publicKey) {
-            return;
-        }
-
-        // Auto-switch logic: only switch if user is not currently in an active channel
-        // or if the message is a DM (higher priority)
-        const selectedIsSaved = selectedChannel ? (localChannels.find(ch => ch.id === selectedChannel)?.type === 'owner') : false;
-        const shouldAutoSwitch = !selectedChannel || selectedIsSaved ||
-            (selectedChannel === channelId && !document.hasFocus()); // if same channel but user not focused
-
-        // Higher priority for DM messages
-        const isDMChannel = localChannels.find(ch => ch.id === channelId && ch.type === 'dm');
-        const isHighPriority = isDMChannel;
-
-        logger.log(`[Dashboard] Auto-switch conditions: shouldAutoSwitch=${shouldAutoSwitch}, isHighPriority=${isHighPriority}, selectedChannel=${selectedChannel}, channelId=${channelId}`);
-
-        if (shouldAutoSwitch && isHighPriority) {
-            logger.log(`[Dashboard] Auto-switching to channel ${channelId} (conditions met)`);
-            setSelectedChannel(channelId);
-
-            // Update unread counts - clear unread for this channel since we're switching to it
-            setUnreadCounts(prev => {
-                const newCounts = new Map(prev);
-                newCounts.delete(channelId);
-                return newCounts;
-            });
-        } else {
-            logger.log(`[Dashboard] Not auto-switching. shouldAutoSwitch=${shouldAutoSwitch}, isHighPriority=${isHighPriority}`);
-        }
-    }, [selectedChannel, publicKey, localChannels, autoSwitchOnNewMessage, setSelectedChannel, setUnreadCounts]);
-
-    const { connected, channels: natsChannels, messages, subscribeToChannel, publishMessage, setChannelList } = useNatsClient({
-        onChannelEvent: handleChannelEvent,
-        onNewMessage: handleNewMessage,
-        onChannelRefreshNeeded: refreshAllChannelData,
-        onChannelShouldSubscribe: (channelId: string) => {
-            // Auto-subscribe to new channels when they're added
-            subscribeToChannel(channelId).catch(err => {
-                logger.error(`[Dashboard] Failed to auto-subscribe to channel ${channelId}:`, err);
-            });
-        }
-    });
-
-    useEffect(() => {
-        setChannelListRef.current = setChannelList;
-    }, [setChannelList]);
-
-    // Handle channel reordering
-    const handleChannelsReorder = useCallback((newChannels: UserChannel[]) => {
-        setUserChannels(newChannels);
-    }, [setUserChannels]);
-
-    const {
-        isSupported: isPushSupported,
-        isSubscribedTo,
-        subscribe: subscribePush,
-        unsubscribe: unsubscribePush,
-        isLoading: isPushLoading
-    } = usePushNotifications();
-
-    const navItems = [
-        { href: "/", label: "Chat", icon: LayoutDashboard },
-        { href: "/nats", label: "NATS Settings", icon: Server },
-    ];
-
-    const handleCopyPrivateKey = async () => {
-        const privateKey = getPrivateKey();
-        if (!privateKey) {
-            alert("❌ Private key not found");
-            return;
-        }
-
-        try {
-            await navigator.clipboard.writeText(privateKey);
-            setCopySuccess(true);
-            setTimeout(() => setCopySuccess(false), 2000);
-        } catch {
-            alert("❌ Failed to copy private key. Please try downloading instead.");
-        }
-    };
-
-    const handleDownloadPrivateKey = () => {
-        const privateKey = getPrivateKey();
-        if (!privateKey) {
-            alert("❌ Private key not found");
-            return;
-        }
-
-        const blob = new Blob([privateKey], { type: "text/plain" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `NiteChat-private-key-${nickname}.txt`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-    };
-
-    // Note: Registration is now handled by RegisterDialog in DashboardLayout
-    // No redirect needed here
-
-    // Subscribe to selected channel and mark as read
-    useEffect(() => {
-        if (selectedChannel && connected) {
-            subscribeToChannel(selectedChannel);
-            // Mark channel as read when selected
-            setUnreadCounts(prev => {
-                const next = new Map(prev);
-                next.set(selectedChannel, 0);
-                return next;
-            });
-            // Store the current timestamp as last read
-            setLastReadTimestamp(prev => {
-                const next = new Map(prev);
-                next.set(selectedChannel, new Date().toISOString());
-                return next;
-            });
-        }
-    }, [selectedChannel, connected, subscribeToChannel, setLastReadTimestamp, setUnreadCounts]);
-
-    // Additional effect to handle clearing unread counts when already in a channel
-    // This handles cases like page refresh when already in a channel
-    useEffect(() => {
-        if (selectedChannel) {
-            // Clear unread count for the selected channel immediately
-            setUnreadCounts(prev => {
-                const next = new Map(prev);
-                next.set(selectedChannel, 0);
-                return next;
-            });
-
-            // Update last read timestamp even if not connected yet
-            setLastReadTimestamp(prev => {
-                const next = new Map(prev);
-                next.set(selectedChannel, new Date().toISOString());
-                return next;
-            });
-        }
-    }, [selectedChannel, setLastReadTimestamp, setUnreadCounts]);
-
-    // Handle page focus/blur to clear unread counts for current channel
-    useEffect(() => {
-        const handleFocus = () => {
-            // When page gains focus, clear unread count for current channel
-            if (selectedChannel) {
-                setUnreadCounts(prev => {
-                    const next = new Map(prev);
-                    next.set(selectedChannel, 0);
-                    return next;
-                });
-
-                // Update last read timestamp to current time
-                setLastReadTimestamp(prev => {
-                    const next = new Map(prev);
-                    next.set(selectedChannel, new Date().toISOString());
-                    return next;
-                });
-            }
-        };
-
-        // Add focus event listener
-        window.addEventListener('focus', handleFocus);
-
-        // Cleanup
-        return () => {
-            window.removeEventListener('focus', handleFocus);
-        };
-    }, [selectedChannel, setLastReadTimestamp, setUnreadCounts]);
-
-    // Track unread messages for non-selected channels
-    // This effect only runs when messages change, not when lastReadTimestamp changes
-    useEffect(() => {
-        if (!selectedChannel || messages.size === 0) return;
-
-        localChannels.forEach(channel => {
-            // Skip selected channel (it's already marked as read)
-            if (channel.id === selectedChannel) return;
-
-            const channelMessages = messages.get(channel.id);
-            if (!channelMessages || channelMessages.length === 0) return;
-
-            const lastRead = lastReadTimestamp.get(channel.id);
-            if (!lastRead) {
-                // First time seeing this channel, don't count existing messages as unread
-                // They are considered "read" by default when loaded
-                setLastReadTimestamp(prev => {
-                    const next = new Map(prev);
-                    // Set last read to the timestamp of the newest message we know about
-                    const newestTimestamp = channelMessages
-                        .map(msg => new Date(msg.timestamp))
-                        .reduce((newest, current) => current > newest ? current : newest, new Date(0));
-                    next.set(channel.id, newestTimestamp.toISOString());
-                    return next;
-                });
-                return;
-            }
-
-            // Only count messages that are newer than our last read timestamp
-            // and that we haven't already counted
-            const unreadCount = unreadCounts.get(channel.id) || 0;
-            const lastReadDate = new Date(lastRead);
-
-            // Find new messages since last read
-            const newUnreadMessages = channelMessages.filter(msg => {
-                return new Date(msg.timestamp) > lastReadDate;
-            });
-
-            // Only update if we found genuinely new messages
-            if (newUnreadMessages.length > unreadCount) {
-                setUnreadCounts(prev => {
-                    const next = new Map(prev);
-                    next.set(channel.id, newUnreadMessages.length);
-                    return next;
-                });
-            }
-        });
-    }, [messages, localChannels, selectedChannel, lastReadTimestamp, unreadCounts, setLastReadTimestamp, setUnreadCounts]);
-
-    // Prefetch user metadata for messages with pubkeys
-    useEffect(() => {
-        if (!selectedChannel) return;
-        const currentMessages = messages.get(selectedChannel);
-        if (!currentMessages) return;
-
-        // Extract unique pubkeys from messages
-        const pubkeys = Array.from(
-            new Set(
-                currentMessages
-                    .map((msg) => msg.pubkey)
-                    .filter((pubkey): pubkey is string => !!pubkey)
-            )
-        );
-
-        // Prefetch user metadata
-        if (pubkeys.length > 0) {
-            prefetchUsers(pubkeys);
-
-            // Fetch and cache metadata
-            pubkeys.forEach(async (pubkey) => {
-                const metadata = await getUserMetadata(pubkey);
-                if (metadata) {
-                    setUserMetadataMap(prev => new Map(prev).set(pubkey, {
-                        is_admin: metadata.is_admin,
-                        avatar: metadata.avatar ?? null,
-                        id: metadata.id,
-                    }));
-                } else {
-                    // User not found or deleted, provide fallback metadata
-                    setUserMetadataMap(prev => new Map(prev).set(pubkey, {
-                        is_admin: false,
-                        avatar: null,
-                        id: '',
-                    }));
-                }
-            });
-        }
-    }, [messages, selectedChannel, getUserMetadata, prefetchUsers, setUserMetadataMap]);
-
-    useEffect(() => {
-        if (!publicKey) return;
-        setUserMetadataMap(prev => {
-            const next = new Map(prev);
-            const existing = next.get(publicKey) ?? { is_admin: isAdmin, id: userId || '', avatar: avatar ?? null };
-            next.set(publicKey, {
-                ...existing,
-                is_admin: isAdmin,
-                avatar: avatar ?? null,
-                ...(userId && { id: userId }),
-            });
-            return next;
-        });
-    }, [publicKey, avatar, isAdmin, userId, setUserMetadataMap]);
-
-    // Close context menu when clicking outside
-    useEffect(() => {
-        const handleClick = (e: MouseEvent) => {
-            if (contextMenuRef.current && !contextMenuRef.current.contains(e.target as Node)) {
-                setContextMenu(null);
-            }
-            if (messageContextMenuRef.current && !messageContextMenuRef.current.contains(e.target as Node)) {
-                setMessageContextMenu(null);
-            }
-        };
-        document.addEventListener("click", handleClick);
-        return () => {
-            document.removeEventListener("click", handleClick);
-        };
-    }, [setContextMenu, setMessageContextMenu]);
-
-    const handleSendMessage = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!messageInput.trim() || !nickname || !selectedChannel) return;
-
-        try {
-            if (isAuthenticated) {
-                // Sign the message (Authenticated User)
-                const signedMsg = await signChatMessage(selectedChannel, nickname, messageInput.trim());
-
-                // Send the signed message via API
-                await apiSendMessage(
-                    signedMsg.channel,
-                    signedMsg.content,
-                    signedMsg.message_id,
-                    signedMsg.timestamp,
-                    signedMsg.message_pubkey,
-                    signedMsg.message_signature
-                );
-            } else {
-                // Guest User: Send directly to NATS (unsigned)
-                await publishMessage(selectedChannel, nickname, messageInput.trim());
-            }
-
-            setMessageInput("");
-        } catch (err) {
-            logger.error("Failed to send message:", err);
-            setErrorMessage(err instanceof Error ? err.message : "Failed to send message");
-        }
-    };
-
-    const handleCreateChannel = async () => {
-        logger.log("handleCreateChannel", newChannelName, newChannelDescription, persistMessages, maxAge, maxMsgs);
-
-        if (!newChannelName.trim()) {
-            setErrorMessage("Channel name is required");
-            return;
-        }
-
-        setErrorMessage("");
-        try {
-            const newChannel = await apiCreateChannel(
-                newChannelName.trim(),
-                newChannelDescription.trim(),
-                persistMessages,
-                !persistMessages ? maxAge : undefined,
-                !persistMessages ? maxMsgs : undefined
-            );
-            setNewChannelName("");
-            setNewChannelDescription("");
-            setPersistMessages(true);
-            setMaxAge(7);
-            setMaxMsgs(1000);
-            setChannelDialogOpen(false);
-
-            // Refresh channel list to show the new channel
-            await refreshAllChannelData();
-
-            // Automatically select the newly created channel
-            if (newChannel && newChannel.id) {
-                setSelectedChannel(newChannel.id);
-            }
-        } catch (err) {
-            const message = err instanceof Error ? err.message : "Failed to create channel";
-            setErrorMessage(message);
-            logger.error("Failed to create channel:", err);
-        }
-    };
-
-    const openBotDialog = async (channel: Channel) => {
-        setBotManageChannel(channel);
-        setBotDialogOpen(true);
-        setContextMenu(null);
-        await fetchBots(channel.id);
-    };
-
-    const openMemberDialog = (channel: Channel) => {
-        setManageMemberChannel(channel);
-        setMemberDialogOpen(true);
-        setContextMenu(null);
-    };
-
-    const fetchBots = async (channelId: string) => {
-        try {
-            const response = await fetch(`/api/channels/${channelId}/bots`);
-            if (response.ok) {
-                const data = await response.json();
-                setBots(data);
-            }
-        } catch (err) {
-            logger.error("Failed to fetch bots:", err);
-        }
-    };
-
-    const handleCreateBot = async () => {
-        if (!newBotName.trim() || !botManageChannel) {
-            setBotError("Bot name is required");
-            return;
-        }
-
-        setBotError("");
-        try {
-            const response = await fetch(`/api/channels/${botManageChannel.id}/bots`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    name: newBotName.trim(),
-                    description: newBotDescription.trim(),
-                }),
-            });
-
-            if (response.ok) {
-                setNewBotName("");
-                setNewBotDescription("");
-                await fetchBots(botManageChannel.id);
-            } else {
-                const error = await response.json();
-                setBotError(error.message || "Failed to create bot");
-            }
-        } catch (err) {
-            setBotError("Failed to create bot");
-            logger.error("Failed to create bot:", err);
-        }
-    };
-
-    const handleDeleteBot = async (botId: string) => {
-        if (!botManageChannel) return;
-
-        try {
-            const response = await fetch(`/api/bots/${botId}`, {
-                method: "DELETE",
-            });
-
-            if (response.ok) {
-                await fetchBots(botManageChannel.id);
-            }
-        } catch (err) {
-            logger.error("Failed to delete bot:", err);
-        }
-    };
-
-    const handleToggleBot = async (botId: string, enabled: boolean) => {
-        if (!botManageChannel) return;
-
-        try {
-            const response = await fetch(`/api/bots/${botId}`, {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ enabled }),
-            });
-
-            if (response.ok) {
-                await fetchBots(botManageChannel.id);
-            }
-        } catch (err) {
-            logger.error("Failed to toggle bot:", err);
-        }
-    };
-
-    const handleRegenerateToken = async (botId: string) => {
-        if (!botManageChannel) return;
-
-        try {
-            const response = await fetch(`/api/bots/${botId}/regenerate-token`, {
-                method: "POST",
-            });
-
-            if (response.ok) {
-                await fetchBots(botManageChannel.id);
-            }
-        } catch (err) {
-            logger.error("Failed to regenerate token:", err);
-        }
-    };
-
-    const copyToClipboard = (text: string) => {
-        navigator.clipboard.writeText(text);
-    };
-
-    const handleUpdateChannel = async () => {
-        if (!editChannelId) return;
-
-        setErrorMessage("");
-        try {
-            await apiUpdateChannel(editChannelId, {
-                description: editChannelDescription.trim(),
-                persist_messages: editPersistMessages,
-            });
-            setEditChannelId(null);
-            setEditChannelDescription("");
-            setEditPersistMessages(true);
-            setEditChannelDialogOpen(false);
-
-            // Refresh channel list to show updated info
-            await refreshAllChannelData();
-        } catch (err) {
-            const message = err instanceof Error ? err.message : "Failed to update channel";
-            setErrorMessage(message);
-            logger.error("Failed to update channel:", err);
-        }
-    };
-
-    const handleDeleteChannel = async () => {
-        if (!channelToDelete || !publicKey) return;
-
-        try {
-            // Check if this is a DM channel - use different deletion method
-            if (channelToDelete.type === 'dm') {
-                // For DM channels, user leaves the channel (removes their membership)
-                await leaveChannel(publicKey, channelToDelete.id);
-                logger.log(`[Dashboard] User left DM channel: ${channelToDelete.name}`);
-            } else {
-                // For other channels, use admin delete (if user has permission)
-                await apiDeleteChannel(channelToDelete.id);
-                logger.log(`[Dashboard] Admin deleted channel: ${channelToDelete.name}`);
-            }
-
-            // If the deleted channel was selected, clear selection
-            if (selectedChannel === channelToDelete.id) {
-                setSelectedChannel(null);
-            }
-
-            setDeleteChannelDialogOpen(false);
-            setChannelToDelete(null);
-
-            // Refresh channel list to remove deleted channel
-            await refreshAllChannelData();
-        } catch (err) {
-            const message = err instanceof Error ? err.message : "Failed to delete channel";
-            setErrorMessage(message);
-            logger.error("Failed to delete channel:", err);
-            setDeleteChannelDialogOpen(false);
-            setChannelToDelete(null);
-        }
-    };
-
-    const openDeleteDialog = (channel: Channel) => {
-        setContextMenu(null);
-        setChannelToDelete(channel);
-        setDeleteChannelDialogOpen(true);
-    };
-
-    const openEditDialog = (channel: Channel) => {
-        setContextMenu(null);
-        setEditChannelId(channel.id);
-        setEditChannelDescription(channel.description);
-        setEditPersistMessages(channel.persist_messages);
-        setEditChannelDialogOpen(true);
-    };
-
-
-    const handleContextMenu = (e: React.MouseEvent, channel: Channel) => {
-        e.preventDefault();
-        setContextMenu({
-            x: e.clientX,
-            y: e.clientY,
-            channel
-        });
-    };
-
-
-    const currentMessages = selectedChannel ? messages.get(selectedChannel) || [] : [];
-    const totalMessages = Array.from(messages.values()).reduce((sum, msgs) => sum + msgs.length, 0);
-
-    // Get unique users from all messages
-    const activeUsers = new Set(
-        Array.from(messages.values()).flat().map(msg => msg.nickname)
-    ).size;
-
-    const selectedChannelInfo = selectedChannel ? localChannels.find(c => c.id === selectedChannel) : null;
-
-    // Saved Messages detection by channel type
-    const isSavedMessages = selectedChannelInfo?.type === 'owner';
-
-    const headerTitle = selectedChannelInfo?.name || selectedChannel || "Select a channel";
-    const headerDescription = selectedChannelInfo?.description || (!selectedChannel ? "Choose a channel from the left sidebar" : "");
-    const messagePlaceholder = isSavedMessages
-        ? "Save a message to yourself"
-        : selectedChannelInfo
-            ? `Message #${selectedChannelInfo.name}`
-            : selectedChannel
-                ? `Message #${selectedChannel}`
-                : "Select a channel to start chatting";
-
-    const sidebarFooterProps = {
-        isSettingsOpen,
-        setIsSettingsOpen,
-        isExportKeyOpen,
-        setIsExportKeyOpen,
-        showPrivateKey,
-        setShowPrivateKey,
-        copySuccess,
-        showRegisterDialog,
-        nickname,
-        avatar,
-        isAuthenticated,
-        isAdmin,
-        userId,
-        hasLocalKeys,
-        connected,
-        selectedChannel,
-        selectedChannelInfo: selectedChannelInfo as Channel | null,
-        isPushSupported,
-        isSubscribedTo,
-        subscribePush,
-        unsubscribePush,
-        isPushLoading,
-        location,
-        refreshAuth,
-        logout,
-        getPrivateKey,
-        handleCopyPrivateKey,
-        handleDownloadPrivateKey,
-        navItems,
-        updateAvatar,
-        autoSwitchOnNewMessage,
-        toggleAutoSwitch: handleToggleAutoSwitch
-    };
-
-    // File upload handlers (only for authenticated users)
-    const handleDragEnter = (e: React.DragEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const canUpload = isAuthenticated || selectedChannelInfo?.allow_guest_uploads;
-        if (!selectedChannel || !canUpload) return;
-        setIsDragging(true);
-    };
-
-    const handleDragLeave = (e: React.DragEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setIsDragging(false);
-    };
-
-    const handleDragOver = (e: React.DragEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-    };
-
-    const handleDrop = async (e: React.DragEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setIsDragging(false);
-
-        const canUpload = isAuthenticated || selectedChannelInfo?.allow_guest_uploads;
-        if (!selectedChannel || !canUpload) return;
-
-        const files = Array.from(e.dataTransfer.files);
-        await uploadFiles(files);
-    };
-
-    const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const canUpload = isAuthenticated || selectedChannelInfo?.allow_guest_uploads;
-        if (!e.target.files || !selectedChannel || !canUpload) return;
-        const files = Array.from(e.target.files);
-        await uploadFiles(files);
-        e.target.value = ""; // Reset input
-    };
-
-    const uploadFiles = async (files: File[]) => {
-        const canUpload = isAuthenticated || selectedChannelInfo?.allow_guest_uploads;
-        if (!selectedChannel || !nickname || !canUpload) return;
-
-        for (const file of files) {
-            const fileName = file.name;
-            setUploadingFiles(prev => [...prev, fileName]);
-
-            try {
-                // Upload file with channel context
-                const uploadResult = await apiUploadFile(file, selectedChannel);
-
-                const fileType = file.type.startsWith("image/") ? "Image" : "File";
-                const fileSizeLabel = (file.size / 1024).toFixed(2);
-
-                const attachmentMeta: AttachmentMeta = {
-                    id: uploadResult.id,
-                    filename: uploadResult.filename ?? uploadResult.file ?? file.name,
-                    originalName: uploadResult.original_filename ?? file.name,
-                    mimeType: uploadResult.mime_type ?? file.type,
-                    size: uploadResult.size ?? file.size,
-                    url: uploadResult.url,
-                };
-
-                const messagePayload: AttachmentPayload = {
-                    type: "attachment",
-                    text: `[${fileType}] ${fileName} (${fileSizeLabel} KB)`,
-                    attachment: attachmentMeta,
-                };
-
-                await publishMessage(selectedChannel, nickname, JSON.stringify(messagePayload));
-            } catch (err) {
-                logger.error("Error uploading file:", err);
-                alert(`Failed to upload ${fileName}: ${err instanceof Error ? err.message : 'Unknown error'}`);
-            } finally {
-                setUploadingFiles(prev => prev.filter(f => f !== fileName));
-            }
-        }
-    };
-
-    // Message editing handlers
-    const handleMessageContextMenu = (e: React.MouseEvent, message: DashboardMessage) => {
-        e.preventDefault();
-
-        // Only show context menu for persistent channels
-        const channel = localChannels.find(c => c.id === selectedChannel);
-        if (!channel?.persist_messages) return;
-
-        setMessageContextMenu({
-            x: e.clientX,
-            y: e.clientY,
-            message
-        });
-    };
-
-    const openEditMessageDialog = () => {
-        if (!messageContextMenu) return;
-
-        setEditingMessage(messageContextMenu.message);
-        setEditMessageContent(messageContextMenu.message.content);
-        setEditMessageDialogOpen(true);
-        setMessageContextMenu(null);
-    };
-
-    const handleEditMessage = async () => {
-        if (!editingMessage || !editMessageContent.trim()) return;
-
-        try {
-            await apiEditMessage(editingMessage.id, editMessageContent.trim());
-
-            // Close dialog - message will be updated via NATS update notice
-            setEditMessageDialogOpen(false);
-            setEditingMessage(null);
-            setEditMessageContent("");
-        } catch (err) {
-            logger.error("Error editing message:", err);
-            alert(err instanceof Error ? err.message : "Error editing message");
-        }
-    };
-
-    const handleDeleteMessage = async (message: DashboardMessage) => {
-        try {
-            await apiDeleteMessage(message.id);
-
-            // Message will be removed via NATS delete notice
-            setMessageContextMenu(null);
-        } catch (err) {
-            logger.error("Error deleting message:", err);
-            alert(err instanceof Error ? err.message : "Error deleting message");
-        }
-    };
-
-    if (isLoading) {
-        return <div className="flex items-center justify-center h-full">Loading...</div>;
-    }
-
+    // Use the new modular hooks and components
     return (
-        <>
-            <div className="flex h-full">
-                {/* Mobile Backdrop */}
-                {mobileMenuOpen && (
-                    <div
-                        className="fixed inset-0 bg-black/50 z-40 md:hidden"
-                        onClick={() => setMobileMenuOpen(false)}
-                    />
-                )}
+        <DashboardShell>
+            {(authState) => {
+                // Extract auth state
+                const { isAuthenticated, isGuest, nickname, userId, publicKey, avatar, isAdmin, hasLocalKeys } = authState;
 
-                <ChannelSidebar
-                    mobileMenuOpen={mobileMenuOpen}
-                    onCloseMobileMenu={() => setMobileMenuOpen(false)}
-                    isAdmin={isAdmin}
-                    channelDialogOpen={channelDialogOpen}
-                    setChannelDialogOpen={setChannelDialogOpen}
-                    newChannelName={newChannelName}
-                    setNewChannelName={setNewChannelName}
-                    newChannelDescription={newChannelDescription}
-                    setNewChannelDescription={setNewChannelDescription}
-                    persistMessages={persistMessages}
-                    setPersistMessages={setPersistMessages}
-                    maxAge={maxAge}
-                    setMaxAge={setMaxAge}
-                    maxMsgs={maxMsgs}
-                    setMaxMsgs={setMaxMsgs}
-                    errorMessage={errorMessage}
-                    setErrorMessage={setErrorMessage}
-                    onCreateChannel={handleCreateChannel}
-                    deleteChannelDialogOpen={deleteChannelDialogOpen}
-                    setDeleteChannelDialogOpen={setDeleteChannelDialogOpen}
-                    channelToDelete={channelToDelete}
-                    onDeleteChannel={handleDeleteChannel}
-                    onCancelDeleteChannel={() => {
-                        setDeleteChannelDialogOpen(false);
-                        setChannelToDelete(null);
-                    }}
-                    memberDialogOpen={memberDialogOpen}
-                    setMemberDialogOpen={setMemberDialogOpen}
-                    manageMemberChannel={manageMemberChannel}
-                    botDialogOpen={botDialogOpen}
-                    setBotDialogOpen={setBotDialogOpen}
-                    botManageChannel={botManageChannel}
-                    bots={bots}
-                    createBotDialogOpen={createBotDialogOpen}
-                    setCreateBotDialogOpen={setCreateBotDialogOpen}
-                    newBotName={newBotName}
-                    setNewBotName={setNewBotName}
-                    newBotDescription={newBotDescription}
-                    setNewBotDescription={setNewBotDescription}
-                    botError={botError}
-                    setBotError={setBotError}
-                    onCreateBot={handleCreateBot}
-                    onDeleteBot={handleDeleteBot}
-                    onToggleBot={handleToggleBot}
-                    onRegenerateToken={handleRegenerateToken}
-                    copyToClipboard={copyToClipboard}
-                    editMessageDialogOpen={editMessageDialogOpen}
-                    setEditMessageDialogOpen={setEditMessageDialogOpen}
-                    editMessageContent={editMessageContent}
-                    setEditMessageContent={setEditMessageContent}
-                    onEditMessage={handleEditMessage}
-                    editChannelDialogOpen={editChannelDialogOpen}
-                    setEditChannelDialogOpen={setEditChannelDialogOpen}
-                    editChannelId={editChannelId}
-                    editChannelDescription={editChannelDescription}
-                    setEditChannelDescription={setEditChannelDescription}
-                    editPersistMessages={editPersistMessages}
-                    setEditPersistMessages={setEditPersistMessages}
-                    onUpdateChannel={handleUpdateChannel}
-                    channels={natsChannels}
-                    selectedChannel={selectedChannel}
-                    onSelectChannel={(channelId) => setSelectedChannel(channelId)}
-                    onContextMenu={handleContextMenu}
-                    unreadCounts={unreadCounts}
-                    isSubscribedTo={isSubscribedTo}
-                    sidebarFooterProps={sidebarFooterProps}
-                    enableUserSorting={enableUserSorting}
-                    userChannels={userChannels}
-                    isLoadingUserChannels={isLoadingUserChannels}
-                    onChannelsReorder={handleChannelsReorder}
-                    isAuthenticated={isAuthenticated}
-                    onRefreshChannels={refreshAllChannelData}
-                />
+                // Initialize channel data hook
+                const channelData = useChannelData({
+                    isAuthenticated,
+                    publicKey,
+                    selectedChannel,
+                    autoSwitchOnNewMessage,
+                    setSelectedChannel,
+                    setUnreadCounts,
+                    setLastReadTimestamp,
+                    setUserMetadataMap,
+                    setLocalChannels,
+                    setUserChannels,
+                    setEnableUserSorting,
+                    setIsLoadingUserChannels
+                });
 
-                {/* Main Content Area */}
-                <div className="flex-1 flex flex-col bg-background min-w-0">
-                    <ChannelHeader
-                        onMobileMenuClick={() => setMobileMenuOpen(true)}
-                        title={headerTitle}
-                        description={headerDescription}
-                        selectedChannelInfo={selectedChannelInfo as Channel | null}
-                        showServerStats={showServerStats}
-                        onToggleServerStats={() => setShowServerStats(!showServerStats)}
-                    />
+                // Define selectedChannelInfo before using it
+                const selectedChannelInfo = selectedChannel ? localChannels.find(c => c.id === selectedChannel) ?? null : null;
 
-                    <div className="flex-1 overflow-hidden">
-                        <div className="h-full flex">
-                            <ChatArea
-                                isDragging={isDragging}
+                // Initialize channel actions hook
+                const channelActions = useChannelActions({
+                    isAuthenticated,
+                    publicKey,
+                    nickname,
+                    selectedChannel,
+                    selectedChannelInfo,
+                    publishMessage: channelData.publishMessage,
+                    setSelectedChannel,
+                    refreshAllChannelData: channelData.refreshAllChannelData,
+                    setErrorMessage,
+                    setMessageInput
+                });
+
+                // UI State and handlers
+                const showRegisterDialog = !isAuthenticated && !isGuest;
+                const handleToggleAutoSwitch = useCallback(() => {
+                    const next = !autoSwitchOnNewMessage;
+                    logger.log(`[Dashboard] Toggling auto-switch from ${autoSwitchOnNewMessage} to ${next}`);
+                    toggleAutoSwitch();
+                    if (typeof window !== "undefined") {
+                        const stored = window.localStorage.getItem('litechat-auto-switch');
+                        logger.log(`[Dashboard] Stored value in localStorage: ${stored}`);
+                        logger.log(`[Dashboard] Auto-switch on new message: ${next ? 'enabled' : 'disabled'}`);
+                    }
+                }, [autoSwitchOnNewMessage, toggleAutoSwitch]);
+
+                // Push notifications
+                const {
+                    isSupported: isPushSupported,
+                    isSubscribedTo,
+                    subscribe: subscribePush,
+                    unsubscribe: unsubscribePush,
+                    isLoading: isPushLoading
+                } = usePushNotifications();
+
+                const navItems = [
+                    { href: "/", label: "Chat", icon: LayoutDashboard },
+                    { href: "/nats", label: "NATS Settings", icon: Server },
+                ];
+
+                // Navigation and auth handlers
+                const handleCopyPrivateKey = async () => {
+                    const privateKey = getPrivateKey();
+                    if (!privateKey) {
+                        alert("❌ Private key not found");
+                        return;
+                    }
+
+                    try {
+                        await navigator.clipboard.writeText(privateKey);
+                        setCopySuccess(true);
+                        setTimeout(() => setCopySuccess(false), 2000);
+                    } catch {
+                        alert("❌ Failed to copy private key. Please try downloading instead.");
+                    }
+                };
+
+                const handleDownloadPrivateKey = () => {
+                    const privateKey = getPrivateKey();
+                    if (!privateKey) {
+                        alert("❌ Private key not found");
+                        return;
+                    }
+
+                    const blob = new Blob([privateKey], { type: "text/plain" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `NiteChat-private-key-${nickname}.txt`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                };
+
+                // Channel management handlers
+                const openBotDialog = async (channel: Channel) => {
+                    setBotManageChannel(channel);
+                    setBotDialogOpen(true);
+                    setContextMenu(null);
+                    await fetchBots(channel.id);
+                };
+
+                const openMemberDialog = (channel: Channel) => {
+                    setManageMemberChannel(channel);
+                    setMemberDialogOpen(true);
+                    setContextMenu(null);
+                };
+
+                const fetchBots = async (channelId: string) => {
+                    try {
+                        const response = await fetch(`/api/channels/${channelId}/bots`);
+                        if (response.ok) {
+                            const data = await response.json();
+                            setBots(data);
+                        }
+                    } catch (err) {
+                        logger.error("Failed to fetch bots:", err);
+                    }
+                };
+
+                const handleCreateBot = async () => {
+                    if (!newBotName.trim() || !botManageChannel) {
+                        setBotError("Bot name is required");
+                        return;
+                    }
+
+                    setBotError("");
+                    try {
+                        const response = await fetch(`/api/channels/${botManageChannel.id}/bots`, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                                name: newBotName.trim(),
+                                description: newBotDescription.trim(),
+                            }),
+                        });
+
+                        if (response.ok) {
+                            setNewBotName("");
+                            setNewBotDescription("");
+                            await fetchBots(botManageChannel.id);
+                        } else {
+                            const error = await response.json();
+                            setBotError(error.message || "Failed to create bot");
+                        }
+                    } catch (err) {
+                        setBotError("Failed to create bot");
+                        logger.error("Failed to create bot:", err);
+                    }
+                };
+
+                const handleDeleteBot = async (botId: string) => {
+                    if (!botManageChannel) return;
+
+                    try {
+                        const response = await fetch(`/api/bots/${botId}`, {
+                            method: "DELETE",
+                        });
+
+                        if (response.ok) {
+                            await fetchBots(botManageChannel.id);
+                        }
+                    } catch (err) {
+                        logger.error("Failed to delete bot:", err);
+                    }
+                };
+
+                const handleToggleBot = async (botId: string, enabled: boolean) => {
+                    if (!botManageChannel) return;
+
+                    try {
+                        const response = await fetch(`/api/bots/${botId}`, {
+                            method: "PATCH",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ enabled }),
+                        });
+
+                        if (response.ok) {
+                            await fetchBots(botManageChannel.id);
+                        }
+                    } catch (err) {
+                        logger.error("Failed to toggle bot:", err);
+                    }
+                };
+
+                const handleRegenerateToken = async (botId: string) => {
+                    if (!botManageChannel) return;
+
+                    try {
+                        const response = await fetch(`/api/bots/${botId}/regenerate-token`, {
+                            method: "POST",
+                        });
+
+                        if (response.ok) {
+                            await fetchBots(botManageChannel.id);
+                        }
+                    } catch (err) {
+                        logger.error("Failed to regenerate token:", err);
+                    }
+                };
+
+                const copyToClipboard = (text: string) => {
+                    navigator.clipboard.writeText(text);
+                };
+
+                // File upload handler
+                const uploadFiles = async (files: File[]) => {
+                    const channelInfo = selectedChannel ? localChannels.find(c => c.id === selectedChannel) : null;
+                    const canUpload = isAuthenticated || channelInfo?.allow_guest_uploads;
+                    if (!selectedChannel || !nickname || !canUpload) return;
+
+                    for (const file of files) {
+                        try {
+                            await channelActions.handleUploadFile(file, selectedChannel, {
+                                setUploadingFiles
+                            });
+                        } catch (err) {
+                            logger.error("Error uploading file:", err);
+                        }
+                    }
+                };
+
+                // Dialog handlers
+                const openDeleteDialog = (channel: Channel) => {
+                    setChannelToDelete(channel);
+                    setDeleteChannelDialogOpen(true);
+                };
+
+                const openLeaveDialog = (channel: Channel) => {
+                    setChannelToLeave(channel);
+                    setLeaveChannelDialogOpen(true);
+                };
+
+                const openEditDialog = (channel: Channel) => {
+                    setEditChannelId(channel.id);
+                    setEditChannelDescription(channel.description);
+                    setEditPersistMessages(channel.persist_messages);
+                    setEditChannelDialogOpen(true);
+                };
+
+                const openEditMessageDialog = () => {
+                    if (!messageContextMenu) return;
+                    setEditingMessage(messageContextMenu.message);
+                    setEditMessageContent(messageContextMenu.message.content);
+                    setEditMessageDialogOpen(true);
+                    setMessageContextMenu(null);
+                };
+
+                const handleDeleteMessage = (message: DashboardMessage) => {
+                    channelActions.handleDeleteMessage(message.id, {
+                        setMessageContextMenu
+                    });
+                };
+
+                const handleEditMessage = () => {
+                    if (!editingMessage || !editMessageContent.trim()) return;
+                    channelActions.handleEditMessage(editingMessage.id, editMessageContent.trim(), {
+                        setEditMessageDialogOpen,
+                        setEditingMessage,
+                        setEditMessageContent
+                    });
+                };
+
+                // Channel reordering
+                const handleChannelsReorder = useCallback((newChannels: any[]) => {
+                    setUserChannels(newChannels);
+                }, [setUserChannels]);
+
+                // Computed values
+                const currentMessages = selectedChannel ? channelData.messages.get(selectedChannel) || [] : [];
+                const totalMessages = Array.from(channelData.messages.values()).reduce((sum, msgs) => sum + msgs.length, 0);
+                const activeUsers = new Set(
+                    Array.from(channelData.messages.values()).flat().map(msg => msg.nickname)
+                ).size;
+                const isSavedMessages = selectedChannelInfo?.type === 'owner';
+
+                const headerTitle = selectedChannelInfo?.name || selectedChannel || "Select a channel";
+                const headerDescription = selectedChannelInfo?.description || (!selectedChannel ? "Choose a channel from the left sidebar" : "");
+                const messagePlaceholder = isSavedMessages
+                    ? "Save a message to yourself"
+                    : selectedChannelInfo
+                        ? `Message #${selectedChannelInfo.name}`
+                        : selectedChannel
+                            ? `Message #${selectedChannel}`
+                            : "Select a channel to start chatting";
+
+                const sidebarFooterProps = {
+                    isSettingsOpen,
+                    setIsSettingsOpen,
+                    isExportKeyOpen,
+                    setIsExportKeyOpen,
+                    showPrivateKey,
+                    setShowPrivateKey,
+                    copySuccess,
+                    showRegisterDialog,
+                    nickname,
+                    avatar,
+                    isAuthenticated,
+                    isAdmin,
+                    userId,
+                    hasLocalKeys,
+                    connected: channelData.connected,
+                    selectedChannel,
+                    selectedChannelInfo: selectedChannelInfo as Channel | null,
+                    isPushSupported,
+                    isSubscribedTo,
+                    subscribePush,
+                    unsubscribePush,
+                    isPushLoading,
+                    location,
+                    refreshAuth: authState.refreshAuth,
+                    logout: authState.logout,
+                    getPrivateKey,
+                    handleCopyPrivateKey,
+                    handleDownloadPrivateKey,
+                    navItems,
+                    updateAvatar: authState.updateAvatar,
+                    autoSwitchOnNewMessage,
+                    toggleAutoSwitch: handleToggleAutoSwitch
+                };
+
+                // Wrap with FileUploadManager
+                return (
+                    <FileUploadManager
+                        isAuthenticated={isAuthenticated}
+                        selectedChannel={selectedChannel}
+                        selectedChannelInfo={selectedChannelInfo || null}
+                        onUploadFiles={uploadFiles}
+                    >
+                        {({ isDragging, fileInputRef, onDragEnter, onDragLeave, onDragOver, onDrop, onFileSelect }) => (
+                            <ContextMenuManager
+                                channelContextMenu={contextMenu}
+                                messageContextMenu={messageContextMenu}
+                                setChannelContextMenu={setContextMenu}
+                                setMessageContextMenu={setMessageContextMenu}
+                                localChannels={localChannels}
                                 selectedChannel={selectedChannel}
-                                isAuthenticated={isAuthenticated}
-                                selectedChannelInfo={selectedChannelInfo as Channel | null}
-                                onDragEnter={handleDragEnter}
-                                onDragLeave={handleDragLeave}
-                                onDragOver={handleDragOver}
-                                onDrop={handleDrop}
-                                currentMessages={currentMessages}
-                                uploadingFiles={uploadingFiles}
-                                userMetadataMap={userMetadataMap}
-                                onMessageContextMenu={handleMessageContextMenu}
-                                fileInputRef={fileInputRef}
-                                onFileSelect={handleFileSelect}
-                                onSendMessage={handleSendMessage}
-                                messageInput={messageInput}
-                                onMessageInputChange={setMessageInput}
-                                messagePlaceholder={messagePlaceholder}
-                                connected={connected}
+                                onEditDialog={openEditDialog}
+                                onBotDialog={openBotDialog}
+                                onMemberDialog={openMemberDialog}
+                                onDeleteDialog={openDeleteDialog}
+                                onLeaveDialog={openLeaveDialog}
+                                onEditMessageDialog={openEditMessageDialog}
+                                onDeleteMessage={handleDeleteMessage}
+                                isPushSupported={isPushSupported}
+                                isSubscribedTo={isSubscribedTo}
+                                subscribePush={subscribePush}
+                                unsubscribePush={unsubscribePush}
+                                isPushLoading={isPushLoading}
+                                isAdmin={isAdmin}
                                 nickname={nickname}
-                            />
-
-                            <StatsSidebar
-                                open={showServerStats}
-                                onClose={() => setShowServerStats(false)}
-                                totalMessages={totalMessages}
-                                currentChannelMessages={currentMessages.length}
-                                activeUsers={activeUsers}
-                                connected={connected}
-                            />
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-      
-            <ChannelContextMenu
-                contextMenu={contextMenu}
-                contextMenuRef={contextMenuRef as RefObject<HTMLDivElement>}
-                isPushSupported={isPushSupported}
-                isSubscribedTo={isSubscribedTo}
-                subscribePush={subscribePush}
-                unsubscribePush={unsubscribePush}
-                isPushLoading={isPushLoading}
-                isAdmin={isAdmin}
-                openEditDialog={openEditDialog}
-                openBotDialog={openBotDialog}
-                openMemberDialog={openMemberDialog}
-                openDeleteDialog={openDeleteDialog}
-                onClose={() => setContextMenu(null)}
-            />
-
-            <MessageContextMenu
-                contextMenu={messageContextMenu}
-                contextMenuRef={messageContextMenuRef as RefObject<HTMLDivElement>}
-                nickname={nickname}
-                openEditMessageDialog={openEditMessageDialog}
-                onDeleteMessage={handleDeleteMessage}
-            />
-        </>
+                            >
+                                {({ onChannelContextMenu, onMessageContextMenu }) => (
+                                    <ChatLayout
+                                        mobileMenuOpen={mobileMenuOpen}
+                                        onCloseMobileMenu={() => setMobileMenuOpen(false)}
+                                        sidebarProps={{
+                                            isAdmin,
+                                            channelDialogOpen,
+                                            setChannelDialogOpen,
+                                            newChannelName,
+                                            setNewChannelName,
+                                            newChannelDescription,
+                                            setNewChannelDescription,
+                                            persistMessages,
+                                            setPersistMessages,
+                                            maxAge,
+                                            setMaxAge,
+                                            maxMsgs,
+                                            setMaxMsgs,
+                                            errorMessage,
+                                            setErrorMessage,
+                                            onCreateChannel: async () => {
+                                                await channelActions.handleCreateChannel(
+                                                    newChannelName,
+                                                    newChannelDescription,
+                                                    persistMessages,
+                                                    maxAge,
+                                                    maxMsgs,
+                                                    {
+                                                        setNewChannelName,
+                                                        setNewChannelDescription,
+                                                        setPersistMessages,
+                                                        setMaxAge,
+                                                        setMaxMsgs,
+                                                        setChannelDialogOpen
+                                                    }
+                                                );
+                                            },
+                                            deleteChannelDialogOpen,
+                                            setDeleteChannelDialogOpen,
+                                            channelToDelete,
+                                            onDeleteChannel: async () => {
+                                                await channelActions.handleDeleteChannel(channelToDelete!, {
+                                                    setDeleteChannelDialogOpen,
+                                                    setChannelToDelete
+                                                });
+                                            },
+                                            onCancelDeleteChannel: () => {
+                                                setDeleteChannelDialogOpen(false);
+                                                setChannelToDelete(null);
+                                            },
+                                            leaveChannelDialogOpen,
+                                            setLeaveChannelDialogOpen,
+                                            channelToLeave,
+                                            onLeaveChannel: async () => {
+                                                await channelActions.handleLeaveChannel(channelToLeave!, {
+                                                    setLeaveChannelDialogOpen,
+                                                    setChannelToLeave
+                                                });
+                                            },
+                                            onCancelLeaveChannel: () => {
+                                                setLeaveChannelDialogOpen(false);
+                                                setChannelToLeave(null);
+                                            },
+                                            memberDialogOpen,
+                                            setMemberDialogOpen,
+                                            manageMemberChannel,
+                                            botDialogOpen,
+                                            setBotDialogOpen,
+                                            botManageChannel,
+                                            bots,
+                                            createBotDialogOpen,
+                                            setCreateBotDialogOpen,
+                                            newBotName,
+                                            setNewBotName,
+                                            newBotDescription,
+                                            setNewBotDescription,
+                                            botError,
+                                            setBotError,
+                                            onCreateBot: handleCreateBot,
+                                            onDeleteBot: handleDeleteBot,
+                                            onToggleBot: handleToggleBot,
+                                            onRegenerateToken: handleRegenerateToken,
+                                            copyToClipboard,
+                                            editMessageDialogOpen,
+                                            setEditMessageDialogOpen,
+                                            editMessageContent,
+                                            setEditMessageContent,
+                                            onEditMessage: handleEditMessage,
+                                            editChannelDialogOpen,
+                                            setEditChannelDialogOpen,
+                                            editChannelId,
+                                            editChannelDescription,
+                                            setEditChannelDescription,
+                                            editPersistMessages,
+                                            setEditPersistMessages,
+                                            onUpdateChannel: async () => {
+                                                await channelActions.handleUpdateChannel(
+                                                    editChannelId!,
+                                                    editChannelDescription,
+                                                    editPersistMessages,
+                                                    {
+                                                        setEditChannelId,
+                                                        setEditChannelDescription,
+                                                        setEditPersistMessages,
+                                                        setEditChannelDialogOpen
+                                                    }
+                                                );
+                                            },
+                                            channels: channelData.channels,
+                                            selectedChannel,
+                                            onSelectChannel: setSelectedChannel,
+                                            onContextMenu: onChannelContextMenu,
+                                            unreadCounts,
+                                            isSubscribedTo,
+                                            sidebarFooterProps,
+                                            enableUserSorting,
+                                            userChannels,
+                                            isLoadingUserChannels,
+                                            onChannelsReorder: handleChannelsReorder,
+                                            isAuthenticated
+                                        }}
+                                        headerProps={{
+                                            onMobileMenuClick: () => setMobileMenuOpen(true),
+                                            title: headerTitle,
+                                            description: headerDescription,
+                                            selectedChannelInfo: selectedChannelInfo as Channel | null,
+                                            showServerStats,
+                                            onToggleServerStats: () => setShowServerStats(!showServerStats)
+                                        }}
+                                        chatAreaProps={{
+                                            isDragging,
+                                            selectedChannel,
+                                            isAuthenticated,
+                                            selectedChannelInfo: selectedChannelInfo as Channel | null,
+                                            onDragEnter: onDragEnter as any,
+                                            onDragLeave: onDragLeave as any,
+                                            onDragOver: onDragOver as any,
+                                            onDrop: onDrop as any,
+                                            currentMessages,
+                                            uploadingFiles,
+                                            userMetadataMap,
+                                            onMessageContextMenu: onMessageContextMenu,
+                                            fileInputRef,
+                                            onFileSelect,
+                                            onSendMessage: (e) => channelActions.handleSendMessage(e, messageInput),
+                                            messageInput,
+                                            onMessageInputChange: setMessageInput,
+                                            messagePlaceholder,
+                                            connected: channelData.connected,
+                                            nickname
+                                        }}
+                                        statsProps={{
+                                            open: showServerStats,
+                                            onClose: () => setShowServerStats(false),
+                                            totalMessages,
+                                            currentChannelMessages: currentMessages.length,
+                                            activeUsers,
+                                            connected: channelData.connected
+                                        }}
+                                        contextMenus={null} // Handled by ContextMenuManager
+                                    />
+                                )}
+                            </ContextMenuManager>
+                        )}
+                    </FileUploadManager>
+                );
+            }}
+        </DashboardShell>
     );
 }
