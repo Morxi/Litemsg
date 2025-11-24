@@ -620,6 +620,7 @@ func EnsureCollections(app core.App) error {
 			"CREATE INDEX idx_channel_messages_type ON channel_messages (message_type)",
 			"CREATE INDEX idx_channel_messages_archived ON channel_messages (archived)",
 			"CREATE UNIQUE INDEX idx_channel_messages_message_id ON channel_messages (message_id)",
+			"CREATE INDEX idx_channel_messages_channel_timestamp_seq ON channel_messages (channel, timestamp DESC, nats_sequence DESC)",
 		}
 
 		if err := app.Save(channelMessageCollection); err != nil {
@@ -1124,71 +1125,152 @@ func EnsureCollections(app core.App) error {
 		log.Println("Created collection: conversation_invitations")
 	}
 
-	// 18. saved_messages (for user saved messages)
+	// 18. saved_messages (redesigned as rich text notes - like Notion/Evernote)
 	savedMessagesCollection, err := app.FindCollectionByNameOrId("saved_messages")
 	if err != nil {
 		savedMessagesCollection = core.NewBaseCollection("saved_messages")
 		savedMessagesCollection.Fields.Add(
-			&core.TextField{Name: "user_id", Required: true}, // User who saved the message
-			&core.TextField{Name: "message_id", Required: true}, // Original message ID
-			&core.TextField{Name: "channel_id", Required: true}, // Original channel ID
-			&core.TextField{Name: "content", Required: true}, // Message content
-			&core.SelectField{
-				Name:      "message_type",
-				Values:    []string{"text", "image", "file", "system"},
-				MaxSelect: 1,
-				Required:  true,
-			},
-			&core.TextField{Name: "original_timestamp", Required: true}, // Original message timestamp
-			&core.TextField{Name: "channel_name", Required: true}, // Channel name for display
-			&core.TextField{Name: "sender", Required: true}, // Message sender
-			&core.JSONField{Name: "tags", MaxSize: 1024}, // Optional tags array
-			&core.TextField{Name: "group_id"}, // Optional group ID
-			&core.AutodateField{Name: "saved_at", OnCreate: true}, // When message was saved
+			&core.TextField{Name: "user_id", Required: true}, // User ID of who owns this saved message
+			&core.TextField{Name: "title", Required: true}, // Note title (can be auto-generated from content)
+			&core.TextField{Name: "content", Required: true}, // Rich text content (HTML/Markdown)
+			&core.TextField{Name: "content_type", Required: true}, // "text", "markdown", "html"
+			&core.TextField{Name: "category"}, // User-defined category (work, personal, important, etc.)
+			&core.TextField{Name: "tags"}, // Comma-separated tags for better organization
+			&core.TextField{Name: "folder"}, // Optional folder organization
+			&core.JSONField{Name: "source_info", MaxSize: 2048}, // JSON object with original message info (optional)
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
 
-		// Add indexes for better query performance
+		// Add indexes for better query performance with proper user isolation
 		savedMessagesCollection.Indexes = []string{
 			"CREATE INDEX idx_saved_messages_user_id ON saved_messages (user_id)",
-			"CREATE INDEX idx_saved_messages_message_id ON saved_messages (message_id)",
-			"CREATE INDEX idx_saved_messages_channel_id ON saved_messages (channel_id)",
-			"CREATE INDEX idx_saved_messages_saved_at ON saved_messages (saved_at)",
-			"CREATE INDEX idx_saved_messages_group_id ON saved_messages (group_id)",
-			"CREATE UNIQUE INDEX idx_saved_messages_user_message ON saved_messages (user_id, message_id)",
+			"CREATE INDEX idx_saved_messages_updated ON saved_messages (user_id, updated DESC)",
+			"CREATE INDEX idx_saved_messages_category ON saved_messages (user_id, category)",
+			"CREATE INDEX idx_saved_messages_folder ON saved_messages (user_id, folder)",
+			"CREATE INDEX idx_saved_messages_content ON saved_messages (user_id, content)", // Only index content for full-text search
 		}
+
+		// Set access rules - users can only access their own saved messages
+		savedMessagesCollection.ListRule = types.Pointer("user_id = '{user}'") // Users only see their own saved messages
+		savedMessagesCollection.ViewRule = types.Pointer("user_id = '{user}'")
+		savedMessagesCollection.CreateRule = types.Pointer("user_id = '{user}'")
+		savedMessagesCollection.UpdateRule = types.Pointer("user_id = '{user}'")
+		savedMessagesCollection.DeleteRule = types.Pointer("user_id = '{user}'")
 
 		if err := app.Save(savedMessagesCollection); err != nil {
 			return err
 		}
-		log.Println("Created collection: saved_messages")
-	}
+		log.Println("Created collection: saved_messages (rich text notes design)")
+	} else {
+		// Update existing collection to rich text schema
+		needsUpdate := false
+		hasOldFields := false
+		oldFields := []string{"original_message_id", "original_channel_id", "message_source", "message_id", "channel_name", "sender", "sender_nickname", "original_timestamp", "sender_pubkey", "attachments"}
 
-	// 19. saved_message_groups (for organizing saved messages)
-	savedMessageGroupsCollection, err := app.FindCollectionByNameOrId("saved_message_groups")
-	if err != nil {
-		savedMessageGroupsCollection = core.NewBaseCollection("saved_message_groups")
-		savedMessageGroupsCollection.Fields.Add(
-			&core.TextField{Name: "user_id", Required: true}, // User who owns the group
-			&core.TextField{Name: "name", Required: true}, // Group name
-			&core.TextField{Name: "description"}, // Group description
-			&core.TextField{Name: "color"}, // Group color (hex)
-			&core.NumberField{Name: "message_count", Required: true}, // Number of messages in group
-			&core.AutodateField{Name: "created", OnCreate: true},
-			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
-		)
-
-		// Add indexes for better query performance
-		savedMessageGroupsCollection.Indexes = []string{
-			"CREATE INDEX idx_saved_message_groups_user_id ON saved_message_groups (user_id)",
-			"CREATE UNIQUE INDEX idx_saved_message_groups_user_name ON saved_message_groups (user_id, name)",
+		// Check if we need to migrate from old schema
+		for _, fieldName := range oldFields {
+			if savedMessagesCollection.Fields.GetByName(fieldName) != nil {
+				hasOldFields = true
+				break
+			}
 		}
 
-		if err := app.Save(savedMessageGroupsCollection); err != nil {
-			return err
+		if hasOldFields {
+			log.Println("Migrating saved_messages to rich text notes design - dropping and recreating collection")
+
+			// Delete the old collection since we can't change field types
+			if err := app.Delete(savedMessagesCollection); err != nil {
+				log.Printf("Failed to delete old saved_messages collection: %v", err)
+				return err
+			}
+
+			// Create new collection with correct schema
+			savedMessagesCollection = core.NewBaseCollection("saved_messages")
+			savedMessagesCollection.Fields.Add(
+				&core.TextField{Name: "user_id", Required: true}, // User ID of who owns this saved message
+				&core.TextField{Name: "title", Required: true}, // Note title (can be auto-generated from content)
+				&core.TextField{Name: "content", Required: true}, // Rich text content (HTML/Markdown)
+				&core.TextField{Name: "content_type", Required: true}, // "text", "markdown", "html"
+				&core.TextField{Name: "category"}, // User-defined category (work, personal, important, etc.)
+				&core.TextField{Name: "tags"}, // Comma-separated tags for better organization
+				&core.TextField{Name: "folder"}, // Optional folder organization
+				&core.JSONField{Name: "source_info", MaxSize: 2048}, // JSON object with original message info (optional)
+				&core.AutodateField{Name: "created", OnCreate: true},
+				&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+			)
+
+			// Add indexes for better query performance with proper user isolation
+			savedMessagesCollection.Indexes = []string{
+				"CREATE INDEX idx_saved_messages_user_id ON saved_messages (user_id)",
+				"CREATE INDEX idx_saved_messages_updated ON saved_messages (user_id, updated DESC)",
+				"CREATE INDEX idx_saved_messages_category ON saved_messages (user_id, category)",
+				"CREATE INDEX idx_saved_messages_folder ON saved_messages (user_id, folder)",
+				"CREATE INDEX idx_saved_messages_content ON saved_messages (user_id, content)", // Only index content for full-text search
+			}
+
+			// Set access rules - users can only access their own saved messages
+			savedMessagesCollection.ListRule = types.Pointer("user_id = '{user}'") // Users only see their own saved messages
+			savedMessagesCollection.ViewRule = types.Pointer("user_id = '{user}'")
+			savedMessagesCollection.CreateRule = types.Pointer("user_id = '{user}'")
+			savedMessagesCollection.UpdateRule = types.Pointer("user_id = '{user}'")
+			savedMessagesCollection.DeleteRule = types.Pointer("user_id = '{user}'")
+
+			needsUpdate = true
+		} else {
+			// Add missing fields for rich text design
+			if savedMessagesCollection.Fields.GetByName("title") == nil {
+				savedMessagesCollection.Fields.Add(&core.TextField{Name: "title", Required: true})
+				needsUpdate = true
+			}
+			if savedMessagesCollection.Fields.GetByName("content") == nil {
+				savedMessagesCollection.Fields.Add(&core.TextField{Name: "content", Required: true})
+				needsUpdate = true
+			}
+			if savedMessagesCollection.Fields.GetByName("content_type") == nil {
+				savedMessagesCollection.Fields.Add(&core.TextField{Name: "content_type", Required: true})
+				needsUpdate = true
+			}
+			if savedMessagesCollection.Fields.GetByName("source_info") == nil {
+				savedMessagesCollection.Fields.Add(&core.JSONField{Name: "source_info", MaxSize: 2048})
+				needsUpdate = true
+			}
 		}
-		log.Println("Created collection: saved_message_groups")
+
+		// Update indexes only if we didn't delete and recreate
+		if !hasOldFields {
+			newIndexes := []string{
+				"CREATE INDEX idx_saved_messages_user_id ON saved_messages (user_id)",
+				"CREATE INDEX idx_saved_messages_updated ON saved_messages (user_id, updated DESC)",
+				"CREATE INDEX idx_saved_messages_category ON saved_messages (user_id, category)",
+				"CREATE INDEX idx_saved_messages_folder ON saved_messages (user_id, folder)",
+				"CREATE INDEX idx_saved_messages_content ON saved_messages (user_id, content)", // Only index content for full-text search
+			}
+
+			if strings.Join(savedMessagesCollection.Indexes, "\n") != strings.Join(newIndexes, "\n") {
+				savedMessagesCollection.Indexes = newIndexes
+				needsUpdate = true
+			}
+		}
+
+		// Set proper access rules for user isolation (only if we didn't delete and recreate)
+		if !hasOldFields {
+			if savedMessagesCollection.ListRule == nil || *savedMessagesCollection.ListRule != "user_id = '{user}'" {
+				savedMessagesCollection.ListRule = types.Pointer("user_id = '{user}'")
+				savedMessagesCollection.ViewRule = types.Pointer("user_id = '{user}'")
+				savedMessagesCollection.CreateRule = types.Pointer("user_id = '{user}'")
+				savedMessagesCollection.UpdateRule = types.Pointer("user_id = '{user}'")
+				savedMessagesCollection.DeleteRule = types.Pointer("user_id = '{user}'")
+				needsUpdate = true
+			}
+		}
+
+		if needsUpdate {
+			if err := app.Save(savedMessagesCollection); err != nil {
+				return err
+			}
+			log.Println("Updated collection: saved_messages (rich text notes design)")
+		}
 	}
 
 	// Create default admin user if not present

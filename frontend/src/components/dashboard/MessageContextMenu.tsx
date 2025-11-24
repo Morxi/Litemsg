@@ -1,6 +1,9 @@
+import React from "react";
 import type { Message } from "@/components/dashboard/types";
-import { Edit, Trash2 } from "lucide-react";
+import { Edit, Trash2, Bookmark } from "lucide-react";
 import type { RefObject } from "react";
+import { useNatsClient } from '@/hooks/useNatsClient';
+import { logger } from '@/lib/logger';
 
 interface MessageContextMenuProps {
     contextMenu: { x: number; y: number; message: Message } | null;
@@ -8,6 +11,7 @@ interface MessageContextMenuProps {
     nickname?: string | null;
     openEditMessageDialog: () => void;
     onDeleteMessage: (message: Message) => void;
+    selectedChannelName?: string;
 }
 
 export default function MessageContextMenu({
@@ -15,18 +19,68 @@ export default function MessageContextMenu({
     contextMenuRef,
     nickname,
     openEditMessageDialog,
-    onDeleteMessage
+    onDeleteMessage,
+    selectedChannelName = "Unknown Channel"
 }: MessageContextMenuProps) {
     if (!contextMenu) return null;
 
     const canModify = contextMenu.message.nickname === nickname;
+    const [isSaving, setIsSaving] = React.useState(false);
+    const { saveMessageToChannel } = useNatsClient();
+
+    const handleSaveToSavedMessages = async () => {
+        try {
+            setIsSaving(true);
+
+            const savedMessage = await saveMessageToChannel(
+                contextMenu.message.content,
+                contextMenu.message.messageType || 'text',
+                undefined, // title (will be auto-generated)
+                'favorite', // category
+                undefined, // tags
+                undefined, // folder
+                {
+                    originalMessageId: contextMenu.message.id,
+                    originalChannelName: selectedChannelName,
+                    originalSender: contextMenu.message.nickname,
+                    originalSenderPubkey: contextMenu.message.pubkey,
+                    originalTimestamp: contextMenu.message.timestamp,
+                    source: 'context_menu_save'
+                } // sourceInfo
+            );
+
+            logger.info('Message saved to Saved Messages:', savedMessage);
+
+            // Show success feedback (could add toast notification here)
+            alert('Message saved to Saved Messages!');
+
+        } catch (error) {
+            logger.error('Failed to save message to Saved Messages:', error);
+            alert('Failed to save message. Please try again.');
+        } finally {
+            setIsSaving(false);
+        }
+    };
 
     return (
         <div
             ref={contextMenuRef}
-            className="fixed z-50 w-48 rounded-md border border-border bg-popover shadow-lg py-1"
+            className="fixed z-50 w-56 rounded-md border border-border bg-popover shadow-lg py-1"
             style={{ top: contextMenu.y, left: contextMenu.x }}
         >
+            {/* Save to Saved Messages - available for all messages */}
+            <button
+                onClick={handleSaveToSavedMessages}
+                disabled={isSaving}
+                className="flex w-full items-center px-4 py-2 text-sm text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+                <Bookmark className="mr-2 h-4 w-4" />
+                {isSaving ? 'Saving...' : 'Save to Saved Messages'}
+            </button>
+
+            <div className="h-px bg-border my-1" />
+
+            {/* Edit and Delete - only for own messages */}
             <button
                 onClick={() => {
                     if (canModify) {

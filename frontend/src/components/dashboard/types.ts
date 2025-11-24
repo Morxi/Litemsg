@@ -15,6 +15,8 @@ export interface Message {
     timestamp: string;
     pubkey?: string;
     edited?: boolean;
+    messageType?: string;
+    natsSequence?: number; // NATS流序列号，用于确保消息顺序
 }
 
 export interface AttachmentMeta {

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"strconv"
+	"time"
 
 	"github.com/morxi/NiteChat/internal/nats"
 	"github.com/pocketbase/pocketbase/core"
@@ -22,8 +23,26 @@ func parseLimit(raw string, defaultLimit int) int {
 	return defaultLimit
 }
 
+// parseOffset parses an offset parameter with a default value
+func parseOffset(raw string, defaultOffset int) int {
+	if raw == "" {
+		return defaultOffset
+	}
+
+	if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 {
+		return parsed
+	}
+
+	return defaultOffset
+}
+
 // fetchPersistedMessages retrieves persisted messages from the database
 func fetchPersistedMessages(app core.App, channelIdentifier string, limit int) ([]nats.Message, error) {
+	return fetchPersistedMessagesWithOffset(app, channelIdentifier, limit, 0)
+}
+
+// fetchPersistedMessagesWithOffset retrieves persisted messages from the database with offset support
+func fetchPersistedMessagesWithOffset(app core.App, channelIdentifier string, limit int, offset int) ([]nats.Message, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -53,39 +72,65 @@ func fetchPersistedMessages(app core.App, channelIdentifier string, limit int) (
 	// Use the channel ID for querying messages
 	channelId := channelRecord.Id
 
-	records, err := app.FindRecordsByFilter(
-		"chat_messages",
-		"channel = {:channelId}",
-		"-timestamp",
-		limit,
-		0,
-		map[string]interface{}{"channelId": channelId},
-	)
+	// 使用原生SQL查询以确保正确的排序和性能
+	// 按时间戳降序，然后按NATS序列号降序，确保同一秒内的消息也能正确排序
+	query := `
+		SELECT message_id, channel, content, timestamp,
+		       pubkey as sender_pubkey, signature, nats_sequence
+		FROM chat_messages
+		WHERE channel = {:channelId} AND archived = false
+		ORDER BY timestamp DESC, nats_sequence DESC
+		LIMIT {:limit} OFFSET {:offset}
+	`
+
+	var results []struct {
+		MessageId      string    `db:"message_id"`
+		Channel        string    `db:"channel"`
+		Content        string    `db:"content"`
+		Timestamp      string    `db:"timestamp"`
+		SenderPubkey   string    `db:"sender_pubkey"`
+		Signature      string    `db:"signature"`
+		NatsSequence   int64     `db:"nats_sequence"`
+	}
+
+	err = app.DB().NewQuery(query).
+		Bind(map[string]interface{}{
+			"channelId": channelId,
+			"limit":     limit,
+			"offset":    offset,
+		}).
+		All(&results)
+
 	if err != nil {
 		return nil, err
 	}
 
-	messages := make([]nats.Message, 0, len(records))
-	for i := len(records) - 1; i >= 0; i-- {
-		record := records[i]
-		timestamp := record.GetDateTime("timestamp")
-		// If user_id is present, fetch latest nickname
-		nickname := record.GetString("nickname")
-		userID := record.GetString("user_id")
-		if userID != "" {
-			if user, err := app.FindRecordById("chat_users", userID); err == nil {
-				nickname = user.GetString("nickname")
+	messages := make([]nats.Message, 0, len(results))
+	for _, row := range results {
+		nickname := ""
+
+		// 从用户表获取昵称
+		if row.SenderPubkey != "" {
+			if user, err := app.FindRecordsByFilter("chat_users", "pubkey = {:pubkey}", "", 1, 0, map[string]interface{}{"pubkey": row.SenderPubkey}); err == nil && len(user) > 0 {
+				nickname = user[0].GetString("nickname")
 			}
 		}
 
+		// Parse timestamp
+		parsedTime, err := time.Parse(time.RFC3339, row.Timestamp)
+		if err != nil {
+			// Fallback to current time if parsing fails
+			parsedTime = time.Now()
+		}
+
 		messages = append(messages, nats.Message{
-			ID:        record.GetString("message_id"),
-			Channel:   record.GetString("channel"),
+			ID:        row.MessageId,
+			Channel:   row.Channel,
 			Nickname:  nickname,
-			Content:   record.GetString("content"),
-			Timestamp: timestamp.Time(),
-			Pubkey:    record.GetString("pubkey"),
-			Signature: record.GetString("signature"),
+			Content:   row.Content,
+			Timestamp: parsedTime,
+			Pubkey:    row.SenderPubkey,
+			Signature: row.Signature,
 		})
 	}
 

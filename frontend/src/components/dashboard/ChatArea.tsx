@@ -1,9 +1,11 @@
 import MessageInput from "@/components/dashboard/MessageInput";
-import MessageList from "@/components/dashboard/MessageList";
+import VirtualMessageList from "@/components/dashboard/VirtualMessageList";
 import { Upload } from "lucide-react";
 import type { Channel } from "@/hooks/useNatsClient";
 import type { Message } from "@/components/dashboard/types";
 import type { ChangeEvent, DragEvent, FormEvent, MouseEvent, RefObject } from "react";
+import { useMessageLoader } from "@/hooks/useMessageLoader";
+import { useCallback, useEffect } from "react";
 
 interface ChatAreaProps {
     isDragging: boolean;
@@ -26,6 +28,8 @@ interface ChatAreaProps {
     messagePlaceholder: string;
     connected: boolean;
     nickname?: string | null;
+    // 虚拟列表相关props
+    onLoadMoreMessages: (channelId: string, offset: number, limit: number) => Promise<Message[]>;
 }
 
 export default function ChatArea({
@@ -48,8 +52,83 @@ export default function ChatArea({
     onMessageInputChange,
     messagePlaceholder,
     connected,
-    nickname
+    nickname,
+    onLoadMoreMessages
 }: ChatAreaProps) {
+    // 创建加载更多消息的包装函数
+    const handleLoadMore = useCallback(async (offset: number, limit: number) => {
+        if (!onLoadMoreMessages || !selectedChannel) return [];
+        return onLoadMoreMessages(selectedChannel, offset, limit);
+    }, [onLoadMoreMessages, selectedChannel]);
+
+    // 确保初始消息按时间正序排列，同一秒内的消息按NATS序列号排序
+    const sortedInitialMessages = [...currentMessages].sort((a, b) => {
+        const aTime = new Date(a.timestamp).getTime();
+        const bTime = new Date(b.timestamp).getTime();
+
+        if (aTime === bTime) {
+            // 时间戳相同时，按NATS序列号排序
+            const aSeq = a.natsSequence || 0;
+            const bSeq = b.natsSequence || 0;
+            return aSeq - bSeq;
+        }
+
+        return aTime - bTime;
+    });
+
+    // 使用消息加载Hook
+    const messageLoader = useMessageLoader({
+        initialMessages: sortedInitialMessages,
+        onLoadMore: handleLoadMore,
+        pageSize: 50
+    });
+
+    // 当频道改变时重置消息
+    useEffect(() => {
+        const sortedMessages = [...currentMessages].sort((a, b) => {
+            const aTime = new Date(a.timestamp).getTime();
+            const bTime = new Date(b.timestamp).getTime();
+
+            if (aTime === bTime) {
+                // 时间戳相同时，按NATS序列号排序
+                const aSeq = a.natsSequence || 0;
+                const bSeq = b.natsSequence || 0;
+                return aSeq - bSeq;
+            }
+
+            return aTime - bTime;
+        });
+        messageLoader.resetMessages(sortedMessages);
+    }, [selectedChannel]);
+
+    // 监听currentMessages的变化，添加新消息到messageLoader
+    useEffect(() => {
+        // 只有当messageLoader已经有消息时才处理新消息添加
+        if (messageLoader.messages.length > 0) {
+            const currentMessageIds = new Set(messageLoader.messages.map(msg => msg.id));
+            const newMessages = currentMessages.filter(msg => !currentMessageIds.has(msg.id));
+
+            // 批量添加新消息（应该按时间顺序添加）
+            if (newMessages.length > 0) {
+                // 确保消息按时间戳排序，同一秒内的消息按NATS序列号排序
+                const sortedNewMessages = newMessages.sort((a, b) => {
+                    const aTime = new Date(a.timestamp).getTime();
+                    const bTime = new Date(b.timestamp).getTime();
+
+                    if (aTime === bTime) {
+                        // 时间戳相同时，按NATS序列号排序
+                        const aSeq = a.natsSequence || 0;
+                        const bSeq = b.natsSequence || 0;
+                        return aSeq - bSeq;
+                    }
+
+                    return aTime - bTime;
+                });
+                messageLoader.addMessages(sortedNewMessages, false);
+            }
+        }
+    }, [currentMessages]);
+
     const canUpload = isAuthenticated || selectedChannelInfo?.allow_guest_uploads;
 
     return (
@@ -71,12 +150,17 @@ export default function ChatArea({
                 </div>
             )}
 
-            <MessageList
-                messages={currentMessages}
+            {/* 虚拟消息列表 */}
+            <VirtualMessageList
+                messages={messageLoader.messages.length > 0 ? messageLoader.messages : currentMessages}
                 uploadingFiles={uploadingFiles}
                 selectedChannel={selectedChannel}
                 userMetadataMap={userMetadataMap}
                 onMessageContextMenu={onMessageContextMenu}
+                onLoadMore={messageLoader.loadMore}
+                isLoadingMore={messageLoader.isLoadingMore}
+                hasMore={messageLoader.hasMore}
+                autoScroll={true}
             />
 
             <MessageInput

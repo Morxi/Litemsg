@@ -135,6 +135,7 @@ export function AppShell({ children, authState }: AppShellProps) {
                             messagePlaceholder="Type a message..."
                             connected={true}
                             nickname=""
+                            onLoadMoreMessages={async () => []}
                         />
                     </div>
 

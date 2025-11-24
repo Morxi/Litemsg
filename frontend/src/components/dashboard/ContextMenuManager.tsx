@@ -15,6 +15,7 @@ interface MessageContextMenuState {
   x: number;
   y: number;
   message: DashboardMessage;
+  channelName?: string;
 }
 
 interface ContextMenuManagerProps {
@@ -104,7 +105,8 @@ export default function ContextMenuManager({
     setMessageContextMenu({
       x: e.clientX,
       y: e.clientY,
-      message
+      message,
+      channelName: targetChannel.name
     });
   };
 
@@ -159,6 +161,7 @@ export default function ContextMenuManager({
         nickname={nickname}
         openEditMessageDialog={onEditMessageDialog}
         onDeleteMessage={onDeleteMessage}
+        selectedChannelName={messageContextMenu?.channelName || ''}
       />
     </>
   );

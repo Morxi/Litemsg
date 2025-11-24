@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import ChannelSidebar from "@/components/dashboard/ChannelSidebar";
 import ChannelHeader from "@/components/dashboard/ChannelHeader";
 import ChatArea from "@/components/dashboard/ChatArea";
+import SavedMessageChatArea from "@/components/dashboard/SavedMessageChatArea";
+import DiscoverChatArea from "@/components/dashboard/DiscoverChatArea";
 import StatsSidebar from "@/components/dashboard/StatsSidebar";
 
 interface ChatLayoutProps {
@@ -124,6 +126,8 @@ interface ChatLayoutProps {
     messagePlaceholder: string;
     connected: boolean;
     nickname: string | null;
+    // 虚拟列表相关props
+    onLoadMoreMessages: (channelId: string, offset: number, limit: number) => Promise<any[]>;
   };
 
   /**
@@ -180,7 +184,19 @@ export default function ChatLayout({
 
           <div className="flex-1 overflow-hidden">
             <div className="h-full flex">
-              <ChatArea {...chatAreaProps} />
+              {/* Render different chat areas based on selected channel */}
+              {chatAreaProps.selectedChannel === "saved-messages" ? (
+                <SavedMessageChatArea
+                  selectedChannel={chatAreaProps.selectedChannel}
+                />
+              ) : chatAreaProps.selectedChannel === "discover" ? (
+                <DiscoverChatArea
+                  selectedChannel={chatAreaProps.selectedChannel}
+                  onChannelSelected={sidebarProps.onSelectChannel}
+                />
+              ) : (
+                <ChatArea {...chatAreaProps} />
+              )}
               <StatsSidebar {...statsProps} />
             </div>
           </div>

@@ -68,11 +68,13 @@ function SortableChannelItem({
         opacity: isDragging ? 0.5 : 1,
     };
 
-    const handleClick = useCallback(() => {
-        if (!isDragging) {
-            onSelectChannel(channel.id);
-            onMobileMenuClose();
+    const handleClick = useCallback((e: React.MouseEvent) => {
+        // Prevent click if this is part of a drag operation
+        if (e.detail === 0 || isDragging) {
+            return;
         }
+        onSelectChannel(channel.id);
+        onMobileMenuClose();
     }, [onSelectChannel, onMobileMenuClose, channel.id, isDragging]);
 
     const handleContextMenu = useCallback((e: MouseEvent) => {
@@ -87,20 +89,17 @@ function SortableChannelItem({
             style={style}
             className="group"
         >
-            <div
+            <button
                 {...attributes}
                 {...listeners}
-                className="cursor-grab active:cursor-grabbing opacity-0 group-hover:opacity-50 transition-opacity duration-200 absolute inset-0 z-10"
-                style={{ touchAction: 'none' }}
-            />
-            <button
                 onClick={handleClick}
                 onContextMenu={handleContextMenu}
-                className={`w-full flex items-center gap-2 px-4 py-2 text-left transition-colors relative z-0 ${isSelected
+                className={`w-full flex items-center gap-2 px-4 py-2 text-left transition-colors relative cursor-grab active:cursor-grabbing ${isSelected
                         ? 'bg-accent text-accent-foreground'
                         : 'text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground'
                     }`}
                 title={channel.description}
+                style={{ touchAction: 'none' }}
             >
                 {/* Drag handle indicator */}
                 <GripVertical className="h-4 w-4 text-muted-foreground flex-shrink-0" />

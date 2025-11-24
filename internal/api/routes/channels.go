@@ -8,6 +8,7 @@ import (
 	"github.com/morxi/NiteChat/internal/auth"
 	"github.com/morxi/NiteChat/internal/nats"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/dbx"
 )
 
 func RegisterChannelRoutes(se *core.ServeEvent, natsManager *nats.Manager) {
@@ -15,6 +16,12 @@ func RegisterChannelRoutes(se *core.ServeEvent, natsManager *nats.Manager) {
 	// Returns only basic channel info needed for NATS subscriptions
 	se.Router.GET("/api/channels", func(e *core.RequestEvent) error {
 		return ListPublicChannels(e)
+	})
+
+	// All channel listing for admins (includes private channels)
+	// Returns complete channel info for admin management
+	se.Router.GET("/api/channels/all", func(e *core.RequestEvent) error {
+		return ListAllChannels(e)
 	})
 
 	// Get channel details by ID
@@ -463,4 +470,73 @@ func DeleteChannel(e *core.RequestEvent, natsManager *nats.Manager, orchestrator
 	natsManager.ReloadChannels()
 
 	return e.JSON(http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+// ListAllChannels returns all channels for admin access (includes private channels)
+// @Summary List all channels (admin only)
+// @Description Get information about all channels including private channels (admin access required)
+// @Tags channels
+// @Accept json
+// @Produce json
+// @Security ApiKeyAuth
+// @Success 200 {object} map[string]interface{} "Channels retrieved successfully"
+// @Failure 401 {object} map[string]string "Unauthorized"
+// @Failure 403 {object} map[string]string "Forbidden - admin access required"
+// @Failure 500 {object} map[string]string "Internal server error"
+// @Router /api/channels/all [get]
+func ListAllChannels(e *core.RequestEvent) error {
+	// Authenticate request
+	if err := auth.VerifySignature(e.App)(e); err != nil {
+		return err
+	}
+
+	user, err := auth.VerifyRequest(e.App, e.Request)
+	if err != nil {
+		return e.UnauthorizedError("Authentication failed", err)
+	}
+
+	// Check if user is admin
+	if user.GetBool("is_admin") != true {
+		return e.ForbiddenError("Admin access required", nil)
+	}
+
+	// Get all active channels, including private ones
+	records, err := e.App.FindRecordsByFilter("channels", "active = {:active}", "created", 0, 0, map[string]interface{}{
+		"active": true,
+	})
+	if err != nil {
+		return e.InternalServerError("Failed to fetch channels", err)
+	}
+
+	channels := make([]map[string]interface{}, len(records))
+	for i, record := range records {
+		// Get member count if membership collection exists
+		memberCount := 0
+		if _, err := e.App.FindCollectionByNameOrId("channel_members"); err == nil {
+			count, _ := e.App.CountRecords("channel_members", dbx.HashExp{"channel": record.Id})
+			memberCount = int(count)
+		}
+
+		channels[i] = map[string]interface{}{
+			"id":                   record.Id,
+			"name":                 record.GetString("name"),
+			"description":          record.GetString("description"),
+			"type":                 record.GetString("type"),
+			"is_private":           record.GetBool("is_private"),
+			"persist_messages":     record.GetBool("persist_messages"),
+			"allow_guest_messages": record.GetBool("allow_guest_messages"),
+			"allow_guest_uploads":  record.GetBool("allow_guest_uploads"),
+			"message_count":        record.GetInt("message_count"),
+			"max_members":          record.GetInt("max_members"),
+			"member_count":         memberCount,
+			"created":              record.GetString("created"),
+			"updated":              record.GetString("updated"),
+			"created_by":           record.GetString("created_by"),
+		}
+	}
+
+	return e.JSON(http.StatusOK, map[string]interface{}{
+		"success":  true,
+		"channels": channels,
+	})
 }

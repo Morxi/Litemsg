@@ -274,10 +274,14 @@ export interface PublicChannel {
   id: string;
   name: string;
   description: string;
+  type: string;
+  is_private: boolean;
   persist_messages: boolean;
   allow_guest_messages: boolean;
   allow_guest_uploads: boolean;
   message_count: number;
+  max_members: number;
+  member_count: number;
   created: string;
   updated: string;
 }
@@ -293,6 +297,37 @@ export async function getPublicChannels(): Promise<PublicChannel[]> {
     throw new Error(`Failed to fetch public channels: ${response.statusText}`);
   }
   return response.json();
+}
+
+export async function getAllChannels(): Promise<PublicChannel[]> {
+  // Authentication required for admin access
+  const response = await apiRequest<{
+    success: boolean;
+    channels: PublicChannel[];
+  }>({
+    method: 'GET',
+    path: '/channels/all',
+    requiresAuth: true,
+  });
+  return response.channels || [];
+}
+
+export async function getChannelsForUser(forceAdminView?: boolean): Promise<PublicChannel[]> {
+  if (forceAdminView === true) {
+    // Force admin view
+    return await getAllChannels();
+  } else if (forceAdminView === false) {
+    // Force public view
+    return await getPublicChannels();
+  } else {
+    // Auto-detect: try admin access first, fall back to public channels
+    try {
+      return await getAllChannels();
+    } catch (error) {
+      console.log('Admin access failed, falling back to public channels:', error);
+      return await getPublicChannels();
+    }
+  }
 }
 
 // Private Conversations API Types

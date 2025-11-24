@@ -12,7 +12,6 @@ interface SmartChannelListProps {
     onMobileMenuClose: () => void;
     unreadCounts: Map<string, number>;
     isSubscribedTo: (channelId: string) => boolean;
-    isAuthenticated: boolean;
 
     // Props for sortable functionality
     enableUserSorting: boolean;
@@ -29,7 +28,6 @@ export default function SmartChannelList({
     onMobileMenuClose,
     unreadCounts,
     isSubscribedTo,
-    isAuthenticated,
     enableUserSorting,
     userChannels,
     isLoadingUserChannels,
@@ -81,7 +79,6 @@ export default function SmartChannelList({
             onMobileMenuClose={onMobileMenuClose}
             unreadCounts={unreadCounts}
             isSubscribedTo={isSubscribedTo}
-            isAuthenticated={isAuthenticated}
-        />
+                    />
     );
 }

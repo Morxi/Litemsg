@@ -79,17 +79,38 @@ export function useChannelData({
                   ? 'group'
                   : undefined;
 
-          return {
+          // Ensure proper string decoding for channel name and description
+          const decodeString = (str: string): string => {
+            if (!str) return '';
+            try {
+              // Fix potential double-encoded strings
+              let decoded = str;
+              // If string appears to be URL-encoded, decode it
+              if (str.includes('%') || str.includes('\\u')) {
+                // Handle URL-encoded components
+                decoded = decodeURIComponent(str);
+                // Handle Unicode escape sequences
+                decoded = decoded.replace(/\\u([0-9a-fA-F]{4})/g, (_match, hex) => {
+                  return String.fromCharCode(parseInt(hex, 16));
+                });
+              }
+              return decoded;
+            } catch (error) {
+              console.warn('Failed to decode string:', str, error);
+              return str;
+            }
+          };
+
+          const result: Channel = {
             id: uc.id,
-            name: uc.name,
-            description: uc.description,
+            name: decodeString(uc.name),
+            description: decodeString(uc.description),
             createdAt: uc.created || '',
             created: uc.created || '',
             updated: uc.updated || '',
             max_members: uc.max_members || 1000,
             is_private: uc.is_private || false,
             type: normalizedType,
-            conversation_type: inferredConversationType,
             persist_messages: uc.persist_messages,
             allow_guest_messages: uc.allow_guest_messages,
             allow_guest_uploads: uc.allow_guest_uploads,
@@ -98,10 +119,17 @@ export function useChannelData({
             sort_order: uc.sort_order,
             target_user: uc.target_user ? {
               id: uc.target_user.id,
-              nickname: uc.target_user.nickname,
+              nickname: decodeString(uc.target_user.nickname),
               avatar: uc.target_user.avatar
             } : undefined
           };
+
+          // Add conversation_type only if it's defined
+          if (inferredConversationType !== undefined) {
+            result.conversation_type = inferredConversationType;
+          }
+
+          return result;
         });
 
         logger.log('[useChannelData] Loaded user channels', {
@@ -123,11 +151,33 @@ export function useChannelData({
         // Guest user: only get public channels
         const publicChannelsData = await getPublicChannels();
 
+        // Ensure proper string decoding for public channels
+        const decodeString = (str: string): string => {
+          if (!str) return '';
+          try {
+            // Fix potential double-encoded strings
+            let decoded = str;
+            // If string appears to be URL-encoded, decode it
+            if (str.includes('%') || str.includes('\\u')) {
+              // Handle URL-encoded components
+              decoded = decodeURIComponent(str);
+              // Handle Unicode escape sequences
+              decoded = decoded.replace(/\\u([0-9a-fA-F]{4})/g, (_match, hex) => {
+                return String.fromCharCode(parseInt(hex, 16));
+              });
+            }
+            return decoded;
+          } catch (error) {
+            console.warn('Failed to decode public channel string:', str, error);
+            return str;
+          }
+        };
+
         // Convert PublicChannel to Channel format
         const channelsForNats: Channel[] = publicChannelsData.map(channel => ({
           id: channel.id,
-          name: channel.name,
-          description: channel.description,
+          name: decodeString(channel.name),
+          description: decodeString(channel.description),
           sort_order: 0,
           type: 'public' as const,
           is_private: false,
@@ -252,7 +302,11 @@ export function useChannelData({
   // Subscribe to selected channel and mark as read
   useEffect(() => {
     if (selectedChannel && connected) {
-      subscribeToChannel(selectedChannel);
+      // Skip subscription for special system channels
+      if (selectedChannel !== 'saved-messages') {
+        subscribeToChannel(selectedChannel);
+      }
+
       // Mark channel as read when selected
       setUnreadCounts(prev => {
         const next = new Map(prev);

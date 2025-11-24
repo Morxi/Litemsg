@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,15 +10,11 @@ import {
   Filter,
   Calendar,
   Tag,
-  Trash2,
-  Share,
   Bookmark,
   Image as ImageIcon,
   File,
   Archive,
-  X,
   ChevronDown,
-  Plus,
   MessageSquare,
   Clock
 } from 'lucide-react';
@@ -26,17 +22,13 @@ import {
 interface SavedMessageGroup {
   id: string;
   name: string;
-  description?: string;
-  color?: string;
+  description: string | undefined;
+  color: string;
   createdAt: string;
   messageCount: number;
 }
 
-interface SavedMessagePageProps {
-  onBack?: () => void;
-}
-
-export default function SavedMessagePage({ onBack }: SavedMessagePageProps) {
+export default function SavedMessagePage() {
   const { subscribeToSavedMessages, unsubscribeFromSavedMessages } = useNatsClient();
 
   // State
@@ -50,8 +42,7 @@ export default function SavedMessagePage({ onBack }: SavedMessagePageProps) {
   const [messageType, setMessageType] = useState<string>('all');
   const [dateRange, setDateRange] = useState<'all' | 'today' | 'week' | 'month'>('all');
   const [sortBy, setSortBy] = useState<'date' | 'content'>('date');
-  const [showNewGroupDialog, setShowNewGroupDialog] = useState(false);
-
+  
   // Filter and sort messages
   const filteredMessages = useMemo(() => {
     let filtered = savedMessages;
@@ -144,112 +135,10 @@ export default function SavedMessagePage({ onBack }: SavedMessagePageProps) {
     }
   };
 
-  const saveGroups = useCallback((newGroups: SavedMessageGroup[]) => {
-    setGroups(newGroups);
-    localStorage.setItem('savedMessageGroups', JSON.stringify(newGroups));
-  }, []);
-
-  const createGroup = useCallback((name: string, description?: string, color?: string) => {
-    const newGroup: SavedMessageGroup = {
-      id: `group_${Date.now()}`,
-      name,
-      description,
-      color: color || '#3b82f6',
-      createdAt: new Date().toISOString(),
-      messageCount: 0
-    };
-
-    saveGroups([...groups, newGroup]);
-    return newGroup;
-  }, [groups, saveGroups]);
-
-  const deleteGroup = useCallback((groupId: string) => {
-    const updatedGroups = groups.filter(g => g.id !== groupId);
-    saveGroups(updatedGroups);
-
-    // Remove group from messages
-    setSavedMessages(prev => prev.map(msg =>
-      msg.groupId === groupId ? { ...msg, groupId: null } : msg
-    ));
-  }, [groups, saveGroups]);
-
-  const addToGroup = useCallback((messageIds: string[], groupId: string) => {
-    setSavedMessages(prev => prev.map(msg =>
-      messageIds.includes(msg.id) ? { ...msg, groupId } : msg
-    ));
-
-    // Update group message count
-    setGroups(prev => prev.map(g =>
-      g.id === groupId
-        ? { ...g, messageCount: g.messageCount + messageIds.length }
-        : g
-    ));
-  }, []);
-
-  const removeFromGroup = useCallback((messageIds: string[]) => {
-    const groupIdToCount = new Map<string, number>();
-
-    setSavedMessages(prev => prev.map(msg => {
-      if (messageIds.includes(msg.id) && msg.groupId) {
-        groupIdToCount.set(msg.groupId, (groupIdToCount.get(msg.groupId) || 0) + 1);
-        return { ...msg, groupId: null };
-      }
-      return msg;
-    }));
-
-    // Update group message counts
-    setGroups(prev => prev.map(g => {
-      const count = groupIdToCount.get(g.id) || 0;
-      return g.id && count > 0 ? { ...g, messageCount: Math.max(0, g.messageCount - count) } : g;
-    }));
-  }, []);
-
-  const deleteMessages = useCallback(async (messageIds: string[]) => {
-    try {
-      // API call to delete messages
-      for (const messageId of messageIds) {
-        // await deleteSavedMessage(messageId);
-        setSavedMessages(prev => prev.filter(m => m.id !== messageId));
-      }
-
-      setSelectedMessages(new Set());
-      toast({
-        title: "Success",
-        description: `Deleted ${messageIds.length} saved message(s)`,
-      });
-    } catch (error) {
-      logger.error('Failed to delete saved messages:', error);
-      toast({
-        title: "Error",
-        description: "Failed to delete saved messages",
-        variant: "destructive",
-      });
-    }
-  }, [toast]);
-
-  const exportMessages = useCallback((messageIds: string[]) => {
-    const messagesToExport = savedMessages.filter(m => messageIds.includes(m.id));
-    const exportData = {
-      exportDate: new Date().toISOString(),
-      messages: messagesToExport
-    };
-
-    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    const now = new Date();
-    const dateStr = now.toISOString().split('T')[0]; // yyyy-MM-dd format
-    a.download = `saved_messages_${dateStr}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-
-    toast({
-      title: "Success",
-      description: `Exported ${messageIds.length} saved message(s)`,
-    });
-  }, [savedMessages, toast]);
-
+  
+  
+  
+  
   const getMessageIcon = (messageType: string) => {
     switch (messageType) {
       case 'image': return <ImageIcon className="h-4 w-4" />;
@@ -271,11 +160,6 @@ export default function SavedMessagePage({ onBack }: SavedMessagePageProps) {
       {/* Header */}
       <div className="flex items-center justify-between p-4 border-b">
         <div className="flex items-center gap-3">
-          {onBack && (
-            <Button variant="ghost" size="sm" onClick={onBack}>
-              <X className="h-4 w-4" />
-            </Button>
-          )}
           <div>
             <h1 className="text-xl font-semibold flex items-center gap-2">
               <Bookmark className="h-5 w-5" />
@@ -288,34 +172,6 @@ export default function SavedMessagePage({ onBack }: SavedMessagePageProps) {
         </div>
 
         <div className="flex items-center gap-2">
-          {selectedMessages.size > 0 && (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => exportMessages(Array.from(selectedMessages))}
-              >
-                <Share className="h-4 w-4 mr-1" />
-                Export ({selectedMessages.size})
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => deleteMessages(Array.from(selectedMessages))}
-              >
-                <Trash2 className="h-4 w-4 mr-1" />
-                Delete ({selectedMessages.size})
-              </Button>
-            </>
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setShowNewGroupDialog(true)}
-          >
-            <Plus className="h-4 w-4 mr-1" />
-            New Group
-          </Button>
         </div>
       </div>
 
@@ -422,7 +278,7 @@ export default function SavedMessagePage({ onBack }: SavedMessagePageProps) {
       )}
 
       {/* Messages List */}
-      <ScrollArea className="flex-1">
+      <div className="flex-1 overflow-auto">
         <div className="p-4">
           {isLoading ? (
             <div className="flex items-center justify-center py-8">
@@ -509,7 +365,7 @@ export default function SavedMessagePage({ onBack }: SavedMessagePageProps) {
             </div>
           )}
         </div>
-      </ScrollArea>
+      </div>
     </div>
   );
 }

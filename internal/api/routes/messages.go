@@ -54,6 +54,7 @@ func RegisterMessageRoutes(se *core.ServeEvent, natsManager *nats.Manager) {
 // @Produce json
 // @Param channel path string true "Channel name or ID"
 // @Param limit query int false "Limit number of messages returned" example(50)
+// @Param offset query int false "Number of messages to skip for pagination" example(0)
 // @Success 200 {array} nats.Message "Array of persisted messages"
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 500 {object} dto.ErrorResponse
@@ -65,8 +66,9 @@ func GetPersistedChannelMessages(e *core.RequestEvent) error {
 	}
 
 	limit := parseLimit(e.Request.URL.Query().Get("limit"), 50)
+	offset := parseOffset(e.Request.URL.Query().Get("offset"), 0)
 
-	messages, err := fetchPersistedMessages(e.App, channel, limit)
+	messages, err := fetchPersistedMessagesWithOffset(e.App, channel, limit, offset)
 	if err != nil {
 		return e.InternalServerError("Failed to fetch persisted messages", err)
 	}
@@ -384,14 +386,16 @@ func DeleteMessage(e *core.RequestEvent, natsManager *nats.Manager) error {
 // @Produce json
 // @Param channel query string false "Filter by channel name or ID"
 // @Param limit query int false "Limit number of messages returned" example(50)
+// @Param offset query int false "Number of messages to skip for pagination" example(0)
 // @Success 200 {array} nats.Message "Array of persisted messages"
 // @Failure 500 {object} dto.ErrorResponse
 // @Router /api/messages/persisted [get]
 func GetPersistedMessages(e *core.RequestEvent) error {
 	channel := e.Request.URL.Query().Get("channel")
 	limit := parseLimit(e.Request.URL.Query().Get("limit"), 50)
+	offset := parseOffset(e.Request.URL.Query().Get("offset"), 0)
 
-	messages, err := fetchPersistedMessages(e.App, channel, limit)
+	messages, err := fetchPersistedMessagesWithOffset(e.App, channel, limit, offset)
 	if err != nil {
 		return e.InternalServerError("Failed to fetch messages", err)
 	}

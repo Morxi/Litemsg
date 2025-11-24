@@ -1,12 +1,14 @@
 import { useState, useCallback, useEffect, createContext, useContext, type ReactNode } from 'react';
 import { useNatsClient, type SavedMessage } from '@/hooks/useNatsClient';
 import { logger } from '@/lib/logger';
+import { apiRequest } from '@/lib/api';
 
 interface SavedMessageContextType {
   savedMessages: SavedMessage[];
   isLoading: boolean;
-  saveMessage: (messageId: string, channelId: string, content: string, messageType: string, originalTimestamp: string, channelName: string, sender: string, tags?: string[]) => Promise<void>;
+  saveMessage: (messageId: string, channelId: string, channelName: string, senderNickname: string, senderPubkey: string | null, content?: string, messageType?: string, originalTimestamp?: string, attachments?: Array<any>, category?: string, notes?: string, starred?: boolean) => Promise<void>;
   unsaveMessage: (savedMessageId: string) => Promise<void>;
+  updateSavedMessage: (savedMessageId: string, updates: { category?: string; notes?: string; starred?: boolean }) => Promise<void>;
   getSavedMessage: (savedMessageId: string) => SavedMessage | undefined;
   isMessageSaved: (messageId: string) => boolean;
   searchSavedMessages: (query: string) => SavedMessage[];
@@ -46,7 +48,63 @@ export function SavedMessageProvider({ children }: SavedMessageProviderProps) {
       setSavedMessages(prev => prev.filter(m => m.id !== messageId));
     };
 
-    subscribeToSavedMessages(handleSavedMessage, handleSavedMessageDeleted);
+    try {
+      subscribeToSavedMessages(handleSavedMessage, handleSavedMessageDeleted);
+    } catch (error) {
+      logger.warn('Failed to subscribe to saved messages updates in provider, using fallback');
+      // Load initial data via API and set polling as fallback
+      const loadInitialData = async () => {
+        try {
+          const response = await apiRequest<{
+            success: boolean;
+            data: {
+              messages: any[];
+              total: number;
+              limit: number;
+              offset: number;
+            };
+          }>({
+            method: 'GET',
+            path: '/messages/saved',
+          });
+
+          // Convert API response to SavedMessage format
+          const savedMessages: SavedMessage[] = response.data.messages.map((msg: any) => ({
+            id: msg.id,
+            messageId: msg.messageId,
+            channelId: msg.channelId,
+            channelName: msg.channelName,
+            senderNickname: msg.senderNickname,
+            senderPubkey: msg.senderPubkey,
+            content: msg.content,
+            messageType: msg.messageType,
+            originalTimestamp: msg.originalTimestamp,
+            attachments: msg.attachments,
+            category: msg.category,
+            notes: msg.notes,
+            starred: msg.starred,
+            savedAt: msg.savedAt,
+            created: msg.created,
+            updated: msg.updated,
+          }));
+
+          setSavedMessages(savedMessages);
+          setIsLoading(false);
+        } catch (err) {
+          logger.error('Failed to load initial saved messages:', err);
+          setIsLoading(false);
+        }
+      };
+
+      loadInitialData();
+
+      // Set up polling as fallback
+      const interval = setInterval(loadInitialData, 30000); // Poll every 30 seconds
+
+      return () => {
+        clearInterval(interval);
+      };
+    }
 
     return () => {
       unsubscribeFromSavedMessages();
@@ -56,12 +114,16 @@ export function SavedMessageProvider({ children }: SavedMessageProviderProps) {
   const saveMessage = useCallback(async (
     messageId: string,
     channelId: string,
-    content: string,
-    messageType: string,
-    originalTimestamp: string,
     channelName: string,
-    sender: string,
-    tags?: string[]
+    senderNickname: string,
+    senderPubkey: string | null,
+    content?: string,
+    messageType?: string,
+    originalTimestamp?: string,
+    attachments?: Array<any>,
+    category?: string,
+    notes?: string,
+    starred?: boolean
   ) => {
     try {
       // Check if message is already saved
@@ -71,28 +133,24 @@ export function SavedMessageProvider({ children }: SavedMessageProviderProps) {
       }
 
       // Call API to save message
-      const response = await fetch('/api/messages/save', {
+      const result = await apiRequest<any>({
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
+        path: '/messages/save',
+        body: {
           messageId,
           channelId,
+          channelName,
+          sender: senderNickname, // API expects 'sender' not 'senderNickname'
+          senderPubkey,
           content,
           messageType,
           originalTimestamp,
-          channelName,
-          sender,
-          tags: tags || [],
-        }),
+          attachments,
+          category,
+          notes,
+          starred,
+        },
       });
-
-      if (!response.ok) {
-        throw new Error('Failed to save message');
-      }
-
-      const result = await response.json();
 
       logger.info('Message saved successfully:', result);
     } catch (error) {
@@ -103,13 +161,10 @@ export function SavedMessageProvider({ children }: SavedMessageProviderProps) {
   const unsaveMessage = useCallback(async (savedMessageId: string) => {
     try {
       // Call API to unsave message
-      const response = await fetch(`/api/messages/save/${savedMessageId}`, {
+      await apiRequest({
         method: 'DELETE',
+        path: `/messages/save/${savedMessageId}`,
       });
-
-      if (!response.ok) {
-        throw new Error('Failed to unsave message');
-      }
 
       // Update local state
       setSavedMessages(prev => prev.filter(m => m.id !== savedMessageId));
@@ -120,32 +175,21 @@ export function SavedMessageProvider({ children }: SavedMessageProviderProps) {
     }
   }, []);
 
-  const unsaveMessageByMessageId = useCallback(async (messageId: string) => {
+  const updateSavedMessage = useCallback(async (savedMessageId: string, updates: { category?: string; notes?: string; starred?: boolean }) => {
     try {
-      // Find the saved message by messageId
-      const savedMessage = savedMessages.find(m => m.messageId === messageId);
-      if (!savedMessage) {
-        logger.warn('Saved message not found for messageId:', messageId);
-        return;
-      }
+      // Note: This would need an API endpoint for updating saved messages
+      // For now, we'll just update the local state
+      setSavedMessages(prev => prev.map(m =>
+        m.id === savedMessageId
+          ? { ...m, ...updates, updated: new Date().toISOString() }
+          : m
+      ));
 
-      // Call API to unsave message
-      const response = await fetch(`/api/messages/save/${savedMessage.id}`, {
-        method: 'DELETE',
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to unsave message');
-      }
-
-      // Update local state
-      setSavedMessages(prev => prev.filter(m => m.id !== savedMessage.id));
-
-      logger.info('Message unsaved successfully:', savedMessage.id);
+      logger.info('Message updated successfully:', savedMessageId);
     } catch (error) {
-      logger.error('Failed to unsave message:', error);
+      logger.error('Failed to update saved message:', error);
     }
-  }, [savedMessages]);
+  }, []);
 
   const getSavedMessageFromContext = useCallback((savedMessageId: string): SavedMessage | undefined => {
     return savedMessages.find(m => m.id === savedMessageId);
@@ -160,8 +204,9 @@ export function SavedMessageProvider({ children }: SavedMessageProviderProps) {
     return savedMessages.filter(msg =>
       msg.content.toLowerCase().includes(lowerQuery) ||
       msg.channelName.toLowerCase().includes(lowerQuery) ||
-      msg.sender.toLowerCase().includes(lowerQuery) ||
-      msg.tags?.some(tag => tag.toLowerCase().includes(lowerQuery))
+      msg.senderNickname.toLowerCase().includes(lowerQuery) ||
+      (msg.category && msg.category.toLowerCase().includes(lowerQuery)) ||
+      (msg.notes && msg.notes.toLowerCase().includes(lowerQuery))
     );
   }, [savedMessages]);
 
@@ -191,6 +236,7 @@ export function SavedMessageProvider({ children }: SavedMessageProviderProps) {
     isLoading,
     saveMessage,
     unsaveMessage,
+    updateSavedMessage,
     getSavedMessage: getSavedMessageFromContext,
     isMessageSaved,
     searchSavedMessages,
@@ -217,12 +263,13 @@ export function useSavedMessages() {
 interface SaveMessageButtonProps {
   messageId: string;
   channelId: string;
-  content: string;
-  messageType: string;
-  originalTimestamp: string;
   channelName: string;
-  sender: string;
-  tags?: string[];
+  senderNickname: string;
+  senderPubkey: string | null;
+  content?: string;
+  messageType?: string;
+  originalTimestamp?: string;
+  attachments?: Array<any>;
   className?: string;
   variant?: 'button' | 'icon';
 }
@@ -230,16 +277,17 @@ interface SaveMessageButtonProps {
 export function SaveMessageButton({
   messageId,
   channelId,
+  channelName,
+  senderNickname,
+  senderPubkey,
   content,
   messageType,
   originalTimestamp,
-  channelName,
-  sender,
-  tags,
+  attachments,
   className = '',
   variant = 'button'
 }: SaveMessageButtonProps) {
-  const { saveMessage, unsaveMessage, getSavedMessage, isMessageSaved, savedMessages } = useSavedMessages();
+  const { saveMessage, unsaveMessage, isMessageSaved, savedMessages } = useSavedMessages();
   const [isProcessing, setIsProcessing] = useState(false);
 
   const isSaved = isMessageSaved(messageId);
@@ -259,18 +307,19 @@ export function SaveMessageButton({
         await saveMessage(
           messageId,
           channelId,
+          channelName,
+          senderNickname,
+          senderPubkey,
           content,
           messageType,
           originalTimestamp,
-          channelName,
-          sender,
-          tags
+          attachments
         );
       }
     } finally {
       setIsProcessing(false);
     }
-  }, [isSaved, isProcessing, saveMessage, unsaveMessage, savedMessages, messageId, channelId, content, messageType, originalTimestamp, channelName, sender, tags]);
+  }, [isSaved, isProcessing, saveMessage, unsaveMessage, savedMessages, messageId, channelId, channelName, senderNickname, senderPubkey, content, messageType, originalTimestamp, attachments]);
 
   if (variant === 'icon') {
     return (

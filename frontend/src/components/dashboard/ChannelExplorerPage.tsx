@@ -3,7 +3,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import type { PublicChannel, Conversation, UserInfo } from '@/lib/api';
-import { createDM, getPublicChannels, searchUsers, joinChannel } from '@/lib/api';
+import { createDM, getChannelsForUser, searchUsers, joinChannel } from '@/lib/api';
 import { getPublicKey } from '@/lib/crypto';
 import {
   Search,
@@ -14,7 +14,9 @@ import {
   MessageSquare,
   Crown,
   Lock,
-  Globe
+  Globe,
+  Shield,
+  ShieldOff
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -39,6 +41,7 @@ export default function ChannelExplorerPage({
   const [searchTerm, setSearchTerm] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [publicChannels, setPublicChannels] = useState<PublicChannel[]>([]);
+  const [isAdminView, setIsAdminView] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [isLoadingChannels, setIsLoadingChannels] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
@@ -64,18 +67,29 @@ export default function ChannelExplorerPage({
     return () => clearTimeout(timer);
   }, [searchTerm, activeTab]);
 
-  const loadPublicChannels = async () => {
+  const loadPublicChannels = async (forceAdminView?: boolean) => {
     try {
       setIsLoadingChannels(true);
       setErrorMessage('');
-      const channels = await getPublicChannels();
+      const channels = await getChannelsForUser(forceAdminView);
       setPublicChannels(channels);
+      // Only auto-detect admin view if not manually forced
+      if (forceAdminView === undefined) {
+        const hasPrivateChannels = channels.some(ch => ch.is_private);
+        setIsAdminView(hasPrivateChannels);
+      }
     } catch (err) {
-      console.error('Failed to load public channels:', err);
-      setErrorMessage('Failed to load public channels');
+      console.error('Failed to load channels:', err);
+      setErrorMessage('Failed to load channels');
     } finally {
       setIsLoadingChannels(false);
     }
+  };
+
+  const toggleAdminView = async () => {
+    const newAdminView = !isAdminView;
+    setIsAdminView(newAdminView);
+    await loadPublicChannels(newAdminView);
   };
 
   const handleSearch = async (term: string) => {
@@ -181,6 +195,9 @@ export default function ChannelExplorerPage({
   };
 
   const getChannelIcon = (channel: PublicChannel) => {
+    if (channel.is_private) {
+      return <Lock className="h-4 w-4" />;
+    }
     if (channel.allow_guest_messages) {
       return <Globe className="h-4 w-4" />;
     }
@@ -191,10 +208,39 @@ export default function ChannelExplorerPage({
     <div className="flex flex-col h-full max-w-6xl mx-auto p-6">
       {/* Header */}
       <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-3xl font-bold">Discover Channels</h1>
-          <p className="text-muted-foreground mt-1">
-            Browse public channels or find users to start direct messages
+        <div className="flex-1">
+          <div className="flex items-center gap-3 mb-2">
+            <h1 className="text-3xl font-bold">
+              {isAdminView ? 'All Channels' : 'Discover Channels'}
+            </h1>
+            {/* Admin View Toggle Button - Only show if user has admin access */}
+            {publicChannels.some(ch => ch.is_private) && (
+              <Button
+                variant={isAdminView ? "default" : "outline"}
+                size="sm"
+                onClick={toggleAdminView}
+                disabled={isLoadingChannels || isCreating}
+                className="flex items-center gap-2"
+              >
+                {isAdminView ? (
+                  <>
+                    <Shield className="h-4 w-4" />
+                    Admin View
+                  </>
+                ) : (
+                  <>
+                    <ShieldOff className="h-4 w-4" />
+                    User View
+                  </>
+                )}
+              </Button>
+            )}
+          </div>
+          <p className="text-muted-foreground">
+            {isAdminView
+              ? 'Browse all channels on the server (admin access)'
+              : 'Browse public channels or find users to start direct messages'
+            }
           </p>
         </div>
         {onBack && (
@@ -218,7 +264,7 @@ export default function ChannelExplorerPage({
             className="flex-1"
           >
             <Hash className="h-4 w-4 mr-2" />
-            Public Channels
+            {isAdminView ? 'All Channels' : 'Public Channels'}
           </Button>
           <Button
             variant={activeTab === 'users' ? 'default' : 'ghost'}
@@ -274,7 +320,7 @@ export default function ChannelExplorerPage({
           <div className="space-y-2 h-full overflow-y-auto">
             <Label>
               {activeTab === 'channels'
-                ? (searchTerm ? 'Search Results' : 'Available Public Channels')
+                ? (searchTerm ? 'Search Results' : (isAdminView ? 'All Channels' : 'Available Public Channels'))
                 : 'Search Results'
               }
             </Label>
@@ -282,10 +328,10 @@ export default function ChannelExplorerPage({
             {(activeTab === 'channels' && isLoadingChannels) ? (
               <div className="text-sm text-muted-foreground flex items-center gap-2">
                 <div className="animate-spin h-4 w-4 border-2 border-primary border-t-transparent rounded-full" />
-                Loading public channels...
+                {isAdminView ? 'Loading all channels...' : 'Loading public channels...'}
               </div>
             ) : activeTab === 'channels' && !searchTerm ? (
-              // Show all public channels by default
+              // Show all channels by default
               <div className="space-y-2">
                 {publicChannels.map((channel) => {
                   // Add safety checks for channel
@@ -306,10 +352,22 @@ export default function ChannelExplorerPage({
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2">
                             <span className="font-medium truncate">{channel.name}</span>
-                            {channel.allow_guest_messages && (
+                            {channel.is_private && (
+                              <Badge variant="destructive" className="text-xs">
+                                <Lock className="h-3 w-3 mr-1" />
+                                Private
+                              </Badge>
+                            )}
+                            {channel.allow_guest_messages && !channel.is_private && (
                               <Badge variant="secondary" className="text-xs">
                                 <Globe className="h-3 w-3 mr-1" />
                                 Public
+                              </Badge>
+                            )}
+                            {channel.type === 'group' && (
+                              <Badge variant="outline" className="text-xs">
+                                <Users className="h-3 w-3 mr-1" />
+                                Group
                               </Badge>
                             )}
                           </div>
@@ -318,11 +376,17 @@ export default function ChannelExplorerPage({
                           </p>
                           <div className="flex items-center gap-4 text-xs text-muted-foreground mt-1">
                             <span>{channel.message_count || 0} messages</span>
+                            {(channel.member_count !== undefined) && (
+                              <span>{channel.member_count} members</span>
+                            )}
                             {channel.persist_messages && (
                               <span className="flex items-center gap-1">
                                 <Lock className="h-3 w-3" />
                                 Persistent
                               </span>
+                            )}
+                            {channel.max_members && (
+                              <span>Max: {channel.max_members}</span>
                             )}
                           </div>
                         </div>
@@ -369,10 +433,22 @@ export default function ChannelExplorerPage({
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center gap-2">
                                 <span className="font-medium truncate">{channel.name}</span>
-                                {channel.allow_guest_messages && (
+                                {channel.is_private && (
+                                  <Badge variant="destructive" className="text-xs">
+                                    <Lock className="h-3 w-3 mr-1" />
+                                    Private
+                                  </Badge>
+                                )}
+                                {channel.allow_guest_messages && !channel.is_private && (
                                   <Badge variant="secondary" className="text-xs">
                                     <Globe className="h-3 w-3 mr-1" />
                                     Public
+                                  </Badge>
+                                )}
+                                {channel.type === 'group' && (
+                                  <Badge variant="outline" className="text-xs">
+                                    <Users className="h-3 w-3 mr-1" />
+                                    Group
                                   </Badge>
                                 )}
                               </div>
@@ -381,11 +457,17 @@ export default function ChannelExplorerPage({
                               </p>
                               <div className="flex items-center gap-4 text-xs text-muted-foreground mt-1">
                                 <span>{channel.message_count || 0} messages</span>
+                                {(channel.member_count !== undefined) && (
+                                  <span>{channel.member_count} members</span>
+                                )}
                                 {channel.persist_messages && (
                                   <span className="flex items-center gap-1">
                                     <Lock className="h-3 w-3" />
                                     Persistent
                                   </span>
+                                )}
+                                {channel.max_members && (
+                                  <span>Max: {channel.max_members}</span>
                                 )}
                               </div>
                             </div>
@@ -472,8 +554,8 @@ export default function ChannelExplorerPage({
                   ) : (
                     <>
                       <Hash className="h-8 w-8 mx-auto mb-2 opacity-50" />
-                      <p className="mb-2">No channels available</p>
-                      <p className="text-xs">Please check back later for available channels</p>
+                      <p className="mb-2">{isAdminView ? 'No channels configured' : 'No channels available'}</p>
+                      <p className="text-xs">{isAdminView ? 'Create channels in the admin panel' : 'Please check back later for available channels'}</p>
                     </>
                   )}
                 </div>

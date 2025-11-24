@@ -15,7 +15,7 @@ import FileUploadManager from "@/components/dashboard/FileUploadManager";
 import ContextMenuManager from "@/components/dashboard/ContextMenuManager";
 import { useChannelData } from "@/hooks/useChannelData";
 import { useChannelActions } from "@/hooks/useChannelActions";
-import ChannelExplorerPage from "@/components/dashboard/ChannelExplorerPage";
+import { useNatsVirtualLoader } from "@/hooks/useNatsVirtualLoader";
 
 import type { Message as DashboardMessage } from "@/components/dashboard/types";
 
@@ -112,8 +112,6 @@ export default function Dashboard() {
         setIsLoadingUserChannels,
         enableUserSorting,
         setEnableUserSorting,
-        showChannelExplorer,
-        setShowChannelExplorer,
         memberDialogOpen,
         setMemberDialogOpen,
         manageMemberChannel,
@@ -145,6 +143,9 @@ export default function Dashboard() {
 
                 // Define selectedChannelInfo before using it
                 const selectedChannelInfo = selectedChannel ? localChannels.find(c => c.id === selectedChannel) ?? null : null;
+
+                // Initialize virtual message loader
+                const virtualLoader = useNatsVirtualLoader({ channels: localChannels });
 
                 // Initialize channel actions hook
                 const channelActions = useChannelActions({
@@ -402,10 +403,19 @@ export default function Dashboard() {
                 const activeUsers = new Set(
                     Array.from(channelData.messages.values()).flat().map(msg => msg.nickname)
                 ).size;
-                const isSavedMessages = selectedChannelInfo?.type === 'owner';
+                const isSavedMessages = selectedChannelInfo?.type === 'owner' || selectedChannel === "saved-messages";
+                const isDiscover = selectedChannel === "discover";
 
-                const headerTitle = selectedChannelInfo?.name || selectedChannel || "Select a channel";
-                const headerDescription = selectedChannelInfo?.description || (!selectedChannel ? "Choose a channel from the left sidebar" : "");
+                const headerTitle = isDiscover
+                    ? "Discover Channels"
+                    : selectedChannel === "saved-messages"
+                    ? "Saved Messages"
+                    : (selectedChannelInfo?.name || selectedChannel || "Select a channel");
+                const headerDescription = isDiscover
+                    ? "Find and join public channels"
+                    : selectedChannel === "saved-messages"
+                    ? "View and manage your saved messages"
+                    : (selectedChannelInfo?.description || (!selectedChannel ? "Choose a channel from the left sidebar" : ""));
                 const messagePlaceholder = isSavedMessages
                     ? "Save a message to yourself"
                     : selectedChannelInfo
@@ -629,7 +639,8 @@ export default function Dashboard() {
                                             onMessageInputChange: setMessageInput,
                                             messagePlaceholder,
                                             connected: channelData.connected,
-                                            nickname
+                                            nickname,
+                                            onLoadMoreMessages: virtualLoader.loadMoreMessages
                                         }}
                                         statsProps={{
                                             open: showServerStats,

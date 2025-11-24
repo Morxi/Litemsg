@@ -22,14 +22,12 @@ export interface SavedMessage {
     id: string;
     messageId: string;
     channelId: string;
+    channelName: string;
+    senderNickname: string;
+    senderPubkey?: string;
     content: string;
     messageType: 'text' | 'image' | 'file' | 'system';
     originalTimestamp: string;
-    savedAt: string;
-    channelName: string;
-    sender: string;
-    tags?: string[];
-    groupId?: string;
     attachments?: Array<{
       id: string;
       type: string;
@@ -37,6 +35,14 @@ export interface SavedMessage {
       filename: string;
       size: number;
     }>;
+    category?: string;
+    tags?: string[]; // Add tags property
+    notes?: string;
+    starred: boolean;
+    groupId?: string; // Add groupId property
+    savedAt: string;
+    created: string;
+    updated: string;
 }
 
 export interface ChannelEvent {
@@ -228,8 +234,12 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                                             sort_order: 999999, // Put at the end
                                             message_count: 0,
                                             role: 'member' as const, // Default role for new channels
-                                            conversation_type: isDM ? 'private_message' : undefined,
                                         };
+
+                                        // Add conversation_type only for DMs
+                                        if (isDM) {
+                                            newChannel.conversation_type = 'private_message';
+                                        }
 
                                         logger.log(`[NATS] Added new channel from event:`, newChannel);
                                         const updatedChannels = [...prev, newChannel];
@@ -350,6 +360,12 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                 return;
             }
 
+            // Check if this is a special system channel that doesn't need API lookup
+            if (channelId === 'saved-messages' || channelId === 'discover') {
+                logger.log(`[NATS] Skipping API lookup for ${channelId} system channel`);
+                return;
+            }
+
             // If channel not found locally, try to fetch channel info from API
             if (!channel) {
                 try {
@@ -389,17 +405,36 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                         }
                     }
 
+                    // Ensure proper string decoding for fetched channel data
+                    const decodeString = (str: string): string => {
+                        if (!str) return '';
+                        try {
+                            // Fix potential double-encoded strings
+                            let decoded = str;
+                            // If string appears to be URL-encoded, decode it
+                            if (str.includes('%') || str.includes('\\u')) {
+                                // Handle URL-encoded components
+                                decoded = decodeURIComponent(str);
+                                // Handle Unicode escape sequences
+                                decoded = decoded.replace(/\\u([0-9a-fA-F]{4})/g, (_match, hex) => {
+                                    return String.fromCharCode(parseInt(hex, 16));
+                                });
+                            }
+                            return decoded;
+                        } catch (error) {
+                            logger.warn('Failed to decode fetched channel string:', str, error);
+                            return str;
+                        }
+                    };
+
                     // Update channel info with fetched data for the endpoint selection logic below
                     const rawType = (channelData.type || 'public') as Channel['type'];
                     const normalizedType: Channel['type'] = fetchedFromConversation ? 'conversation' : rawType;
-                    const inferredConversationType: Channel['conversation_type'] | undefined = fetchedFromConversation
-                        ? (channelData.type === 'group' ? 'group' : 'private_message')
-                        : undefined;
                     const createdAt = channelData.createdAt || channelData.created || new Date().toISOString();
                     channel = {
                         id: channelData.id,
-                        name: channelData.name || '',
-                        description: channelData.description || '',
+                        name: decodeString(channelData.name || ''),
+                        description: decodeString(channelData.description || ''),
                         createdAt,
                         created: createdAt,
                         updated: channelData.updated || createdAt,
@@ -408,15 +443,25 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                         allow_guest_uploads: fetchedFromConversation ? false : (channelData.allow_guest_uploads || false),
                         is_private: fetchedFromConversation ? true : (channelData.is_private || false),
                         type: normalizedType,
-                        conversation_type: inferredConversationType,
                         max_members: channelData.max_members || (fetchedFromConversation ? (channelData.max_members || 2) : 1000),
                         role: 'member',
                         sort_order: 0,
                         message_count: channelData.message_count || 0,
                         require_auth_to_send: channelData.require_auth_to_send || false,
                         allowed_senders: channelData.allowed_senders || 'all',
-                        target_user: fetchedFromConversation ? channelData.target_user : undefined
+                        target_user: fetchedFromConversation && channelData.target_user ? {
+                            id: channelData.target_user.id,
+                            nickname: decodeString(channelData.target_user.nickname || ''),
+                            avatar: channelData.target_user.avatar
+                        } : undefined
                     };
+
+                    // Add conversation_type for fetched conversations
+                    if (fetchedFromConversation) {
+                        const inferredConversationType: Channel['conversation_type'] =
+                            channelData.type === 'group' ? 'group' : 'private_message';
+                        channel.conversation_type = inferredConversationType;
+                    }
                 } catch (error) {
                     logger.log(`[NATS] Error fetching channel info, cleaning up:`, error);
                     // Clean up on error
@@ -527,6 +572,12 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
     const subscribeToChannel = useCallback(async (channelId: string) => {
         if (!ncRef.current || !connected) {
             logger.error('Not connected to NATS');
+            return;
+        }
+
+        // Skip subscription for special system channels that don't need NATS
+        if (channelId === 'saved-messages' || channelId === 'discover') {
+            logger.log(`[NATS] Skipping NATS subscription for system channel: ${channelId}`);
             return;
         }
 
@@ -643,8 +694,8 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
         onSavedMessageDeleted: (messageId: string) => void
     ) => {
         if (!ncRef.current || !connected) {
-            logger.error('Not connected to NATS for saved messages');
-            return;
+            logger.warn('Not connected to NATS for saved messages');
+            throw new Error('NATS not connected for saved messages');
         }
 
         const subject = 'saved-messages.updates';
@@ -656,7 +707,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
             (async () => {
                 for await (const msg of sub) {
                     try {
-                        const data = codecRef.current.decode(msg.data);
+                        const data = codecRef.current.decode(msg.data) as any;
 
                         if (data.type === 'saved' && data.message) {
                             onSavedMessage(data.message as SavedMessage);
@@ -679,29 +730,42 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
     }, []);
 
     const saveMessageToChannel = useCallback(async (
-        messageId: string,
-        channelId: string,
         content: string,
-        messageType: string,
-        originalTimestamp: string,
-        channelName: string,
-        sender: string,
-        tags?: string[]
+        contentType: string = 'text',
+        title?: string,
+        category?: string,
+        tags?: string,
+        folder?: string,
+        sourceInfo?: Record<string, any>
     ) => {
         try {
+            // Build request body with new schema
+            const requestBody: any = {
+                content: content, // Required
+                contentType: contentType, // Required
+            };
+
+            // Only include optional fields if they have values
+            if (title) {
+                requestBody.title = title;
+            }
+            if (category) {
+                requestBody.category = category;
+            }
+            if (tags) {
+                requestBody.tags = tags;
+            }
+            if (folder) {
+                requestBody.folder = folder;
+            }
+            if (sourceInfo) {
+                requestBody.sourceInfo = sourceInfo;
+            }
+
             const response = await apiRequest({
                 method: 'POST',
                 path: '/messages/save',
-                body: {
-                    messageId,
-                    channelId,
-                    content,
-                    messageType,
-                    originalTimestamp,
-                    channelName,
-                    sender,
-                    tags: tags || [],
-                },
+                body: requestBody,
             });
 
             logger.info('Message saved successfully:', response);
@@ -712,7 +776,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
         }
     }, []);
 
-    const getSavedMessage = useCallback((messageId: string): SavedMessage | undefined => {
+    const getSavedMessage = useCallback((_messageId: string): SavedMessage | undefined => {
         // This would typically fetch from local state or API
         // For now, this is handled by the SavedMessageManager
         return undefined;

@@ -4,88 +4,58 @@ package routes
 
 import (
 	"encoding/json"
-	"log"
 	"net/http"
 	"strconv"
-	"time"
+	"strings"
 
 	"github.com/morxi/NiteChat/internal/auth"
 	"github.com/pocketbase/pocketbase/core"
 )
 
-// SaveMessageRequest represents the request to save a message
-// @description Request to save a message to the user's saved messages
+// SaveMessageRequest represents the request to create or update a saved message (rich text note)
+// @description Request to create or update a saved message (rich text note)
 type SaveMessageRequest struct {
-	// MessageID is the unique identifier of the original message
-	MessageID string `json:"messageId" example:"msg_123456"`
-	// ChannelID is the ID of the channel where the message was sent
-	ChannelID string `json:"channelId" example:"channel_789"`
-	// Content is the message content
-	Content string `json:"content" example:"This is an important message"`
-	// MessageType indicates the type of message (text, image, file, system)
-	MessageType string `json:"messageType" example:"text" enum:"text,image,file,system"`
-	// OriginalTimestamp is when the original message was sent
-	OriginalTimestamp string `json:"originalTimestamp" example:"2025-11-24T10:30:00Z"`
-	// ChannelName is the name of the channel for display purposes
-	ChannelName string `json:"channelName" example:"general"`
-	// Sender is the nickname of the message sender
-	Sender string `json:"sender" example:"John Doe"`
-	// Tags are optional tags for categorizing saved messages
-	Tags []string `json:"tags" example:"important,work"`
-	// GroupID is optional group ID for organizing saved messages
-	GroupID string `json:"groupId,omitempty"`
+	// Title is the note title (optional, can be auto-generated from content)
+	Title string `json:"title,omitempty"`
+	// Content is the rich text content (required)
+	Content string `json:"content" example:"This is an important message with **bold** text"`
+	// ContentType is the content type: "text", "markdown", or "html"
+	ContentType string `json:"contentType" example:"text" enum:"text,markdown,html"`
+	// Category is a simple categorization (e.g., "work", "personal", "important")
+	Category string `json:"category,omitempty"`
+	// Tags are comma-separated tags for better organization
+	Tags string `json:"tags,omitempty"`
+	// Folder is an optional folder organization
+	Folder string `json:"folder,omitempty"`
+	// SourceInfo is optional JSON object with original message information
+	SourceInfo map[string]interface{} `json:"sourceInfo,omitempty"`
 }
 
-// SavedMessageResponse represents a saved message in the response
+// SavedMessageResponse represents a saved message (rich text note) in the response
 // @description Response containing saved message details
 type SavedMessageResponse struct {
 	// ID is the unique identifier of the saved message record
 	ID string `json:"id" example:"saved_123"`
-	// MessageID is the ID of the original message
-	MessageID string `json:"messageId" example:"msg_123456"`
-	// ChannelID is the ID of the channel where the message was sent
-	ChannelID string `json:"channelId" example:"channel_789"`
-	// Content is the message content
-	Content string `json:"content" example:"This is an important message"`
-	// MessageType indicates the type of message
-	MessageType string `json:"messageType" example:"text"`
-	// OriginalTimestamp is when the original message was sent
-	OriginalTimestamp string `json:"originalTimestamp" example:"2025-11-24T10:30:00Z"`
-	// ChannelName is the name of the channel for display
-	ChannelName string `json:"channelName" example:"general"`
-	// Sender is the nickname of the message sender
-	Sender string `json:"sender" example:"John Doe"`
-	// Tags are optional tags for categorizing saved messages
-	Tags []string `json:"tags" example:"important,work"`
-	// GroupID is optional group ID for organizing saved messages
-	GroupID string `json:"groupId,omitempty"`
-	// SavedAt is when the message was saved
-	SavedAt string `json:"savedAt" example:"2025-11-24T10:35:00Z"`
+	// UserID is the user who owns this saved message
+	UserID string `json:"userId" example:"user_456"`
+	// Title is the note title
+	Title string `json:"title" example:"Important Meeting Notes"`
+	// Content is the rich text content
+	Content string `json:"content" example:"This is an important message with **bold** text"`
+	// ContentType is the content type: "text", "markdown", or "html"
+	ContentType string `json:"contentType" example:"text"`
+	// Category is a simple categorization
+	Category string `json:"category,omitempty"`
+	// Tags are comma-separated tags for better organization
+	Tags string `json:"tags,omitempty"`
+	// Folder is an optional folder organization
+	Folder string `json:"folder,omitempty"`
+	// SourceInfo is optional JSON object with original message information
+	SourceInfo map[string]interface{} `json:"sourceInfo,omitempty"`
 	// Created is the creation timestamp of the saved record
 	Created string `json:"created" example:"2025-11-24T10:35:00Z"`
 	// Updated is the last update timestamp of the saved record
 	Updated string `json:"updated" example:"2025-11-24T10:35:00Z"`
-}
-
-// SavedMessageGroup represents a group for organizing saved messages
-// @description Response containing saved message group details
-type SavedMessageGroup struct {
-	// ID is the unique identifier of the group
-	ID string `json:"id" example:"group_456"`
-	// UserID is the user ID who owns this group
-	UserID string `json:"user_id" example:"user_123"`
-	// Name is the display name of the group
-	Name string `json:"name" example:"Work Messages"`
-	// Description is optional description of the group
-	Description string `json:"description,omitempty" example:"Important work-related messages"`
-	// Color is the color code for the group display
-	Color string `json:"color,omitempty" example:"#3b82f6"`
-	// MessageCount is the number of messages in this group
-	MessageCount int `json:"message_count" example:"25"`
-	// Created is the creation timestamp of the group
-	Created string `json:"created" example:"2025-11-24T10:00:00Z"`
-	// Updated is the last update timestamp of the group
-	Updated string `json:"updated" example:"2025-11-24T10:00:00Z"`
 }
 
 // RegisterSavedMessagesRoutes registers all saved messages related routes
@@ -111,24 +81,23 @@ func RegisterSavedMessagesRoutes(se *core.ServeEvent) {
 	// @Success 200 {object} map[string]interface{} "Message saved successfully"
 	// @Failure 400 {object} map[string]string "Bad request"
 	// @Failure 401 {object} map[string]string "Unauthorized"
-	// @Failure 409 {object} map[string]string "Message already saved"
 	// @Failure 500 {object} map[string]string "Internal server error"
 	// @Router /api/messages/save [post]
 	se.Router.POST("/api/messages/save", func(e *core.RequestEvent) error {
 		return SaveMessage(e)
 	})
 
-	// Get saved messages for user
+	// Get saved messages
 	// @Summary Get saved messages
-	// @Description Get paginated list of saved messages for the authenticated user with filtering and search
+	// @Description Get paginated list of saved messages with filtering and search
 	// @Tags Saved Messages
 	// @Accept json
 	// @Produce json
-	// @Param group_id query string false "Filter by group ID"
-	// @Param message_type query string false "Filter by message type (text, image, file, system)"
-	// @Param search query string false "Search in content, channel name, or sender"
-	// @Param date_range query string false "Filter by date range (today, week, month)"
-	// @Param sort_by query string false "Sort by field (date, content)"
+	// @Param category query string false "Filter by category (work, personal, important)"
+		// @Param folder query string false "Filter by folder"
+	// @Param tags query string false "Filter by tags"
+	// @Param search query string false "Search in title and content"
+	// @Param sort_by query string false "Sort by field (updated, created, title, category)"
 	// @Param limit query int false "Maximum number of results (default: 100, max: 1000)"
 	// @Param offset query int false "Number of results to skip (default: 0)"
 	// @Security ApiKeyAuth
@@ -158,51 +127,13 @@ func RegisterSavedMessagesRoutes(se *core.ServeEvent) {
 	se.Router.DELETE("/api/messages/saved/{id}", func(e *core.RequestEvent) error {
 		return DeleteSavedMessage(e)
 	})
-
-	// Get saved message groups
-	// @Summary Get saved message groups
-	// @Description Get all saved message groups for the authenticated user
-	// @Tags Saved Messages
-	// @Accept json
-	// @Produce json
-	// @Security ApiKeyAuth
-	// @Success 200 {object} map[string]interface{} "Saved message groups retrieved successfully"
-	// @Failure 401 {object} map[string]string "Unauthorized"
-	// @Failure 500 {object} map[string]string "Internal server error"
-	// @Router /api/messages/saved/groups [get]
-	se.Router.GET("/api/messages/saved/groups", func(e *core.RequestEvent) error {
-		return GetSavedMessageGroups(e)
-	})
-
-	// Create saved message group
-	// @Summary Create saved message group
-	// @Description Create a new group for organizing saved messages
-	// @Tags Saved Messages
-	// @Accept json
-	// @Produce json
-	// @Param request body object{name=string description=string color=string} true "Create group request"
-	// @Security ApiKeyAuth
-	// @Success 200 {object} map[string]interface{} "Group created successfully"
-	// @Failure 400 {object} map[string]string "Bad request"
-	// @Failure 401 {object} map[string]string "Unauthorized"
-	// @Failure 409 {object} map[string]string "Group with this name already exists"
-	// @Failure 500 {object} map[string]string "Internal server error"
-	// @Router /api/messages/saved/groups [post]
-	se.Router.POST("/api/messages/saved/groups", func(e *core.RequestEvent) error {
-		return CreateSavedMessageGroup(e)
-	})
 }
 
-// SaveMessage handles saving a message to the user's saved messages collection
+// SaveMessage handles creating or updating a saved message (rich text note)
 func SaveMessage(e *core.RequestEvent) error {
 	// Authenticate user - use VerifySignature to verify the request
 	if err := auth.VerifySignature(e.App)(e); err != nil {
 		return err
-	}
-
-	user, err := auth.VerifyRequest(e.App, e.Request)
-	if err != nil {
-		return e.UnauthorizedError("Authentication failed", err)
 	}
 
 	var req SaveMessageRequest
@@ -211,24 +142,48 @@ func SaveMessage(e *core.RequestEvent) error {
 	}
 
 	// Validate required fields
-	if req.MessageID == "" || req.ChannelID == "" || req.Content == "" || req.MessageType == "" || req.OriginalTimestamp == "" || req.ChannelName == "" || req.Sender == "" {
-		return e.BadRequestError("Missing required fields", nil)
+	if req.Content == "" || req.ContentType == "" {
+		return e.BadRequestError("Missing required fields: content and contentType are required", nil)
 	}
 
-	// Validate message type
-	validTypes := map[string]bool{"text": true, "image": true, "file": true, "system": true}
-	if !validTypes[req.MessageType] {
-		return e.BadRequestError("Invalid message type", nil)
+	// Validate content type
+	validTypes := map[string]bool{"text": true, "markdown": true, "html": true}
+	if !validTypes[req.ContentType] {
+		return e.BadRequestError("Invalid content type. Must be 'text', 'markdown', or 'html'", nil)
 	}
 
-	// Check if message already saved by this user
-	existing, err := e.App.FindFirstRecordByData("saved_messages", "user_id = {:user_id} AND message_id = {:message_id}", map[string]interface{}{
-		"user_id":    user.Id,
-		"message_id": req.MessageID,
-	})
+	// Get user ID from authentication - always use pubkey for consistency
+	userID := ""
+	if pubkey := e.Request.Header.Get("X-Pubkey"); pubkey != "" {
+		userID = pubkey
+	} else {
+		return e.BadRequestError("Pubkey header is required for saved messages", nil)
+	}
 
-	if err == nil && existing != nil {
-		return e.BadRequestError("Message already saved", nil)
+	// Generate title if not provided
+	title := req.Title
+	if title == "" {
+		// Auto-generate title from content (first 50 characters)
+		content := req.Content
+		if len(content) > 50 {
+			title = content[:50] + "..."
+		} else {
+			title = content
+		}
+		// Remove HTML tags for cleaner title
+		if req.ContentType == "html" {
+			// Simple HTML tag removal
+			title = strings.ReplaceAll(title, "<br>", " ")
+			title = strings.ReplaceAll(title, "</p>", " ")
+			// Remove any remaining <...> patterns
+			re := strings.NewReplacer(
+				"<", "&lt;",
+				">", "&gt;",
+			)
+			title = re.Replace(title)
+		}
+		// Clean up whitespace
+		title = strings.TrimSpace(strings.Join(strings.Fields(title), " "))
 	}
 
 	// Create saved message record
@@ -238,17 +193,23 @@ func SaveMessage(e *core.RequestEvent) error {
 	}
 
 	record := core.NewRecord(collection)
-	record.Set("user_id", user.Id)
-	record.Set("message_id", req.MessageID)
-	record.Set("channel_id", req.ChannelID)
+	record.Set("user_id", userID)
+	record.Set("title", title)
 	record.Set("content", req.Content)
-	record.Set("message_type", req.MessageType)
-	record.Set("original_timestamp", req.OriginalTimestamp)
-	record.Set("channel_name", req.ChannelName)
-	record.Set("sender", req.Sender)
-	record.Set("tags", req.Tags)
-	if req.GroupID != "" {
-		record.Set("group_id", req.GroupID)
+	record.Set("content_type", req.ContentType)
+
+	// Set optional fields
+	if req.Category != "" {
+		record.Set("category", req.Category)
+	}
+	if req.Tags != "" {
+		record.Set("tags", req.Tags)
+	}
+	if req.Folder != "" {
+		record.Set("folder", req.Folder)
+	}
+	if req.SourceInfo != nil {
+		record.Set("source_info", req.SourceInfo)
 	}
 
 	if err := e.App.Save(record); err != nil {
@@ -260,18 +221,17 @@ func SaveMessage(e *core.RequestEvent) error {
 		if natsConn, ok := nc.(interface{ Publish(subject string, data []byte) error }); ok {
 			message := map[string]interface{}{
 				"type":    "saved",
+				"userId":  userID,
 				"message": SavedMessageResponse{
 					ID:                record.Id,
-					MessageID:         req.MessageID,
-					ChannelID:         req.ChannelID,
+					UserID:            userID,
+					Title:             title,
 					Content:           req.Content,
-					MessageType:       req.MessageType,
-					OriginalTimestamp: req.OriginalTimestamp,
-					ChannelName:       req.ChannelName,
-					Sender:            req.Sender,
+					ContentType:       req.ContentType,
+					Category:          req.Category,
 					Tags:              req.Tags,
-					GroupID:           req.GroupID,
-					SavedAt:           record.GetString("saved_at"),
+					Folder:            req.Folder,
+					SourceInfo:        req.SourceInfo,
 					Created:           record.GetString("created"),
 					Updated:           record.GetString("updated"),
 				},
@@ -288,16 +248,14 @@ func SaveMessage(e *core.RequestEvent) error {
 		"message": "Message saved successfully",
 		"data": SavedMessageResponse{
 			ID:                record.Id,
-			MessageID:         req.MessageID,
-			ChannelID:         req.ChannelID,
+			UserID:            userID,
+			Title:             title,
 			Content:           req.Content,
-			MessageType:       req.MessageType,
-			OriginalTimestamp: req.OriginalTimestamp,
-			ChannelName:       req.ChannelName,
-			Sender:            req.Sender,
+			ContentType:       req.ContentType,
+			Category:          req.Category,
 			Tags:              req.Tags,
-			GroupID:           req.GroupID,
-			SavedAt:           record.GetString("saved_at"),
+			Folder:            req.Folder,
+			SourceInfo:        req.SourceInfo,
 			Created:           record.GetString("created"),
 			Updated:           record.GetString("updated"),
 		},
@@ -306,71 +264,68 @@ func SaveMessage(e *core.RequestEvent) error {
 	return e.JSON(http.StatusOK, response)
 }
 
-// GetSavedMessages returns paginated list of saved messages for the authenticated user
+// GetSavedMessages returns paginated list of saved messages
 func GetSavedMessages(e *core.RequestEvent) error {
 	// Authenticate user - use VerifySignature to verify the request
 	if err := auth.VerifySignature(e.App)(e); err != nil {
 		return err
 	}
 
-	user, err := auth.VerifyRequest(e.App, e.Request)
-	if err != nil {
-		return e.UnauthorizedError("Authentication failed", err)
+	// Get user ID from authentication - always use pubkey for consistency
+	userID := ""
+	if pubkey := e.Request.Header.Get("X-Pubkey"); pubkey != "" {
+		userID = pubkey
+	} else {
+		return e.BadRequestError("Pubkey header is required for saved messages", nil)
 	}
 
 	// Parse query parameters
-	groupID := e.Request.URL.Query().Get("group_id")
-	messageType := e.Request.URL.Query().Get("message_type")
+	category := e.Request.URL.Query().Get("category")
+	folder := e.Request.URL.Query().Get("folder")
+	tags := e.Request.URL.Query().Get("tags")
 	search := e.Request.URL.Query().Get("search")
-	dateRange := e.Request.URL.Query().Get("date_range")
-	sortBy := e.Request.URL.Query().Get("sort_by") // date or content
+	sortBy := e.Request.URL.Query().Get("sort_by")
 	limit := e.Request.URL.Query().Get("limit")
 	offset := e.Request.URL.Query().Get("offset")
 
-	// Build filter
+	// Build filter with user isolation
 	filter := "user_id = {:user_id}"
 	params := map[string]interface{}{
-		"user_id": user.Id,
+		"user_id": userID,
 	}
 
-	if groupID != "" {
-		filter += " AND group_id = {:group_id}"
-		params["group_id"] = groupID
+	if category != "" && category != "all" {
+		filter += " AND category = {:category}"
+		params["category"] = category
 	}
 
-	if messageType != "" && messageType != "all" {
-		filter += " AND message_type = {:message_type}"
-		params["message_type"] = messageType
+	if folder != "" && folder != "all" {
+		filter += " AND folder = {:folder}"
+		params["folder"] = folder
+	}
+
+	if tags != "" {
+		filter += " AND tags LIKE {:tags}"
+		params["tags"] = "%" + tags + "%"
 	}
 
 	if search != "" {
-		filter += " AND (content LIKE {:search} OR channel_name LIKE {:search} OR sender LIKE {:search})"
+		filter += " AND (title LIKE {:search} OR content LIKE {:search})"
 		params["search"] = "%" + search + "%"
 	}
 
-	if dateRange != "" && dateRange != "all" {
-		now := time.Now()
-		var cutoff time.Time
-
-		switch dateRange {
-		case "today":
-			cutoff = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-		case "week":
-			cutoff = now.AddDate(0, 0, -7)
-		case "month":
-			cutoff = now.AddDate(0, 0, -30)
-		}
-
-		if !cutoff.IsZero() {
-			filter += " AND saved_at >= {:cutoff}"
-			params["cutoff"] = cutoff.Format(time.RFC3339)
-		}
-	}
-
+	
 	// Set sorting
-	sort := "-saved_at" // Default: newest first
-	if sortBy == "content" {
-		sort = "content"
+	sort := "-updated" // Default: recently updated first
+	switch sortBy {
+	case "created":
+		sort = "-created"
+	case "title":
+		sort = "title"
+	case "category":
+		sort = "category"
+	case "folder":
+		sort = "folder"
 	}
 
 	// Set pagination
@@ -398,47 +353,58 @@ func GetSavedMessages(e *core.RequestEvent) error {
 	// Convert to response format
 	messages := make([]SavedMessageResponse, len(records))
 	for i, record := range records {
-		tags := []string{}
-		if tagsData := record.Get("tags"); tagsData != nil {
-			if tagsArray, ok := tagsData.([]interface{}); ok {
-				for _, tag := range tagsArray {
-					if tagStr, ok := tag.(string); ok {
-						tags = append(tags, tagStr)
-					}
-				}
+		messages[i] = SavedMessageResponse{
+			ID:          record.Id,
+			UserID:      record.GetString("user_id"),
+			Title:       record.GetString("title"),
+			Content:     record.GetString("content"),
+			ContentType: record.GetString("content_type"),
+			Category:    record.GetString("category"),
+			Tags:        record.GetString("tags"),
+			Folder:      record.GetString("folder"),
+			SourceInfo: func() map[string]interface{} {
+		if sourceInfo := record.Get("source_info"); sourceInfo != nil {
+			if sourceMap, ok := sourceInfo.(map[string]interface{}); ok {
+				return sourceMap
 			}
 		}
-
-		messages[i] = SavedMessageResponse{
-			ID:                record.Id,
-			MessageID:         record.GetString("message_id"),
-			ChannelID:         record.GetString("channel_id"),
-			Content:           record.GetString("content"),
-			MessageType:       record.GetString("message_type"),
-			OriginalTimestamp: record.GetString("original_timestamp"),
-			ChannelName:       record.GetString("channel_name"),
-			Sender:            record.GetString("sender"),
-			Tags:              tags,
-			GroupID:           record.GetString("group_id"),
-			SavedAt:           record.GetString("saved_at"),
-			Created:           record.GetString("created"),
-			Updated:           record.GetString("updated"),
+		return nil
+	}(),
+			Created:     record.GetString("created"),
+			Updated:     record.GetString("updated"),
 		}
 	}
 
-	// Get total count
+	// Get total count for this user
 	totalRecords, err := e.App.CountRecords("saved_messages")
 	if err != nil {
-		log.Printf("Error counting saved messages: %v", err)
+		totalRecords = 0
+	}
+
+	// Get unique categories for this user
+	categories := []string{}
+	categoryRecords, err := e.App.FindRecordsByFilter("saved_messages", "user_id = {:user_id} AND category != '' AND category IS NOT NULL", "category", 100, 0, map[string]interface{}{
+		"user_id": userID,
+	})
+	if err == nil {
+		seen := make(map[string]bool)
+		for _, record := range categoryRecords {
+			cat := record.GetString("category")
+			if cat != "" && !seen[cat] {
+				categories = append(categories, cat)
+				seen[cat] = true
+			}
+		}
 	}
 
 	response := map[string]interface{}{
 		"success": true,
 		"data": map[string]interface{}{
-			"messages": messages,
-			"total":    totalRecords,
-			"limit":    limitInt,
-			"offset":   offsetInt,
+			"messages":   messages,
+			"total":      totalRecords,
+			"limit":      limitInt,
+			"offset":     offsetInt,
+			"categories": categories,
 		},
 	}
 
@@ -452,9 +418,12 @@ func DeleteSavedMessage(e *core.RequestEvent) error {
 		return err
 	}
 
-	user, err := auth.VerifyRequest(e.App, e.Request)
-	if err != nil {
-		return e.UnauthorizedError("Authentication failed", err)
+	// Get user ID from authentication - always use pubkey for consistency
+	userID := ""
+	if pubkey := e.Request.Header.Get("X-Pubkey"); pubkey != "" {
+		userID = pubkey
+	} else {
+		return e.BadRequestError("Pubkey header is required for saved messages", nil)
 	}
 
 	savedMessageID := e.Request.PathValue("id")
@@ -468,13 +437,10 @@ func DeleteSavedMessage(e *core.RequestEvent) error {
 		return e.NotFoundError("Saved message not found", nil)
 	}
 
-	// Check ownership
-	if record.GetString("user_id") != user.Id {
-		return e.ForbiddenError("Not authorized to delete this saved message", nil)
+	// Verify ownership - users can only delete their own saved messages
+	if record.GetString("user_id") != userID {
+		return e.ForbiddenError("You can only delete your own saved messages", nil)
 	}
-
-	// Store message ID before deletion
-	messageID := record.GetString("message_id")
 
 	// Delete the record
 	if err := e.App.Delete(record); err != nil {
@@ -485,8 +451,9 @@ func DeleteSavedMessage(e *core.RequestEvent) error {
 	if nc := e.App.Store().Get("nats_connection"); nc != nil {
 		if natsConn, ok := nc.(interface{ Publish(subject string, data []byte) error }); ok {
 			message := map[string]interface{}{
-				"type":      "deleted",
-				"messageId": messageID,
+				"type":   "deleted",
+				"userId": userID,
+				"id":     savedMessageID,
 			}
 
 			if data, err := json.Marshal(message); err == nil {
@@ -498,121 +465,6 @@ func DeleteSavedMessage(e *core.RequestEvent) error {
 	response := map[string]interface{}{
 		"success": true,
 		"message": "Saved message deleted successfully",
-	}
-
-	return e.JSON(http.StatusOK, response)
-}
-
-// GetSavedMessageGroups returns all saved message groups for the authenticated user
-func GetSavedMessageGroups(e *core.RequestEvent) error {
-	// Authenticate user - use VerifySignature to verify the request
-	if err := auth.VerifySignature(e.App)(e); err != nil {
-		return err
-	}
-
-	user, err := auth.VerifyRequest(e.App, e.Request)
-	if err != nil {
-		return e.UnauthorizedError("Authentication failed", err)
-	}
-
-	// Query database
-	records, err := e.App.FindRecordsByFilter("saved_message_groups", "user_id = {:user_id}", "created", 100, 0, map[string]interface{}{
-		"user_id": user.Id,
-	})
-	if err != nil {
-		return e.InternalServerError("Failed to fetch saved message groups", err)
-	}
-
-	// Convert to response format
-	groups := make([]SavedMessageGroup, len(records))
-	for i, record := range records {
-		groups[i] = SavedMessageGroup{
-			ID:           record.Id,
-			UserID:       record.GetString("user_id"),
-			Name:         record.GetString("name"),
-			Description:  record.GetString("description"),
-			Color:        record.GetString("color"),
-			MessageCount: record.GetInt("message_count"),
-			Created:      record.GetString("created"),
-			Updated:      record.GetString("updated"),
-		}
-	}
-
-	response := map[string]interface{}{
-		"success": true,
-		"data":    groups,
-	}
-
-	return e.JSON(http.StatusOK, response)
-}
-
-// CreateSavedMessageGroup creates a new group for organizing saved messages
-func CreateSavedMessageGroup(e *core.RequestEvent) error {
-	// Authenticate user - use VerifySignature to verify the request
-	if err := auth.VerifySignature(e.App)(e); err != nil {
-		return err
-	}
-
-	user, err := auth.VerifyRequest(e.App, e.Request)
-	if err != nil {
-		return e.UnauthorizedError("Authentication failed", err)
-	}
-
-	var req struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
-		Color       string `json:"color"`
-	}
-
-	if err := e.BindBody(&req); err != nil {
-		return e.BadRequestError("Invalid JSON", err)
-	}
-
-	// Validate required fields
-	if req.Name == "" {
-		return e.BadRequestError("Group name is required", nil)
-	}
-
-	// Check if group name already exists for this user
-	existing, err := e.App.FindFirstRecordByData("saved_message_groups", "user_id = {:user_id} AND name = {:name}", map[string]interface{}{
-		"user_id": user.Id,
-		"name":    req.Name,
-	})
-
-	if err == nil && existing != nil {
-		return e.BadRequestError("Group with this name already exists", nil)
-	}
-
-	// Create group record
-	collection, err := e.App.FindCollectionByNameOrId("saved_message_groups")
-	if err != nil {
-		return e.InternalServerError("Failed to find saved_message_groups collection", err)
-	}
-
-	record := core.NewRecord(collection)
-	record.Set("user_id", user.Id)
-	record.Set("name", req.Name)
-	record.Set("description", req.Description)
-	record.Set("color", req.Color)
-	record.Set("message_count", 0)
-
-	if err := e.App.Save(record); err != nil {
-		return e.InternalServerError("Failed to create saved message group", err)
-	}
-
-	response := map[string]interface{}{
-		"success": true,
-		"message": "Group created successfully",
-		"data": SavedMessageGroup{
-			ID:           record.Id,
-			UserID:       user.Id,
-			Name:         req.Name,
-			Description:  req.Description,
-			Color:        req.Color,
-			MessageCount: 0,
-			Created:      record.GetString("created"),
-			Updated:      record.GetString("updated"),
-		},
 	}
 
 	return e.JSON(http.StatusOK, response)

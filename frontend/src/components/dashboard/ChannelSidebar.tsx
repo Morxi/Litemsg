@@ -6,14 +6,13 @@ import DeleteChannelDialog from "@/components/dashboard/DeleteChannelDialog";
 import LeaveChannelDialog from "@/components/dashboard/LeaveChannelDialog";
 import EditChannelDialog from "@/components/dashboard/EditChannelDialog";
 import EditMessageDialog from "@/components/dashboard/EditMessageDialog";
-import SavedMessagePage from "@/components/dashboard/SavedMessagePage";
 import { SavedMessageProvider } from "@/components/dashboard/SavedMessageManager";
+import { ErrorBoundary } from "@/components/ui/error-boundary";
 import SidebarFooter from "@/components/dashboard/SidebarFooter";
 import { Button } from "@/components/ui/button";
 import type { Channel } from "@/hooks/useNatsClient";
 import type { UserChannel } from "@/lib/api";
-import { X, Bookmark } from "lucide-react";
-import { useState } from "react";
+import { X, Globe, Bookmark } from "lucide-react";
 import type { BotConfig } from "@/components/dashboard/types";
 import type { ComponentProps, MouseEvent } from "react";
 
@@ -171,42 +170,56 @@ export default function ChannelSidebar({
     isAuthenticated
 }: ChannelSidebarProps) {
 
-    const [showSavedMessagesPage, setShowSavedMessagesPage] = useState(false);
-
-    // Handle going back from Saved Messages page
-    const handleBackFromSavedMessages = () => {
-        setShowSavedMessagesPage(false);
-    };
     return (
-        <SavedMessageProvider>
-            <div
+        <ErrorBoundary>
+            <SavedMessageProvider>
+                <div
                 className={`
                         fixed inset-y-0 left-0 z-50 w-72 bg-sidebar border-r border-sidebar-border flex flex-col h-full transition-transform duration-200 ease-in-out
                         md:translate-x-0 md:relative md:w-60 md:flex
                         ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}
                     `}
             >
-                {showSavedMessagesPage ? (
-                    // Show Saved Messages Page
-                    <SavedMessagePage onBack={handleBackFromSavedMessages} />
-                ) : (
-                    <>
-                        {/* Channel Categories */}
-                        <div className="h-12 border-b border-sidebar-border flex items-center justify-between px-4">
-                            <h3 className="text-sidebar-foreground font-semibold text-sm uppercase tracking-wide">Channels</h3>
-                            <div className="flex items-center gap-1">
-                                {isAuthenticated && (
-                                    <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        className="h-6 w-6 p-0 text-muted-foreground hover:text-sidebar-foreground"
-                                        onClick={() => setShowSavedMessagesPage(true)}
-                                        title="Go to Saved Messages"
-                                    >
-                                        <Bookmark className="h-4 w-4" />
-                                    </Button>
-                                )}
-                                {isAdmin && (
+                <>
+                    {/* Channel Categories */}
+                    <div className="h-12 border-b border-sidebar-border flex items-center justify-between px-4">
+                        <h3 className="text-sidebar-foreground font-semibold text-sm uppercase tracking-wide">Channels</h3>
+                        <div className="flex items-center gap-1">
+                            {/* Discover button - show to all users */}
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-6 w-6 p-0 text-muted-foreground hover:text-sidebar-foreground"
+                                onClick={() => {
+                                    onSelectChannel("discover");
+                                    if (mobileMenuOpen) {
+                                        onCloseMobileMenu();
+                                    }
+                                }}
+                                title="Discover Channels"
+                            >
+                                <Globe className="h-4 w-4" />
+                            </Button>
+
+                            {/* Saved Messages button - show only to authenticated users */}
+                            {isAuthenticated && (
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-6 w-6 p-0 text-muted-foreground hover:text-sidebar-foreground"
+                                    onClick={() => {
+                                        onSelectChannel("saved-messages");
+                                        if (mobileMenuOpen) {
+                                            onCloseMobileMenu();
+                                        }
+                                    }}
+                                    title="Saved Messages"
+                                >
+                                    <Bookmark className="h-4 w-4" />
+                                </Button>
+                            )}
+
+                            {isAdmin && (
                         <CreateChannelDialog
                             open={channelDialogOpen}
                             onOpenChange={setChannelDialogOpen}
@@ -314,7 +327,6 @@ export default function ChannelSidebar({
                     onMobileMenuClose={onCloseMobileMenu}
                     unreadCounts={unreadCounts}
                     isSubscribedTo={isSubscribedTo}
-                    isAuthenticated={isAuthenticated}
                     enableUserSorting={enableUserSorting}
                     userChannels={userChannels}
                     isLoadingUserChannels={isLoadingUserChannels}
@@ -324,8 +336,8 @@ export default function ChannelSidebar({
 
                     <SidebarFooter {...sidebarFooterProps} />
                 </>
-                )}
             </div>
-        </SavedMessageProvider>
+            </SavedMessageProvider>
+        </ErrorBoundary>
     );
 }
