@@ -1,4 +1,5 @@
 import { generateUUID } from '@/lib/utils';
+import { logger } from '@/lib/logger';
 // No Saved Messages alias handling; always use real channel IDs
 import { connect, JSONCodec, type NatsConnection, type Subscription } from 'nats.ws';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -11,6 +12,9 @@ export interface Message {
     timestamp: string;
     pubkey?: string;
     edited?: boolean;
+    is_mention?: boolean;
+    is_private?: boolean;
+    sender_type?: 'user' | 'bot' | 'system';
 }
 
 export interface ChannelEvent {
@@ -20,12 +24,12 @@ export interface ChannelEvent {
         id: string;
         name: string;
         description: string;
-        type: string;
-        is_private: boolean;
-        persist_messages: boolean;
-        allow_guest_messages: boolean;
-        allow_guest_uploads: boolean;
-        max_members: number;
+        type?: string;
+        is_private?: boolean;
+        persist_messages?: boolean;
+        allow_guest_messages?: boolean;
+        allow_guest_uploads?: boolean;
+        max_members?: number;
         createdAt: string;
     };
     user_id?: string;
@@ -109,7 +113,7 @@ const resolveNatsWsUrl = async (): Promise<string> => {
             }
         }
     } catch (error) {
-        console.warn("Failed to load NATS config from PocketBase:", error);
+        logger.warn("Failed to load NATS config from PocketBase:", error);
     }
 
     return computeDefaultWsUrl();
@@ -152,7 +156,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
 
                     ncRef.current = nc;
                     setConnected(true);
-                    console.log('Connected to NATS WebSocket', serverUrl);
+                    logger.log('Connected to NATS WebSocket', serverUrl);
 
                     // Subscribe to system channel events for real-time updates
                     const systemEventsSub = nc.subscribe('system.channels.>');
@@ -160,7 +164,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                         for await (const msg of systemEventsSub) {
                             try {
                                 const event = eventCodecRef.current.decode(msg.data);
-                                console.log(`[NATS] Channel event received:`, event);
+                                logger.log(`[NATS] Channel event received:`, event);
 
                                 // Call the provided event handler
                                 if (onChannelEvent) {
@@ -176,7 +180,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
 
                                         // Determine channel type based on available data
                                         const isDM = event.channel!.name.startsWith('dm_') ||
-                                                   (event.channel as any).type === 'dm' ||
+                                                   event.channel!.type === 'dm' ||
                                                    event.channel!.description?.includes('Direct message with');
 
                                         const isSavedMessages = event.channel!.name === 'Saved Messages';
@@ -189,23 +193,23 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                                             createdAt: event.channel!.createdAt,
                                             created: event.channel!.createdAt,
                                             updated: event.channel!.createdAt,
-                                            persist_messages: (event.channel as any).persist_messages ?? (isDM || isSavedMessages),
-                                            allow_guest_messages: (event.channel as any).allow_guest_messages ?? !isDM,
-                                            allow_guest_uploads: (event.channel as any).allow_guest_uploads ?? !isDM,
-                                            is_private: (event.channel as any).is_private ?? isDM,
-                                            type: (event.channel as any).type ?? (isDM ? 'dm' : isSavedMessages ? 'owner' : 'public') as 'public' | 'dm' | 'owner',
-                                            max_members: (event.channel as any).max_members ?? (isDM ? 2 : 1000),
+                                            persist_messages: event.channel!.persist_messages ?? (isDM || isSavedMessages),
+                                            allow_guest_messages: event.channel!.allow_guest_messages ?? !isDM,
+                                            allow_guest_uploads: event.channel!.allow_guest_uploads ?? !isDM,
+                                            is_private: event.channel!.is_private ?? isDM,
+                                            type: (event.channel!.type ?? (isDM ? 'dm' : isSavedMessages ? 'owner' : 'public')) as 'public' | 'dm' | 'owner',
+                                            max_members: event.channel!.max_members ?? (isDM ? 2 : 1000),
                                             sort_order: 999999, // Put at the end
                                             message_count: 0,
                                             role: 'member' as const, // Default role for new channels
                                         };
 
-                                        console.log(`[NATS] Added new channel from event:`, newChannel);
+                                        logger.log(`[NATS] Added new channel from event:`, newChannel);
                                         const updatedChannels = [...prev, newChannel];
 
                                         // Trigger auto-subscription to the new channel to start receiving messages immediately
                                         if (connected && onChannelShouldSubscribe) {
-                                            console.log(`[NATS] Triggering auto-subscription to new channel: ${newChannel.id}`);
+                                            logger.log(`[NATS] Triggering auto-subscription to new channel: ${newChannel.id}`);
                                             onChannelShouldSubscribe(newChannel.id);
                                         }
 
@@ -215,24 +219,24 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
 
                                 // Handle member_added event - when user is added to a channel (e.g., DM creation)
                                 if (event.type === 'member_added' && event.channel_id) {
-                                    console.log(`[NATS] User added to channel ${event.channel_id}`);
+                                    logger.log(`[NATS] User added to channel ${event.channel_id}`);
 
                                     // Trigger immediate channel refresh to get the new DM
                                     if (onChannelRefreshNeeded) {
-                                        console.log(`[NATS] Triggering channel refresh for new DM`);
+                                        logger.log(`[NATS] Triggering channel refresh for new DM`);
                                         onChannelRefreshNeeded();
                                     }
                                 }
 
                                 // Handle member_removed event - when user leaves a channel (for DM reactivation)
                                 if (event.type === 'member_removed' && event.channel_id) {
-                                    console.log(`[NATS] User removed from channel ${event.channel_id}`);
+                                    logger.log(`[NATS] User removed from channel ${event.channel_id}`);
 
                                     // For DM channels, mark as left instead of removing from list
                                     setChannels(prev => {
                                         const updatedChannels = prev.map(ch => {
                                             if (ch.id === event.channel_id && ch.type === 'dm') {
-                                                console.log(`[NATS] Marking DM channel as left: ${ch.name}`);
+                                                logger.log(`[NATS] Marking DM channel as left: ${ch.name}`);
                                                 return { ...ch, isLeft: true };
                                             }
                                             return ch;
@@ -241,7 +245,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                                     });
                                 }
                             } catch (error) {
-                                console.error('[NATS] Failed to decode channel event:', error);
+                                logger.error('[NATS] Failed to decode channel event:', error);
                             }
                         }
                     })();
@@ -251,12 +255,12 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                         await nc.closed();
                         if (!disposed) {
                             setConnected(false);
-                            console.log('NATS connection closed');
+                            logger.log('NATS connection closed');
                         }
                     })();
                 } catch (err) {
                     if (!disposed) {
-                        console.error('Failed to connect to NATS:', err);
+                        logger.error('Failed to connect to NATS:', err);
                         setConnected(false);
                         reconnectTimer = setTimeout(connectToNats, 3000);
                     }
@@ -293,7 +297,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
 
     const fetchChannelHistory = useCallback(async (channelId: string, limit = HISTORY_LIMIT) => {
         try {
-            console.log(`[NATS] Fetching history for channel: ${channelId}`);
+            logger.log(`[NATS] Fetching history for channel: ${channelId}`);
 
             // Expect real channel IDs everywhere
 
@@ -304,7 +308,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
             // Check if this is a left DM channel that user no longer has access to
             const leftChannel = channels.find(ch => ch.id === channelId && ch.isLeft);
             if (leftChannel) {
-                console.log(`[NATS] Detected attempt to access left DM channel ${channelId}, cleaning up`);
+                logger.log(`[NATS] Detected attempt to access left DM channel ${channelId}, cleaning up`);
                 // Clear messages for this channel
                 setMessages(prev => {
                     const newMap = new Map(prev);
@@ -314,7 +318,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                 // Clear selected channel if it's the current one
                 if (typeof window !== 'undefined') {
                     // This will be handled by the parent component
-                    console.log(`[NATS] Left DM channel ${channelId} accessed, should be cleaned up by parent`);
+                    logger.log(`[NATS] Left DM channel ${channelId} accessed, should be cleaned up by parent`);
                 }
                 return;
             }
@@ -322,14 +326,14 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
             // If channel not found locally, try to fetch channel info from API
             if (!channel) {
                 try {
-                    console.log(`[NATS] Channel ${channelId} not found locally, fetching from API`);
+                    logger.log(`[NATS] Channel ${channelId} not found locally, fetching from API`);
                     const channelResponse = await fetch(`/api/channels/${channelId}`);
                     if (channelResponse.ok) {
                         const channelData = await channelResponse.json();
                         isPersisted = channelData.persist_messages ?? false;
-                        console.log(`[NATS] Fetched channel info: persist_messages=${isPersisted}`);
+                        logger.log(`[NATS] Fetched channel info: persist_messages=${isPersisted}`);
                     } else {
-                        console.log(`[NATS] Failed to fetch channel info (${channelResponse.status}), cleaning up`);
+                        logger.log(`[NATS] Failed to fetch channel info (${channelResponse.status}), cleaning up`);
                         // Channel not accessible, clean up
                         setMessages(prev => {
                             const newMap = new Map(prev);
@@ -339,7 +343,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                         return;
                     }
                 } catch (error) {
-                    console.log(`[NATS] Error fetching channel info, cleaning up:`, error);
+                    logger.log(`[NATS] Error fetching channel info, cleaning up:`, error);
                     // Clean up on error
                     setMessages(prev => {
                         const newMap = new Map(prev);
@@ -355,15 +359,15 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                 ? `/api/channels/${channelId}/messages/persisted?limit=${limit}`
                 : `/api/channels/${channelId}/messages?limit=${limit}`;
 
-            console.log(`[NATS] Using endpoint: ${endpoint} (persisted: ${isPersisted})`);
+            logger.log(`[NATS] Using endpoint: ${endpoint} (persisted: ${isPersisted})`);
 
             const response = await fetch(endpoint);
             if (!response.ok) {
-                console.error(`Failed to fetch history for ${channelId}:`, response.statusText);
+                logger.error(`Failed to fetch history for ${channelId}:`, response.statusText);
                 return;
             }
             const history: Message[] = await response.json();
-            console.log(`[NATS] Fetched ${history.length} messages for ${channelId}`);
+            logger.log(`[NATS] Fetched ${history.length} messages for ${channelId}`);
 
             setMessages((prev) => {
                 const existing = prev.get(channelId) || [];
@@ -383,12 +387,12 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                 return newMap;
             });
         } catch (err) {
-            console.error(`Failed to fetch history for ${channelId}:`, err);
+            logger.error(`Failed to fetch history for ${channelId}:`, err);
         }
     }, [channels]);
 
     const appendMessage = useCallback((channelId: string, incoming: Message) => {
-        console.log(`[NATS] Received message for ${channelId}:`, incoming);
+        logger.log(`[NATS] Received message for ${channelId}:`, incoming);
         setMessages((prev) => {
             const channelMessages = prev.get(channelId) || [];
             if (channelMessages.some((msg) => msg.id === incoming.id)) {
@@ -410,7 +414,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
             setChannels(prev => {
                 const leftChannelIds = prev.filter(ch => ch.isLeft).map(ch => ch.id);
                 if (leftChannelIds.length > 0) {
-                    console.log(`[NATS] Cleaning up messages for left channels: ${leftChannelIds.join(', ')}`);
+                    logger.log(`[NATS] Cleaning up messages for left channels: ${leftChannelIds.join(', ')}`);
                     setMessages(messagesPrev => {
                         const newMap = new Map(messagesPrev);
                         leftChannelIds.forEach(id => newMap.delete(id));
@@ -426,14 +430,14 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
 
     const subscribeToChannel = useCallback(async (channelId: string) => {
         if (!ncRef.current || !connected) {
-            console.error('Not connected to NATS');
+            logger.error('Not connected to NATS');
             return;
         }
 
         // Check if this is a left DM channel that user no longer has access to
         const leftChannel = channels.find(ch => ch.id === channelId && ch.isLeft);
         if (leftChannel) {
-            console.log(`[NATS] Refusing to subscribe to left DM channel ${channelId}`);
+            logger.log(`[NATS] Refusing to subscribe to left DM channel ${channelId}`);
             // Clear any existing subscription
             const existingSub = subscriptionsRef.current.get(channelId);
             if (existingSub) {
@@ -444,7 +448,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
         }
 
         const subject = `chat.${channelId}`;
-        console.log(`[NATS] Subscribing to ${subject}`);
+        logger.log(`[NATS] Subscribing to ${subject}`);
 
         // Unsubscribe if already subscribed
         const existingSub = subscriptionsRef.current.get(channelId);
@@ -459,7 +463,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
 
             // Process messages
             (async () => {
-                console.log(`[NATS] Started listening loop for ${channelId}`);
+                logger.log(`[NATS] Started listening loop for ${channelId}`);
                 for await (const msg of sub) {
                     try {
                         const message = codecRef.current.decode(msg.data) as Message;
@@ -468,7 +472,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                         setChannels(prev => {
                             const channel = prev.find(ch => ch.id === channelId);
                             if (channel && channel.type === 'dm' && channel.isLeft) {
-                                console.log(`[NATS] Reactivating left DM channel: ${channel.name}`);
+                                logger.log(`[NATS] Reactivating left DM channel: ${channel.name}`);
                                 const updatedChannels = prev.map(ch => {
                                     if (ch.id === channelId) {
                                         return { ...ch, isLeft: false };
@@ -478,7 +482,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
 
                                 // Trigger channel refresh to get updated channel info
                                 if (onChannelRefreshNeeded) {
-                                    console.log(`[NATS] Triggering channel refresh for reactivated DM`);
+                                    logger.log(`[NATS] Triggering channel refresh for reactivated DM`);
                                     onChannelRefreshNeeded();
                                 }
 
@@ -494,15 +498,15 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
 
                         appendMessage(channelId, message);
                     } catch (err) {
-                        console.error('Failed to decode message:', err);
+                        logger.error('Failed to decode message:', err);
                     }
                 }
-                console.log(`[NATS] Stopped listening loop for ${channelId}`);
+                logger.log(`[NATS] Stopped listening loop for ${channelId}`);
             })();
 
-            console.log(`Subscribed to channel: ${channelId}`);
+            logger.log(`Subscribed to channel: ${channelId}`);
         } catch (err) {
-            console.error(`Failed to subscribe to channel ${channelId}:`, err);
+            logger.error(`Failed to subscribe to channel ${channelId}:`, err);
         }
 
         // THEN fetch history
@@ -515,7 +519,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
         if (sub) {
             sub.unsubscribe();
             subscriptionsRef.current.delete(channelId);
-            console.log(`Unsubscribed from channel: ${channelId}`);
+            logger.log(`Unsubscribed from channel: ${channelId}`);
         }
     };
 

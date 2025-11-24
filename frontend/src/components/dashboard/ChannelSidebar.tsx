@@ -9,7 +9,7 @@ import EditMessageDialog from "@/components/dashboard/EditMessageDialog";
 import SidebarFooter from "@/components/dashboard/SidebarFooter";
 import { Button } from "@/components/ui/button";
 import type { Channel } from "@/hooks/useNatsClient";
-import type { UserChannel } from "@/lib/api";
+import type { UserChannel, Conversation } from "@/lib/api";
 import { X, MessageSquare, Bookmark } from "lucide-react";
 import type { BotConfig } from "@/components/dashboard/types";
 import { useState } from "react";
@@ -165,29 +165,56 @@ export default function ChannelSidebar({
     const [dmDialogOpen, setDmDialogOpen] = useState(false);
 
     // Handle DM created
-    const handleDMCreated = async (dm: any) => {
+    const handleDMCreated = async (dm: Conversation) => {
         // This will trigger a refresh of the channels in the parent component
         setDmDialogOpen(false);
 
-        // Refresh the channels list to include the new DM
-        try {
-            await onRefreshChannels();
+        if (!dm?.id) {
+            console.error('DM created without valid ID:', dm);
+            return;
+        }
 
-            // Auto-select the newly created DM channel after refresh
-            if (dm && dm.id) {
-                // Small delay to ensure the channel is available in the list
-                setTimeout(() => {
-                    onSelectChannel(dm.id);
-                    onCloseMobileMenu(); // Close mobile menu if open
-                }, 100);
-            }
-        } catch (error) {
-            console.error('Failed to refresh channels after DM creation:', error);
-            // Still try to select the channel even if refresh fails
-            if (dm && dm.id) {
+        // Try to select the channel immediately
+        const trySelectChannel = async (retryCount = 0): Promise<boolean> => {
+            try {
+                // First refresh the channels to ensure we have the latest data
+                await onRefreshChannels();
+
+                // Attempt to select the channel
                 onSelectChannel(dm.id);
                 onCloseMobileMenu();
+                return true;
+            } catch (error) {
+                console.error(`Failed to select DM channel (attempt ${retryCount + 1}):`, error);
+
+                // If we've tried less than 3 times, wait a bit and retry
+                if (retryCount < 2) {
+                    // Exponential backoff: 100ms, 200ms, 400ms
+                    const delay = Math.pow(2, retryCount) * 100;
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                    return trySelectChannel(retryCount + 1);
+                }
+
+                // Final attempt: try without refresh
+                try {
+                    onSelectChannel(dm.id);
+                    onCloseMobileMenu();
+                    return true;
+                } catch (finalError) {
+                    console.error('Final attempt to select DM channel failed:', finalError);
+                    return false;
+                }
             }
+        };
+
+        try {
+            const success = await trySelectChannel();
+            if (!success) {
+                console.error('Failed to select DM channel after multiple attempts:', dm.id);
+                // Could show user-facing error here
+            }
+        } catch (error) {
+            console.error('Unexpected error in DM channel selection:', error);
         }
     };
 

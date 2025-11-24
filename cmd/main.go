@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/morxi/NiteChat/internal/api"
+	"github.com/morxi/NiteChat/internal/auth"
 	"github.com/morxi/NiteChat/internal/bootstrap"
 	"github.com/morxi/NiteChat/internal/federation"
 	"github.com/morxi/NiteChat/internal/nats"
@@ -97,7 +98,18 @@ func main() {
 		app.OnRecordUpdate("nats_instances", "nats_streams").BindFunc(reloadFunc)
 		app.OnRecordDelete("nats_instances", "nats_streams").BindFunc(reloadFunc)
 
-		// 4. Auto-connect the API manager to the "default" instance if available
+		// 4. Start permission cache cleanup task
+		go func() {
+			ticker := time.NewTicker(10 * time.Minute) // Clean cache every 10 minutes
+			defer ticker.Stop()
+
+			for range ticker.C {
+				auth.CleanExpiredCache()
+				log.Println("Permission cache cleaned up")
+			}
+		}()
+
+		// 5. Auto-connect the API manager to the "default" instance if available
 		go func() {
 			for {
 				if err := natsManager.Connect("nats://127.0.0.1:4222"); err != nil {

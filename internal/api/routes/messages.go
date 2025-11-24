@@ -230,34 +230,21 @@ func SendMessage(e *core.RequestEvent, natsManager *nats.Manager) error {
 		return e.NotFoundError("Channel not found", err)
 	}
 
-	// CHECK PERMISSIONS against resolved channel
-	isAdmin := auth.IsAdmin(e)
-	var userId string
-	if !isAdmin {
-		users, err := e.App.FindRecordsByFilter(
-			"chat_users",
-			"pubkey = {:pubkey}",
-			"",
-			1,
-			0,
-			map[string]interface{}{"pubkey": pubkey},
-		)
-		if err == nil && len(users) > 0 {
-			userId = users[0].Id
-		}
+	// CHECK PERMISSIONS using optimized cache
+	permissions, err := auth.GetCachedPermissions(e, channel.Id)
+	if err != nil {
+		return e.InternalServerError("Permission check failed", err)
 	}
-	if channel.GetBool("is_private") && !isAdmin {
-		if userId == "" {
+
+	if permissions == nil {
+		return e.UnauthorizedError("Authentication required", nil)
+	}
+
+	if !permissions.CanWrite {
+		if channel.GetBool("is_private") {
 			return e.ForbiddenError("Access denied to private channel", nil)
-		}
-		members, err := e.App.FindRecordsByFilter("channel_members", "channel = {:channel} && user = {:user}", "", 1, 0, map[string]interface{}{"channel": channel.Id, "user": userId})
-		if err != nil || len(members) == 0 {
-			return e.ForbiddenError("You are not a member of this private channel", nil)
-		}
-	}
-	if !isAdmin && !channel.GetBool("is_private") && !channel.GetBool("allow_guest_messages") {
-		if userId == "" {
-			return e.ForbiddenError("Guests are not allowed to send messages in this channel", nil)
+		} else {
+			return e.ForbiddenError("You are not allowed to send messages in this channel", nil)
 		}
 	}
 

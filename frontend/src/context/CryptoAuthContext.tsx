@@ -3,6 +3,14 @@ import { clearKeys, getPrivateKey, getPublicKey, hasKeys, saveKeys } from "@/lib
 import type { ReactNode } from "react";
 import { createContext, useEffect, useState } from "react";
 
+interface UserRegistrationRequired {
+  required: boolean;
+  publicKey: string | null;
+  privateKey: string | null;
+  storedNickname: string | null;
+  serverError: string;
+}
+
 interface CryptoAuthContextType {
   isAuthenticated: boolean;
   isGuest: boolean;
@@ -13,9 +21,12 @@ interface CryptoAuthContextType {
   avatar: string | null;
   isLoading: boolean;
   hasLocalKeys: boolean;
+  userRegistrationRequired: UserRegistrationRequired;
   logout: () => void;
   refreshAuth: () => void;
   updateAvatar: (avatarUrl: string | null) => Promise<void>;
+  registerUserWithConfirmation: (nickname: string, consent: boolean) => Promise<void>;
+  dismissUserRegistration: () => void;
 }
 
 const CryptoAuthContext = createContext<CryptoAuthContextType | undefined>(undefined);
@@ -30,6 +41,13 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
   const [userId, setUserId] = useState<string | null>(null);
   const [avatar, setAvatar] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [userRegistrationRequired, setUserRegistrationRequired] = useState<UserRegistrationRequired>({
+    required: false,
+    publicKey: null,
+    privateKey: null,
+    storedNickname: null,
+    serverError: ""
+  });
 
   const loadAuth = async () => {
     const hasAuth = hasKeys();
@@ -56,42 +74,28 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
         const errorMessage = error instanceof Error ? error.message : String(error);
         const normalizedError = errorMessage.toLowerCase();
 
-        // Attempt to auto-register this pubkey on the current server if the user record is missing
+        // Check if user not found - don't auto-register, require explicit user action
         if (normalizedError.includes("user not found")) {
           const pubkeyValue = getPublicKey();
           const privateKeyValue = getPrivateKey();
-          const storedNickname = localStorage.getItem("chat_nickname")?.trim();
-          const fallbackNickname = storedNickname && storedNickname.length > 0
-            ? storedNickname
-            : (pubkeyValue ? `user-${pubkeyValue.substring(0, 8)}` : null);
 
-          if (pubkeyValue && privateKeyValue && fallbackNickname) {
-            try {
-              await registerHomeland(fallbackNickname);
-              const userInfo = await getMe();
+          // Store the error information for UI to handle user registration
+          setUserRegistrationRequired({
+            required: true,
+            publicKey: pubkeyValue || null,
+            privateKey: privateKeyValue || null,
+            storedNickname: localStorage.getItem("chat_nickname")?.trim() || null,
+            serverError: normalizedError
+          });
 
-              // Persist refreshed metadata for exports and future sessions
-              saveKeys(pubkeyValue, privateKeyValue, {
-                nickname: userInfo.nickname,
-                userId: userInfo.id,
-                isAdmin: userInfo.is_admin ?? false,
-                avatar: userInfo.avatar ?? null,
-                siteHost: userInfo.site_host,
-              });
-
-              setIsAuthenticated(true);
-              setIsGuest(false);
-              setNickname(userInfo.nickname);
-              setPublicKey(pubkeyValue);
-              setUserId(userInfo.id);
-              setIsAdmin(userInfo.is_admin || false);
-              setAvatar(userInfo.avatar || null);
-              setHasLocalKeys(true);
-              return;
-            } catch (registerError) {
-              console.error("Automatic homeland registration failed:", registerError);
-            }
-          }
+          // Clear authentication state but keep keys for potential registration
+          setIsAuthenticated(false);
+          setIsGuest(false);
+          setUserId(null);
+          setNickname("");
+          setIsAdmin(false);
+          setAvatar(null);
+          return;
         }
 
         if (errorMessage.includes("401") || errorMessage.includes("Not authenticated") || errorMessage.includes("User not found")) {
@@ -167,6 +171,82 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
     loadAuth();
   };
 
+  // Register user with explicit consent
+  const registerUserWithConfirmation = async (nickname: string, consent: boolean) => {
+    if (!consent) {
+      throw new Error('User consent is required for registration');
+    }
+
+    if (!userRegistrationRequired.required || !userRegistrationRequired.publicKey || !userRegistrationRequired.privateKey) {
+      throw new Error('Registration not required or missing keys');
+    }
+
+    try {
+      setIsLoading(true);
+
+      // Register the user with the provided nickname
+      await registerHomeland(nickname.trim());
+
+      // Get the user info
+      const userInfo = await getMe();
+
+      // Persist refreshed metadata
+      saveKeys(userRegistrationRequired.publicKey, userRegistrationRequired.privateKey, {
+        nickname: userInfo.nickname,
+        userId: userInfo.id,
+        isAdmin: userInfo.is_admin ?? false,
+        avatar: userInfo.avatar ?? null,
+        siteHost: userInfo.site_host,
+      });
+
+      // Update authentication state
+      setIsAuthenticated(true);
+      setIsGuest(false);
+      setNickname(userInfo.nickname);
+      setPublicKey(userRegistrationRequired.publicKey);
+      setUserId(userInfo.id);
+      setIsAdmin(userInfo.is_admin || false);
+      setAvatar(userInfo.avatar || null);
+      setHasLocalKeys(true);
+
+      // Clear registration required state
+      setUserRegistrationRequired({
+        required: false,
+        publicKey: null,
+        privateKey: null,
+        storedNickname: null,
+        serverError: ""
+      });
+
+    } catch (error) {
+      console.error('User registration failed:', error);
+      throw error;
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Dismiss user registration prompt
+  const dismissUserRegistration = () => {
+    setUserRegistrationRequired({
+      required: false,
+      publicKey: null,
+      privateKey: null,
+      storedNickname: null,
+      serverError: ""
+    });
+
+    // Clear keys since user declined registration
+    clearKeys();
+    setIsAuthenticated(false);
+    setIsGuest(false);
+    setUserId(null);
+    setNickname("");
+    setIsAdmin(false);
+    setAvatar(null);
+    setHasLocalKeys(false);
+  };
+
   const updateAvatar = async (avatarUrl: string | null) => {
     try {
       const response = await updateAvatarApi(avatarUrl);
@@ -189,9 +269,12 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
         userId,
         avatar,
         isLoading,
+        userRegistrationRequired,
         logout,
         refreshAuth,
         updateAvatar,
+        registerUserWithConfirmation,
+        dismissUserRegistration,
       }}
     >
       {children}

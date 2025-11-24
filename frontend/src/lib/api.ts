@@ -1,5 +1,6 @@
 // API client with signature authentication
 
+import { logger } from './logger';
 import { getPrivateKey, getPublicKey, signMessage } from './crypto';
 import { pb } from './pocketbase';
 import type { Channel } from '@/hooks/useNatsClient';
@@ -109,7 +110,7 @@ export async function apiRequest<T = unknown>(options: RequestOptions): Promise<
     const message = `${method}|${fullPath}|${bodyString}|${timestamp}`;
     
     // Debug logging
-    console.log('[API] Signing request:', {
+    logger.log('[API] Signing request:', {
       method,
       fullPath,
       bodyLength: bodyString.length,
@@ -121,7 +122,7 @@ export async function apiRequest<T = unknown>(options: RequestOptions): Promise<
     // Sign the message
     const signature = await signMessage(message, privateKey);
     
-    console.log('[API] Signature created:', signature.substring(0, 32) + '...');
+    logger.log('[API] Signature created:', signature.substring(0, 32) + '...');
     
     headers['X-Pubkey'] = publicKey;
     headers['X-Signature'] = signature;
@@ -711,7 +712,7 @@ export async function uploadFile(file: File, channelId?: string): Promise<Upload
       filename: filename, // Ensure filename is available at top level if needed
     };
   } catch (err: unknown) {
-    console.error("Upload error:", err);
+    logger.error("Upload error:", err);
     const message = err instanceof Error ? err.message : 'Unknown error';
     throw new Error(`Upload failed: ${message}`);
   }

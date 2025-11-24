@@ -12,13 +12,13 @@ import {
 } from '@/components/ui/dialog';
 import { Search, User, Users, X } from 'lucide-react';
 import { createDM, searchUsers } from '@/lib/api';
-import type { UserInfo } from '@/lib/api';
+import type { UserInfo, Conversation } from '@/lib/api';
 import { getPublicKey } from '@/lib/crypto';
 
 interface CreateDMDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onDMCreated?: (dm: any) => void;
+  onDMCreated?: (dm: Conversation) => void;
   onSavedMessagesSelected?: () => void;
 }
 

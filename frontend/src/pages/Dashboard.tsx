@@ -10,6 +10,7 @@ import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { useUserMetadata } from "@/hooks/useUserMetadata";
 import { createChannel as apiCreateChannel, deleteChannel as apiDeleteChannel, deleteMessage as apiDeleteMessage, editMessage as apiEditMessage, leaveChannel, sendMessage as apiSendMessage, updateChannel as apiUpdateChannel, uploadFile as apiUploadFile, getUserChannels, getPublicChannels, type UserChannel } from "@/lib/api";
 import { getPrivateKey } from "@/lib/crypto";
+import { logger } from "@/lib/logger";
 import { signChatMessage } from "@/lib/message";
 import { LayoutDashboard, Server } from "lucide-react";
 import { useEffect, useRef, useCallback, type RefObject } from "react";
@@ -131,12 +132,12 @@ export default function Dashboard() {
     const showRegisterDialog = !isAuthenticated && !isGuest;
     const handleToggleAutoSwitch = useCallback(() => {
         const next = !autoSwitchOnNewMessage;
-        console.log(`[Dashboard] Toggling auto-switch from ${autoSwitchOnNewMessage} to ${next}`);
+        logger.log(`[Dashboard] Toggling auto-switch from ${autoSwitchOnNewMessage} to ${next}`);
         toggleAutoSwitch();
         if (typeof window !== "undefined") {
             const stored = window.localStorage.getItem('litechat-auto-switch');
-            console.log(`[Dashboard] Stored value in localStorage: ${stored}`);
-            console.log(`[Dashboard] Auto-switch on new message: ${next ? 'enabled' : 'disabled'}`);
+            logger.log(`[Dashboard] Stored value in localStorage: ${stored}`);
+            logger.log(`[Dashboard] Auto-switch on new message: ${next ? 'enabled' : 'disabled'}`);
         }
     }, [autoSwitchOnNewMessage, toggleAutoSwitch]);
     const contextMenuRef = useRef<HTMLDivElement>(null);
@@ -178,7 +179,7 @@ export default function Dashboard() {
                     } : undefined
                 }));
 
-                console.log('[Dashboard] Loaded user channels');
+                logger.log('[Dashboard] Loaded user channels');
 
                 // Update both local state and NATS client state
                 setLocalChannels(channelsForNats); // Use Channel[] format for consistency
@@ -215,7 +216,7 @@ export default function Dashboard() {
             }
 
         } catch (error) {
-            console.error('Failed to refresh channel data:', error);
+            logger.error('Failed to refresh channel data:', error);
             setLocalChannels([]);
             setChannelListRef.current?.([]); // Update NATS client
             setUserChannels([]);
@@ -232,19 +233,19 @@ export default function Dashboard() {
 
     // Handle channel events from NATS
     const handleChannelEvent = useCallback((event: ChannelEvent) => {
-        console.log('[Dashboard] Channel event received:', event);
+        logger.log('[Dashboard] Channel event received:', event);
 
         // When a new channel is created, refresh the channel list
         if (event.type === 'created') {
-            console.log('[Dashboard] New channel created, refreshing list...');
+            logger.log('[Dashboard] New channel created, refreshing list...');
             refreshAllChannelData();
         }
     }, [refreshAllChannelData]);
 
     // Handle new messages and auto-switch to channel
     const handleNewMessage = useCallback((channelId: string, message: NatsMessage) => {
-        console.log(`[Dashboard] New message in channel ${channelId} from ${message.nickname}:`, message.content);
-        console.log(`[Dashboard] Auto-switch enabled: ${autoSwitchOnNewMessage}`);
+        logger.log(`[Dashboard] New message in channel ${channelId} from ${message.nickname}:`, message.content);
+        logger.log(`[Dashboard] Auto-switch enabled: ${autoSwitchOnNewMessage}`);
 
         // Don't process messages from current user for unread counts
         if (message.pubkey !== publicKey) {
@@ -262,7 +263,7 @@ export default function Dashboard() {
 
         // Check if auto-switch is enabled
         if (!autoSwitchOnNewMessage) {
-            console.log(`[Dashboard] Auto-switch is disabled, skipping auto-switch logic`);
+            logger.log(`[Dashboard] Auto-switch is disabled, skipping auto-switch logic`);
             return;
         }
 
@@ -281,10 +282,10 @@ export default function Dashboard() {
         const isDMChannel = localChannels.find(ch => ch.id === channelId && ch.type === 'dm');
         const isHighPriority = isDMChannel;
 
-        console.log(`[Dashboard] Auto-switch conditions: shouldAutoSwitch=${shouldAutoSwitch}, isHighPriority=${isHighPriority}, selectedChannel=${selectedChannel}, channelId=${channelId}`);
+        logger.log(`[Dashboard] Auto-switch conditions: shouldAutoSwitch=${shouldAutoSwitch}, isHighPriority=${isHighPriority}, selectedChannel=${selectedChannel}, channelId=${channelId}`);
 
         if (shouldAutoSwitch && isHighPriority) {
-            console.log(`[Dashboard] Auto-switching to channel ${channelId} (conditions met)`);
+            logger.log(`[Dashboard] Auto-switching to channel ${channelId} (conditions met)`);
             setSelectedChannel(channelId);
 
             // Update unread counts - clear unread for this channel since we're switching to it
@@ -294,7 +295,7 @@ export default function Dashboard() {
                 return newCounts;
             });
         } else {
-            console.log(`[Dashboard] Not auto-switching. shouldAutoSwitch=${shouldAutoSwitch}, isHighPriority=${isHighPriority}`);
+            logger.log(`[Dashboard] Not auto-switching. shouldAutoSwitch=${shouldAutoSwitch}, isHighPriority=${isHighPriority}`);
         }
     }, [selectedChannel, publicKey, localChannels, autoSwitchOnNewMessage, setSelectedChannel, setUnreadCounts]);
 
@@ -305,7 +306,7 @@ export default function Dashboard() {
         onChannelShouldSubscribe: (channelId: string) => {
             // Auto-subscribe to new channels when they're added
             subscribeToChannel(channelId).catch(err => {
-                console.error(`[Dashboard] Failed to auto-subscribe to channel ${channelId}:`, err);
+                logger.error(`[Dashboard] Failed to auto-subscribe to channel ${channelId}:`, err);
             });
         }
     });
@@ -582,13 +583,13 @@ export default function Dashboard() {
 
             setMessageInput("");
         } catch (err) {
-            console.error("Failed to send message:", err);
+            logger.error("Failed to send message:", err);
             setErrorMessage(err instanceof Error ? err.message : "Failed to send message");
         }
     };
 
     const handleCreateChannel = async () => {
-        console.log("handleCreateChannel", newChannelName, newChannelDescription, persistMessages, maxAge, maxMsgs);
+        logger.log("handleCreateChannel", newChannelName, newChannelDescription, persistMessages, maxAge, maxMsgs);
 
         if (!newChannelName.trim()) {
             setErrorMessage("Channel name is required");
@@ -621,7 +622,7 @@ export default function Dashboard() {
         } catch (err) {
             const message = err instanceof Error ? err.message : "Failed to create channel";
             setErrorMessage(message);
-            console.error("Failed to create channel:", err);
+            logger.error("Failed to create channel:", err);
         }
     };
 
@@ -646,7 +647,7 @@ export default function Dashboard() {
                 setBots(data);
             }
         } catch (err) {
-            console.error("Failed to fetch bots:", err);
+            logger.error("Failed to fetch bots:", err);
         }
     };
 
@@ -677,7 +678,7 @@ export default function Dashboard() {
             }
         } catch (err) {
             setBotError("Failed to create bot");
-            console.error("Failed to create bot:", err);
+            logger.error("Failed to create bot:", err);
         }
     };
 
@@ -693,7 +694,7 @@ export default function Dashboard() {
                 await fetchBots(botManageChannel.id);
             }
         } catch (err) {
-            console.error("Failed to delete bot:", err);
+            logger.error("Failed to delete bot:", err);
         }
     };
 
@@ -711,7 +712,7 @@ export default function Dashboard() {
                 await fetchBots(botManageChannel.id);
             }
         } catch (err) {
-            console.error("Failed to toggle bot:", err);
+            logger.error("Failed to toggle bot:", err);
         }
     };
 
@@ -727,7 +728,7 @@ export default function Dashboard() {
                 await fetchBots(botManageChannel.id);
             }
         } catch (err) {
-            console.error("Failed to regenerate token:", err);
+            logger.error("Failed to regenerate token:", err);
         }
     };
 
@@ -754,7 +755,7 @@ export default function Dashboard() {
         } catch (err) {
             const message = err instanceof Error ? err.message : "Failed to update channel";
             setErrorMessage(message);
-            console.error("Failed to update channel:", err);
+            logger.error("Failed to update channel:", err);
         }
     };
 
@@ -766,11 +767,11 @@ export default function Dashboard() {
             if (channelToDelete.type === 'dm') {
                 // For DM channels, user leaves the channel (removes their membership)
                 await leaveChannel(publicKey, channelToDelete.id);
-                console.log(`[Dashboard] User left DM channel: ${channelToDelete.name}`);
+                logger.log(`[Dashboard] User left DM channel: ${channelToDelete.name}`);
             } else {
                 // For other channels, use admin delete (if user has permission)
                 await apiDeleteChannel(channelToDelete.id);
-                console.log(`[Dashboard] Admin deleted channel: ${channelToDelete.name}`);
+                logger.log(`[Dashboard] Admin deleted channel: ${channelToDelete.name}`);
             }
 
             // If the deleted channel was selected, clear selection
@@ -786,7 +787,7 @@ export default function Dashboard() {
         } catch (err) {
             const message = err instanceof Error ? err.message : "Failed to delete channel";
             setErrorMessage(message);
-            console.error("Failed to delete channel:", err);
+            logger.error("Failed to delete channel:", err);
             setDeleteChannelDialogOpen(false);
             setChannelToDelete(null);
         }
@@ -947,7 +948,7 @@ export default function Dashboard() {
 
                 await publishMessage(selectedChannel, nickname, JSON.stringify(messagePayload));
             } catch (err) {
-                console.error("Error uploading file:", err);
+                logger.error("Error uploading file:", err);
                 alert(`Failed to upload ${fileName}: ${err instanceof Error ? err.message : 'Unknown error'}`);
             } finally {
                 setUploadingFiles(prev => prev.filter(f => f !== fileName));
@@ -990,7 +991,7 @@ export default function Dashboard() {
             setEditingMessage(null);
             setEditMessageContent("");
         } catch (err) {
-            console.error("Error editing message:", err);
+            logger.error("Error editing message:", err);
             alert(err instanceof Error ? err.message : "Error editing message");
         }
     };
@@ -1002,7 +1003,7 @@ export default function Dashboard() {
             // Message will be removed via NATS delete notice
             setMessageContextMenu(null);
         } catch (err) {
-            console.error("Error deleting message:", err);
+            logger.error("Error deleting message:", err);
             alert(err instanceof Error ? err.message : "Error deleting message");
         }
     };

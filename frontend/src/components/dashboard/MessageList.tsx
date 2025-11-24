@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, memo } from "react";
 import { CheckCircle2, FileIcon, Hash } from "lucide-react";
 import { ItemGroup } from "@/components/ui/item";
 import { UserBadge } from "@/components/UserBadge";
@@ -29,7 +29,7 @@ const renderPlaceholder = (message: string) => (
     </div>
 );
 
-export default function MessageList({
+function MessageList({
     messages,
     uploadingFiles,
     selectedChannel,
@@ -137,3 +137,6 @@ export default function MessageList({
         </div>
     );
 }
+
+const MemoizedMessageList = memo(MessageList);
+export default MemoizedMessageList;

@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Activity, Database, Hash, Menu, Zap, User, Lock, Bookmark } from "lucide-react";
+import { memo } from "react";
 import type { Channel } from "@/hooks/useNatsClient";
 
 interface ChannelHeaderProps {
@@ -11,7 +12,7 @@ interface ChannelHeaderProps {
     onToggleServerStats: () => void;
 }
 
-export default function ChannelHeader({
+function ChannelHeader({
     onMobileMenuClick,
     title,
     description,
@@ -81,3 +82,6 @@ export default function ChannelHeader({
         </div>
     );
 }
+
+const MemoizedChannelHeader = memo(ChannelHeader);
+export default MemoizedChannelHeader;
