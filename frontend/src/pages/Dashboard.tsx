@@ -5,17 +5,18 @@ import ChannelContextMenu from "@/components/dashboard/ChannelContextMenu";
 import MessageContextMenu from "@/components/dashboard/MessageContextMenu";
 import StatsSidebar from "@/components/dashboard/StatsSidebar";
 import { useCryptoAuth } from "@/hooks/use-crypto-auth";
-import { useNatsClient, type Channel, type ChannelEvent } from "@/hooks/useNatsClient";
+import { useNatsClient, type Channel, type ChannelEvent, type Message as NatsMessage } from "@/hooks/useNatsClient";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { useUserMetadata } from "@/hooks/useUserMetadata";
 import { createChannel as apiCreateChannel, deleteChannel as apiDeleteChannel, deleteMessage as apiDeleteMessage, editMessage as apiEditMessage, leaveChannel, sendMessage as apiSendMessage, updateChannel as apiUpdateChannel, uploadFile as apiUploadFile, getUserChannels, getPublicChannels, type UserChannel } from "@/lib/api";
 import { getPrivateKey } from "@/lib/crypto";
 import { signChatMessage } from "@/lib/message";
 import { LayoutDashboard, Server } from "lucide-react";
-import { useEffect, useRef, useState, useCallback, type RefObject } from "react";
+import { useEffect, useRef, useCallback, type RefObject } from "react";
 import { useLocation } from "react-router-dom";
 
-import type { AttachmentMeta, AttachmentPayload, BotConfig, Message } from "@/components/dashboard/types";
+import type { AttachmentMeta, AttachmentPayload, Message as DashboardMessage } from "@/components/dashboard/types";
+import { useDashboardStore } from "@/store/dashboardStore";
 
 export default function Dashboard() {
     const {
@@ -35,84 +36,113 @@ export default function Dashboard() {
     const { getUserMetadata, prefetchUsers } = useUserMetadata();
     const location = useLocation();
 
-    // Settings & User Info State
-    const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-    const [isExportKeyOpen, setIsExportKeyOpen] = useState(false);
-    const [showPrivateKey, setShowPrivateKey] = useState(false);
-    const [copySuccess, setCopySuccess] = useState(false);
-    const [autoSwitchOnNewMessage, setAutoSwitchOnNewMessage] = useState(() => {
-        // Load from localStorage
-        const saved = localStorage.getItem('litechat-auto-switch');
-        const defaultValue = saved !== null ? JSON.parse(saved) : true; // Default to true
-        console.log(`[Dashboard] Initializing auto-switch: saved=${saved}, defaultValue=${defaultValue}`);
-        return defaultValue;
-    });
-
-    // Toggle auto-switch setting
-    const toggleAutoSwitch = useCallback(() => {
-        const currentValue = autoSwitchOnNewMessage;
-        const newValue = !currentValue;
-        console.log(`[Dashboard] Toggling auto-switch from ${currentValue} to ${newValue}`);
-
-        setAutoSwitchOnNewMessage(newValue);
-        localStorage.setItem('litechat-auto-switch', JSON.stringify(newValue));
-
-        // Verify the storage
-        const stored = localStorage.getItem('litechat-auto-switch');
-        console.log(`[Dashboard] Stored value in localStorage: ${stored}`);
-        console.log(`[Dashboard] Auto-switch on new message: ${newValue ? 'enabled' : 'disabled'}`);
-    }, [autoSwitchOnNewMessage]);
+    const {
+        isSettingsOpen,
+        setIsSettingsOpen,
+        isExportKeyOpen,
+        setIsExportKeyOpen,
+        showPrivateKey,
+        setShowPrivateKey,
+        copySuccess,
+        setCopySuccess,
+        autoSwitchOnNewMessage,
+        toggleAutoSwitch,
+        selectedChannel,
+        setSelectedChannel,
+        messageInput,
+        setMessageInput,
+        channelDialogOpen,
+        setChannelDialogOpen,
+        editChannelDialogOpen,
+        setEditChannelDialogOpen,
+        newChannelName,
+        setNewChannelName,
+        newChannelDescription,
+        setNewChannelDescription,
+        persistMessages,
+        setPersistMessages,
+        maxAge,
+        setMaxAge,
+        maxMsgs,
+        setMaxMsgs,
+        editChannelId,
+        setEditChannelId,
+        editChannelDescription,
+        setEditChannelDescription,
+        editPersistMessages,
+        setEditPersistMessages,
+        errorMessage,
+        setErrorMessage,
+        showServerStats,
+        setShowServerStats,
+        deleteChannelDialogOpen,
+        setDeleteChannelDialogOpen,
+        channelToDelete,
+        setChannelToDelete,
+        contextMenu,
+        setContextMenu,
+        botDialogOpen,
+        setBotDialogOpen,
+        createBotDialogOpen,
+        setCreateBotDialogOpen,
+        botManageChannel,
+        setBotManageChannel,
+        bots,
+        setBots,
+        newBotName,
+        setNewBotName,
+        newBotDescription,
+        setNewBotDescription,
+        botError,
+        setBotError,
+        isDragging,
+        setIsDragging,
+        uploadingFiles,
+        setUploadingFiles,
+        messageContextMenu,
+        setMessageContextMenu,
+        editMessageDialogOpen,
+        setEditMessageDialogOpen,
+        editingMessage,
+        setEditingMessage,
+        editMessageContent,
+        setEditMessageContent,
+        unreadCounts,
+        setUnreadCounts,
+        lastReadTimestamp,
+        setLastReadTimestamp,
+        userMetadataMap,
+        setUserMetadataMap,
+        mobileMenuOpen,
+        setMobileMenuOpen,
+        localChannels,
+        setLocalChannels,
+        userChannels,
+        setUserChannels,
+        isLoadingUserChannels,
+        setIsLoadingUserChannels,
+        enableUserSorting,
+        setEnableUserSorting,
+        memberDialogOpen,
+        setMemberDialogOpen,
+        manageMemberChannel,
+        setManageMemberChannel
+    } = useDashboardStore();
     const showRegisterDialog = !isAuthenticated && !isGuest;
-
-    const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
-    const [messageInput, setMessageInput] = useState("");
-    const [channelDialogOpen, setChannelDialogOpen] = useState(false);
-    const [editChannelDialogOpen, setEditChannelDialogOpen] = useState(false);
-    const [newChannelName, setNewChannelName] = useState("");
-    const [newChannelDescription, setNewChannelDescription] = useState("");
-    const [persistMessages, setPersistMessages] = useState(true);
-    const [maxAge, setMaxAge] = useState(7); // in days
-    const [maxMsgs, setMaxMsgs] = useState(1000);
-    const [editChannelId, setEditChannelId] = useState<string | null>(null);
-    const [editChannelDescription, setEditChannelDescription] = useState("");
-    const [editPersistMessages, setEditPersistMessages] = useState(true);
-    const [errorMessage, setErrorMessage] = useState("");
-    const [showServerStats, setShowServerStats] = useState(false);
-    const [deleteChannelDialogOpen, setDeleteChannelDialogOpen] = useState(false);
-    const [channelToDelete, setChannelToDelete] = useState<Channel | null>(null);
-    const [contextMenu, setContextMenu] = useState<{ x: number; y: number; channel: Channel } | null>(null);
-    const [botDialogOpen, setBotDialogOpen] = useState(false);
-    const [createBotDialogOpen, setCreateBotDialogOpen] = useState(false);
-    const [botManageChannel, setBotManageChannel] = useState<Channel | null>(null);
-    const [bots, setBots] = useState<BotConfig[]>([]);
-    const [newBotName, setNewBotName] = useState("");
-    const [newBotDescription, setNewBotDescription] = useState("");
-    const [botError, setBotError] = useState("");
-    const [isDragging, setIsDragging] = useState(false);
-    const [uploadingFiles, setUploadingFiles] = useState<string[]>([]);
-    const [messageContextMenu, setMessageContextMenu] = useState<{ x: number; y: number; message: Message } | null>(null);
-    const [editMessageDialogOpen, setEditMessageDialogOpen] = useState(false);
-    const [editingMessage, setEditingMessage] = useState<Message | null>(null);
-    const [editMessageContent, setEditMessageContent] = useState("");
-    const [unreadCounts, setUnreadCounts] = useState<Map<string, number>>(new Map());
-    const [lastReadTimestamp, setLastReadTimestamp] = useState<Map<string, string>>(new Map());
-    const [userMetadataMap, setUserMetadataMap] = useState<Map<string, { is_admin: boolean; avatar?: string | null; id?: string }>>(new Map());
-    const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
-    // Channel data state
-    const [localChannels, setLocalChannels] = useState<Channel[]>([]);
-
-    // User channel sorting state
-    const [userChannels, setUserChannels] = useState<UserChannel[]>([]);
-    const [isLoadingUserChannels, setIsLoadingUserChannels] = useState(false);
-    const [enableUserSorting, setEnableUserSorting] = useState(false);
+    const handleToggleAutoSwitch = useCallback(() => {
+        const next = !autoSwitchOnNewMessage;
+        console.log(`[Dashboard] Toggling auto-switch from ${autoSwitchOnNewMessage} to ${next}`);
+        toggleAutoSwitch();
+        if (typeof window !== "undefined") {
+            const stored = window.localStorage.getItem('litechat-auto-switch');
+            console.log(`[Dashboard] Stored value in localStorage: ${stored}`);
+            console.log(`[Dashboard] Auto-switch on new message: ${next ? 'enabled' : 'disabled'}`);
+        }
+    }, [autoSwitchOnNewMessage, toggleAutoSwitch]);
     const contextMenuRef = useRef<HTMLDivElement>(null);
     const messageContextMenuRef = useRef<HTMLDivElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
-
-    // Member Management State
-    const [memberDialogOpen, setMemberDialogOpen] = useState(false);
-    const [manageMemberChannel, setManageMemberChannel] = useState<Channel | null>(null);
+    const setChannelListRef = useRef<((channels: Channel[]) => void) | null>(null);
 
     // Load channels - different logic for authenticated vs guest users
     const refreshAllChannelData = useCallback(async () => {
@@ -152,7 +182,7 @@ export default function Dashboard() {
 
                 // Update both local state and NATS client state
                 setLocalChannels(channelsForNats); // Use Channel[] format for consistency
-                setChannelList(channelsForNats); // Update NATS client with correct type
+                setChannelListRef.current?.(channelsForNats); // Update NATS client with correct type
                 setUserChannels(userChannelsData);
                 setEnableUserSorting(true);
             } else {
@@ -179,7 +209,7 @@ export default function Dashboard() {
 
                 // Update both local state and NATS client state
                 setLocalChannels(channelsForNats); // Use Channel[] format for consistency
-                setChannelList(channelsForNats); // Update NATS client
+                setChannelListRef.current?.(channelsForNats); // Update NATS client
                 setUserChannels([]); // Empty for guests
                 setEnableUserSorting(false); // No sorting for guests
             }
@@ -187,13 +217,13 @@ export default function Dashboard() {
         } catch (error) {
             console.error('Failed to refresh channel data:', error);
             setLocalChannels([]);
-            setChannelList([]); // Update NATS client
+            setChannelListRef.current?.([]); // Update NATS client
             setUserChannels([]);
             setEnableUserSorting(false);
         } finally {
             setIsLoadingUserChannels(false);
         }
-    }, [isAuthenticated, publicKey]);
+    }, [isAuthenticated, publicKey, setEnableUserSorting, setIsLoadingUserChannels, setLocalChannels, setUserChannels]);
 
     // Load channels when auth state changes
     useEffect(() => {
@@ -212,7 +242,7 @@ export default function Dashboard() {
     }, [refreshAllChannelData]);
 
     // Handle new messages and auto-switch to channel
-    const handleNewMessage = useCallback((channelId: string, message: any) => {
+    const handleNewMessage = useCallback((channelId: string, message: NatsMessage) => {
         console.log(`[Dashboard] New message in channel ${channelId} from ${message.nickname}:`, message.content);
         console.log(`[Dashboard] Auto-switch enabled: ${autoSwitchOnNewMessage}`);
 
@@ -266,7 +296,7 @@ export default function Dashboard() {
         } else {
             console.log(`[Dashboard] Not auto-switching. shouldAutoSwitch=${shouldAutoSwitch}, isHighPriority=${isHighPriority}`);
         }
-    }, [selectedChannel, publicKey, localChannels, autoSwitchOnNewMessage]);
+    }, [selectedChannel, publicKey, localChannels, autoSwitchOnNewMessage, setSelectedChannel, setUnreadCounts]);
 
     const { connected, channels: natsChannels, messages, subscribeToChannel, publishMessage, setChannelList } = useNatsClient({
         onChannelEvent: handleChannelEvent,
@@ -280,10 +310,14 @@ export default function Dashboard() {
         }
     });
 
+    useEffect(() => {
+        setChannelListRef.current = setChannelList;
+    }, [setChannelList]);
+
     // Handle channel reordering
     const handleChannelsReorder = useCallback((newChannels: UserChannel[]) => {
         setUserChannels(newChannels);
-    }, []);
+    }, [setUserChannels]);
 
     const {
         isSupported: isPushSupported,
@@ -352,7 +386,7 @@ export default function Dashboard() {
                 return next;
             });
         }
-    }, [selectedChannel, connected, subscribeToChannel]);
+    }, [selectedChannel, connected, subscribeToChannel, setLastReadTimestamp, setUnreadCounts]);
 
     // Additional effect to handle clearing unread counts when already in a channel
     // This handles cases like page refresh when already in a channel
@@ -372,7 +406,7 @@ export default function Dashboard() {
                 return next;
             });
         }
-    }, [selectedChannel]);
+    }, [selectedChannel, setLastReadTimestamp, setUnreadCounts]);
 
     // Handle page focus/blur to clear unread counts for current channel
     useEffect(() => {
@@ -401,7 +435,7 @@ export default function Dashboard() {
         return () => {
             window.removeEventListener('focus', handleFocus);
         };
-    }, [selectedChannel]);
+    }, [selectedChannel, setLastReadTimestamp, setUnreadCounts]);
 
     // Track unread messages for non-selected channels
     // This effect only runs when messages change, not when lastReadTimestamp changes
@@ -450,7 +484,7 @@ export default function Dashboard() {
                 });
             }
         });
-    }, [messages, localChannels, selectedChannel, lastReadTimestamp, unreadCounts]);
+    }, [messages, localChannels, selectedChannel, lastReadTimestamp, unreadCounts, setLastReadTimestamp, setUnreadCounts]);
 
     // Prefetch user metadata for messages with pubkeys
     useEffect(() => {
@@ -490,7 +524,7 @@ export default function Dashboard() {
                 }
             });
         }
-    }, [messages, selectedChannel, getUserMetadata, prefetchUsers]);
+    }, [messages, selectedChannel, getUserMetadata, prefetchUsers, setUserMetadataMap]);
 
     useEffect(() => {
         if (!publicKey) return;
@@ -505,7 +539,7 @@ export default function Dashboard() {
             });
             return next;
         });
-    }, [publicKey, avatar, isAdmin, userId]);
+    }, [publicKey, avatar, isAdmin, userId, setUserMetadataMap]);
 
     // Close context menu when clicking outside
     useEffect(() => {
@@ -521,7 +555,7 @@ export default function Dashboard() {
         return () => {
             document.removeEventListener("click", handleClick);
         };
-    }, []);
+    }, [setContextMenu, setMessageContextMenu]);
 
     const handleSendMessage = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -838,7 +872,7 @@ export default function Dashboard() {
         navItems,
         updateAvatar,
         autoSwitchOnNewMessage,
-        toggleAutoSwitch
+        toggleAutoSwitch: handleToggleAutoSwitch
     };
 
     // File upload handlers (only for authenticated users)
@@ -922,7 +956,7 @@ export default function Dashboard() {
     };
 
     // Message editing handlers
-    const handleMessageContextMenu = (e: React.MouseEvent, message: Message) => {
+    const handleMessageContextMenu = (e: React.MouseEvent, message: DashboardMessage) => {
         e.preventDefault();
 
         // Only show context menu for persistent channels
@@ -961,7 +995,7 @@ export default function Dashboard() {
         }
     };
 
-    const handleDeleteMessage = async (message: Message) => {
+    const handleDeleteMessage = async (message: DashboardMessage) => {
         try {
             await apiDeleteMessage(message.id);
 
@@ -1071,7 +1105,7 @@ export default function Dashboard() {
                         description={headerDescription}
                         selectedChannelInfo={selectedChannelInfo as Channel | null}
                         showServerStats={showServerStats}
-                        onToggleServerStats={() => setShowServerStats(prev => !prev)}
+                        onToggleServerStats={() => setShowServerStats(!showServerStats)}
                     />
 
                     <div className="flex-1 overflow-hidden">
