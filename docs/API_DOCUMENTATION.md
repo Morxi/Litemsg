@@ -9,19 +9,24 @@ NiteChat uses Swagger/OpenAPI 3.0 specification to document its REST API. The do
 ## Directory Structure
 
 ```
+cmd/
+└── main.go                # Main entry point with go:generate directive
+
 internal/api/
 ├── dto/                    # Data Transfer Objects (request/response structs)
 │   ├── auth.go
 │   ├── channels.go
 │   ├── messages.go
-│   ├── bots.go
 │   └── ...
 ├── routes/                 # API route handlers with Swagger annotations
-│   ├── auth.go
-│   ├── channels.go
-│   ├── messages.go
+│   ├── auth.go             # Authentication endpoints
+│   ├── channels.go         # Channel management
+│   ├── channel_messages.go # Channel message operations
+│   ├── conversation_messages.go # Private message operations
+│   ├── nats_kv.go          # NATS KV storage
+│   ├── federation.go       # Federation features
 │   └── ...
-└── routes.go              # Main route registration with go:generate directive
+└── routes.go              # Main route registration
 
 docs/
 ├── swagger.yaml           # Generated OpenAPI spec (YAML format)
@@ -53,11 +58,11 @@ From the project root directory, run:
 # Regenerate all generated files (including Swagger docs)
 go generate ./...
 
-# Or specifically regenerate API docs
-go generate ./internal/api/...
-
 # Or specifically regenerate from main package
 go generate ./cmd/...
+
+# Or run the swag command directly
+export PATH=$PATH:$HOME/go/bin && swag init -g ./cmd/main.go -o ../docs --parseDependency --parseInternal
 ```
 
 This will regenerate:
@@ -71,18 +76,19 @@ The `go:generate` directive is defined in:
 
 1. **cmd/main.go**: Main entry point with go:generate directive
    ```go
-   //go:generate bash -c "export PATH=$PATH:$HOME/go/bin && swag init -g internal/api/routes/auth.go --output docs"
+   //go:generate bash -c "export PATH=$PATH:$HOME/go/bin && swag init -g ./main.go -o ../docs --parseDependency --parseInternal"
    ```
 
-2. **internal/api/routes.go**: Alternative go:generate directive
+2. **internal/api/routes.go**: Alternative go:generate directive (deprecated)
    ```go
-   //go:generate bash -c "export PATH=$PATH:$HOME/go/bin && swag init -g routes/auth.go --output ../../docs"
+   //go:generate bash -c "export PATH=$PATH:$HOME/go/bin && swag init -g routes/auth.go --output ../../apis"
    ```
 
 When you run `go generate`, it executes the `swag init` command which:
-1. Scans the specified Go file (`routes/auth.go`) for Swagger annotations
-2. Recursively scans all referenced packages
-3. Generates OpenAPI specification files
+1. Scans the specified Go file (`main.go`) for Swagger annotations
+2. Recursively scans all referenced packages with `--parseDependency`
+3. Scans internal packages with `--parseInternal`
+4. Generates OpenAPI specification files
 
 ## Accessing the Documentation
 
@@ -258,7 +264,7 @@ When adding a new API endpoint:
 
 3. **Regenerate documentation**:
    ```bash
-   go generate ./internal/api/...
+   go generate ./cmd/...
    ```
 
 4. **Access updated docs**:

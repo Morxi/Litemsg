@@ -1,4 +1,4 @@
-# NiteChat 开发指南
+# LiteMsg 开发指南
 
 ## 🎯 快速开始
 
@@ -46,40 +46,54 @@ pnpm run dev
 ## 📁 项目结构
 
 ```
-NiteChat/
+LiteMsg/
 ├── cmd/                        # Go 应用入口
-│   └── main.go
+│   └── main.go                 # 主程序文件
 ├── internal/                   # Go 内部包
 │   ├── api/
-│   │   └── routes.go          # HTTP API 路由
+│   │   ├── routes.go           # 主路由注册
+│   │   ├── routes/             # 具体路由处理
+│   │   │   ├── auth.go         # 认证相关
+│   │   │   ├── channels.go     # 频道管理
+│   │   │   ├── messages.go     # 消息处理
+│   │   │   ├── channel_messages.go  # 频道消息
+│   │   │   ├── conversation_messages.go  # 私聊消息
+│   │   │   ├── nats_kv.go      # NATS KV 存储
+│   │   │   └── federation.go   # 联邦功能
+│   │   └── dto/                # 数据传输对象
 │   ├── nats/
-│   │   ├── client.go          # NATS 客户端
-│   │   ├── server.go          # NATS 服务器
-│   │   └── orchestrator.go    # 实例编排
+│   │   ├── client.go           # NATS 客户端
+│   │   ├── manager.go          # NATS 管理器
+│   │   ├── kv_manager.go       # KV 存储
+│   │   ├── temp_channel_manager.go  # 临时频道
+│   │   └── consumer.go         # 消息消费
+│   ├── auth/                   # 认证模块
+│   ├── session/                # 会话管理
+│   ├── federation/             # 联邦功能
 │   └── bootstrap/
-│       └── schema.go          # 数据库架构
+│       └── schema.go           # 数据库架构
 ├── frontend/                   # React 前端
 │   ├── src/
 │   │   ├── hooks/
-│   │   │   └── useNatsClient.ts    # NATS 客户端 Hook
-│   │   ├── pages/
-│   │   │   ├── Dashboard.tsx       # 聊天主界面
-│   │   │   ├── Login.tsx
-│   │   │   └── NatsSettings.tsx
+│   │   │   ├── useNatsClient.ts    # NATS 客户端 Hook
+│   │   │   ├── useSavedMessages.ts # 保存消息
+│   │   │   └── useUserSession.ts   # 用户会话
 │   │   ├── components/
 │   │   │   ├── ui/                 # shadcn/ui 组件
-│   │   │   └── DashboardLayout.tsx
-│   │   └── context/
-│   │       └── AuthContext.tsx
-│   ├── vite.config.ts         # Vite 配置
-│   ├── proxy.config.ts        # 代理配置（开发模式）
+│   │   │   ├── dashboard/           # 仪表板组件
+│   │   │   └── SystemNotifications.tsx
+│   │   ├── lib/
+│   │   │   ├── api.ts           # API 调用
+│   │   │   ├── crypto.ts        # 加密功能
+│   │   │   ├── nats.ts          # NATS 客户端
+│   │   │   └── message.ts       # 消息处理
+│   │   ├── context/
+│   │   │   └── CryptoAuthContext.tsx
+│   │   └── pages/
 │   └── package.json
 ├── pb_data/                    # PocketBase 数据
 ├── start.sh                    # 一键启动脚本
 └── docs/                       # 文档
-    ├── CHAT_SETUP.md
-    ├── CHAT_FEATURES.md
-    └── TROUBLESHOOTING.md
 ```
 
 ## 🔧 开发模式详解
@@ -143,7 +157,8 @@ Browser → localhost:8090/api/channels
 
 ```bash
 # 修改 Go 代码
-vim internal/api/routes.go
+vim internal/api/routes/auth.go  # 修改认证相关
+vim internal/nats/client.go      # 修改 NATS 客户端
 
 # 重启服务器（Go 不支持热更新）
 # Ctrl+C 停止
@@ -154,7 +169,8 @@ go run cmd/main.go serve
 
 ```bash
 # 修改 React 代码
-vim frontend/src/pages/Dashboard.tsx
+vim frontend/src/components/dashboard/ChatInterface.tsx
+vim frontend/src/lib/api.ts     # 修改 API 调用
 
 # Vite 会自动热更新，无需重启
 # 浏览器会自动刷新
@@ -181,15 +197,21 @@ go run cmd/main.go serve
 # 获取频道列表
 curl http://localhost:8090/api/channels
 
-# 创建频道
+# 创建频道（需要签名认证）
 curl -X POST http://localhost:8090/api/channels \
   -H "Content-Type: application/json" \
+  -H "X-Pubkey: YOUR_PUBKEY" \
+  -H "X-Signature: YOUR_SIGNATURE" \
+  -H "X-Timestamp: $(date +%s)" \
   -d '{"name":"test","description":"Test channel"}'
 
-# 发送消息
-curl -X POST http://localhost:8090/api/messages \
+# 发送消息到频道
+curl -X POST http://localhost:8090/api/channel-messages \
   -H "Content-Type: application/json" \
-  -d '{"channel":"general","nickname":"Bot","content":"Hello!"}'
+  -H "X-Pubkey: YOUR_PUBKEY" \
+  -H "X-Signature: YOUR_SIGNATURE" \
+  -H "X-Timestamp: $(date +%s)" \
+  -d '{"channel_id":"channel_id","content":"Hello!","type":"text"}'
 ```
 
 ### NATS 测试
@@ -383,10 +405,10 @@ A: 确保后端在运行，检查代理配置，查看浏览器控制台错误�
 A: 检查 NATS 服务器是否在 8223 端口运行，查看防火墙设置。
 
 ### Q: 如何添加新的 API 端点？
-A: 编辑 `internal/api/routes.go`，添加新的路由处理函数。
+A: 在 `internal/api/routes/` 目录创建新的路由文件，在 `internal/api/routes.go` 中注册路由。
 
 ### Q: 如何添加新的前端页面？
-A: 在 `frontend/src/pages/` 创建新组件，在 `App.tsx` 添加路由。
+A: 在 `frontend/src/components/` 创建新组件，更新相关路由配置。
 
 ## 📞 获取帮助
 

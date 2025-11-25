@@ -4,11 +4,15 @@ package routes
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/morxi/NiteChat/internal/auth"
+	"github.com/morxi/NiteChat/internal/nats"
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 )
 
@@ -216,13 +220,70 @@ func SaveMessage(e *core.RequestEvent) error {
 		return e.InternalServerError("Failed to save message", err)
 	}
 
-	// Send NATS update
-	if nc := e.App.Store().Get("nats_connection"); nc != nil {
-		if natsConn, ok := nc.(interface{ Publish(subject string, data []byte) error }); ok {
-			message := map[string]interface{}{
-				"type":    "saved",
-				"userId":  userID,
-				"message": SavedMessageResponse{
+	// Send NATS update via temporary channel
+	if natsManager := getNATSManager(e.App); natsManager != nil && natsManager.IsConnected() {
+		tempChannelManager := natsManager.GetTempChannelManager()
+		if tempChannelManager != nil {
+			// Try to get user's active session for temporary channel
+			if kvManager := natsManager.GetKVManager(); kvManager != nil {
+				if activeSession, err := kvManager.GetSessionsByUser(userID); err == nil && len(activeSession) > 0 {
+					// Use the first active session
+					session := activeSession[0]
+					tempMessage := nats.TempChannelMessage{
+						ID:        "saved_" + record.Id,
+						ChannelID: session.SessionID,
+						Content:   req.Content,
+						Type:      "saved_message",
+						Pubkey:    userID,
+						Nickname:  "System",
+						Timestamp: time.Now(),
+						Metadata: map[string]interface{}{
+							"action":      "saved",
+							"messageId":   record.Id,
+							"title":       title,
+							"contentType": req.ContentType,
+							"category":    req.Category,
+							"folder":      req.Folder,
+							"tags":        req.Tags,
+						},
+					}
+
+					if err := tempChannelManager.SendMessage(session.SessionID, userID, tempMessage.Content, tempMessage.Type, tempMessage.Pubkey, tempMessage.Nickname, tempMessage.Metadata); err != nil {
+						// Fallback to global saved-messages.updates if temp channel fails
+						log.Printf("[SavedMessages] Warning: Failed to send via temp channel, falling back to global: %v", err)
+						sendGlobalNATSUpdate(natsManager, userID, "saved", SavedMessageResponse{
+							ID:                record.Id,
+							UserID:            userID,
+							Title:             title,
+							Content:           req.Content,
+							ContentType:       req.ContentType,
+							Category:          req.Category,
+							Tags:              req.Tags,
+							Folder:            req.Folder,
+							SourceInfo:        req.SourceInfo,
+							Created:           record.GetString("created"),
+							Updated:           record.GetString("updated"),
+						})
+					}
+				} else {
+					// No active session, use global channel
+					sendGlobalNATSUpdate(natsManager, userID, "saved", SavedMessageResponse{
+						ID:                record.Id,
+						UserID:            userID,
+						Title:             title,
+						Content:           req.Content,
+						ContentType:       req.ContentType,
+						Category:          req.Category,
+						Tags:              req.Tags,
+						Folder:            req.Folder,
+						SourceInfo:        req.SourceInfo,
+						Created:           record.GetString("created"),
+						Updated:           record.GetString("updated"),
+					})
+				}
+			} else {
+				// KV manager not available, use global channel
+				sendGlobalNATSUpdate(natsManager, userID, "saved", SavedMessageResponse{
 					ID:                record.Id,
 					UserID:            userID,
 					Title:             title,
@@ -234,11 +295,7 @@ func SaveMessage(e *core.RequestEvent) error {
 					SourceInfo:        req.SourceInfo,
 					Created:           record.GetString("created"),
 					Updated:           record.GetString("updated"),
-				},
-			}
-
-			if data, err := json.Marshal(message); err == nil {
-				natsConn.Publish("saved-messages.updates", data)
+				})
 			}
 		}
 	}
@@ -314,7 +371,7 @@ func GetSavedMessages(e *core.RequestEvent) error {
 		params["search"] = "%" + search + "%"
 	}
 
-	
+
 	// Set sorting
 	sort := "-updated" // Default: recently updated first
 	switch sortBy {
@@ -376,14 +433,16 @@ func GetSavedMessages(e *core.RequestEvent) error {
 	}
 
 	// Get total count for this user
-	totalRecords, err := e.App.CountRecords("saved_messages")
+	totalRecords, err := e.App.CountRecords("saved_messages", dbx.NewExp("user_id = {:user_id}", dbx.Params{
+		"user_id": userID,
+	}))
 	if err != nil {
 		totalRecords = 0
 	}
 
 	// Get unique categories for this user
 	categories := []string{}
-	categoryRecords, err := e.App.FindRecordsByFilter("saved_messages", "user_id = {:user_id} AND category != '' AND category IS NOT NULL", "category", 100, 0, map[string]interface{}{
+	categoryRecords, err := e.App.FindRecordsByFilter("saved_messages", "user_id = {:user_id} && category != '' && category IS NOT NULL", "category", 100, 0, map[string]interface{}{
 		"user_id": userID,
 	})
 	if err == nil {
@@ -447,17 +506,47 @@ func DeleteSavedMessage(e *core.RequestEvent) error {
 		return e.InternalServerError("Failed to delete saved message", err)
 	}
 
-	// Send NATS update
-	if nc := e.App.Store().Get("nats_connection"); nc != nil {
-		if natsConn, ok := nc.(interface{ Publish(subject string, data []byte) error }); ok {
-			message := map[string]interface{}{
-				"type":   "deleted",
-				"userId": userID,
-				"id":     savedMessageID,
-			}
+	// Send NATS update via temporary channel
+	if natsManager := getNATSManager(e.App); natsManager != nil && natsManager.IsConnected() {
+		tempChannelManager := natsManager.GetTempChannelManager()
+		if tempChannelManager != nil {
+			// Try to get user's active session for temporary channel
+			if kvManager := natsManager.GetKVManager(); kvManager != nil {
+				if activeSession, err := kvManager.GetSessionsByUser(userID); err == nil && len(activeSession) > 0 {
+					// Use the first active session
+					session := activeSession[0]
+					tempMessage := nats.TempChannelMessage{
+						ID:        "deleted_" + savedMessageID,
+						ChannelID: session.SessionID,
+						Content:   "Saved message deleted",
+						Type:      "saved_message_deleted",
+						Pubkey:    userID,
+						Nickname:  "System",
+						Timestamp: time.Now(),
+						Metadata: map[string]interface{}{
+							"action":    "deleted",
+							"messageId": savedMessageID,
+						},
+					}
 
-			if data, err := json.Marshal(message); err == nil {
-				natsConn.Publish("saved-messages.updates", data)
+					if err := tempChannelManager.SendMessage(session.SessionID, userID, tempMessage.Content, tempMessage.Type, tempMessage.Pubkey, tempMessage.Nickname, tempMessage.Metadata); err != nil {
+						// Fallback to global saved-messages.updates if temp channel fails
+						log.Printf("[SavedMessages] Warning: Failed to send delete via temp channel, falling back to global: %v", err)
+						sendGlobalNATSUpdate(natsManager, userID, "deleted", map[string]interface{}{
+							"id": savedMessageID,
+						})
+					}
+				} else {
+					// No active session, use global channel
+					sendGlobalNATSUpdate(natsManager, userID, "deleted", map[string]interface{}{
+						"id": savedMessageID,
+					})
+				}
+			} else {
+				// KV manager not available, use global channel
+				sendGlobalNATSUpdate(natsManager, userID, "deleted", map[string]interface{}{
+					"id": savedMessageID,
+				})
 			}
 		}
 	}
@@ -468,4 +557,48 @@ func DeleteSavedMessage(e *core.RequestEvent) error {
 	}
 
 	return e.JSON(http.StatusOK, response)
+}
+
+// Helper functions for NATS integration
+
+// getNATSManager retrieves the NATS manager from app context
+func getNATSManager(app core.App) *nats.Manager {
+	if manager := app.Store().Get("natsManager"); manager != nil {
+		if natsManager, ok := manager.(*nats.Manager); ok {
+			return natsManager
+		}
+	}
+	return nil
+}
+
+// getSessionManager retrieves the session manager from app context
+func getSessionManager(app core.App) *nats.Manager {
+	if manager := app.Store().Get("natsManager"); manager != nil {
+		if natsManager, ok := manager.(*nats.Manager); ok {
+			return natsManager
+		}
+	}
+	return nil
+}
+
+// sendGlobalNATSUpdate sends a message to the global saved-messages.updates channel
+func sendGlobalNATSUpdate(natsManager *nats.Manager, userID, actionType string, data interface{}) {
+	if natsManager == nil || !natsManager.IsConnected() {
+		return
+	}
+
+	message := map[string]interface{}{
+		"type":   actionType,
+		"userId": userID,
+		"data":   data,
+	}
+
+	if messageData, err := json.Marshal(message); err == nil {
+		// Use the existing connection to publish to global channel
+		if conn := natsManager.GetConn(); conn != nil {
+			if err := conn.Publish("saved-messages.updates", messageData); err != nil {
+				log.Printf("[SavedMessages] Failed to publish to global channel: %v", err)
+			}
+		}
+	}
 }

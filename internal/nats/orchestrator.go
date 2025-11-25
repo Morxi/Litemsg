@@ -81,6 +81,7 @@ func (o *Orchestrator) startInstance(record *core.Record) error {
 		Host:            record.GetString("host"),
 		Port:            int(record.GetInt("port")),
 		HTTPPort:        int(record.GetInt("http_port")),
+		WSPort:          int(record.GetInt("ws_port")),
 		EnableJetStream: record.GetBool("enable_jetstream"),
 		StoreDir:        record.GetString("store_dir"),
 	}

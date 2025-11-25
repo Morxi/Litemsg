@@ -37,24 +37,13 @@ func parseOffset(raw string, defaultOffset int) int {
 }
 
 // fetchPersistedMessages retrieves persisted messages from the database
-func fetchPersistedMessages(app core.App, channelIdentifier string, limit int) ([]nats.Message, error) {
-	return fetchPersistedMessagesWithOffset(app, channelIdentifier, limit, 0)
-}
-
-// fetchPersistedMessagesWithOffset retrieves persisted messages from the database with offset support
+// fetchPersistedMessagesWithOffset is deprecated - insecure name fallback, use fetchPersistedMessagesByID instead
 func fetchPersistedMessagesWithOffset(app core.App, channelIdentifier string, limit int, offset int) ([]nats.Message, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-
-	// First, find the channel record by ID or name
-	var channelRecord *core.Record
-	var err error
-
-	// Try to find by ID first
-	channelRecord, err = app.FindRecordById("channels", channelIdentifier)
+	// This function is deprecated but kept for backward compatibility
+	// Try to find channel by ID first
+	channel, err := app.FindRecordById("channels", channelIdentifier)
 	if err != nil {
-		// If not found by ID, try to find by name
+		// If not found by ID, try to find by name (insecure - use fetchPersistedMessagesByID instead)
 		records, err := app.FindRecordsByFilter(
 			"channels",
 			"name = {:name}",
@@ -66,14 +55,28 @@ func fetchPersistedMessagesWithOffset(app core.App, channelIdentifier string, li
 		if err != nil || len(records) == 0 {
 			return nil, nil // Channel not found, return empty result
 		}
-		channelRecord = records[0]
+		channel = records[0]
 	}
 
-	// Use the channel ID for querying messages
-	channelId := channelRecord.Id
+	// Use the secure function with the channel ID
+	return fetchPersistedMessagesByID(app, channel.Id, limit, offset)
+}
 
-	// 使用原生SQL查询以确保正确的排序和性能
-	// 按时间戳降序，然后按NATS序列号降序，确保同一秒内的消息也能正确排序
+// fetchPersistedMessages is deprecated - use fetchPersistedMessagesByID for security
+func fetchPersistedMessages(app core.App, channelIdentifier string, limit int) ([]nats.Message, error) {
+	return fetchPersistedMessagesWithOffset(app, channelIdentifier, limit, 0)
+}
+
+// fetchPersistedMessagesWithOffset is deprecated - insecure name fallback, use fetchPersistedMessagesByID instead
+
+// fetchPersistedMessagesByID retrieves persisted messages from the database by channel ID (secure version)
+func fetchPersistedMessagesByID(app core.App, channelId string, limit int, offset int) ([]nats.Message, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+
+	// Use native SQL query for proper sorting and performance
+	// Order by timestamp DESC, then by NATS sequence DESC for proper ordering within same second
 	query := `
 		SELECT message_id, channel, content, timestamp,
 		       sender_pubkey, signature, nats_sequence, sender_nickname
@@ -94,7 +97,7 @@ func fetchPersistedMessagesWithOffset(app core.App, channelIdentifier string, li
 		SenderNickname string    `db:"sender_nickname"`
 	}
 
-	err = app.DB().NewQuery(query).
+	err := app.DB().NewQuery(query).
 		Bind(map[string]interface{}{
 			"channelId": channelId,
 			"limit":     limit,

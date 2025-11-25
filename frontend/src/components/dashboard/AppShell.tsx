@@ -1,11 +1,15 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import ChannelHeader from "./ChannelHeader";
 import ChatArea from "./ChatArea";
 import StatsSidebar from "./StatsSidebar";
+import NavigationTabs from "./NavigationTabs";
 import { UserRegistrationDialog } from "@/components/UserRegistrationDialog";
-import { LayoutDashboard, Menu, X } from "lucide-react";
+import { LayoutDashboard, Menu, X, Users, Bookmark, Settings } from "lucide-react";
 import { useDashboardStore } from "@/store/dashboardStore";
+import { useChannelTypeInfo } from "@/hooks/useChannelTypeInfo";
+import type { ExplicitChannelType } from "@/hooks/useChannelInfo";
+import type { ChannelType } from "./ChatArea";
 
 interface AppShellProps {
     children?: React.ReactNode;
@@ -19,14 +23,66 @@ interface AppShellProps {
 
 export function AppShell({ children, authState }: AppShellProps) {
     const {
-        showServerStats
+        showServerStats,
+        isDragging,
+        selectedChannel,
+        messageInput,
+        setMessageInput,
+        uploadingFiles,
+        userMetadataMap,
+        fileInputRef,
+        messagePlaceholder,
+        connected,
+        nickname,
+        onLoadMoreMessages
     } = useDashboardStore();
 
     const [sidebarOpen, setSidebarOpen] = useState(true);
+    const [activeTab, setActiveTab] = useState('chat');
 
     const handleMobileMenuClick = () => {
         // Mobile menu logic - toggle mobile menu state
     };
+
+    // Chat area event handlers
+    const handleDragEnter = useCallback((e: DragEvent) => {
+        e.preventDefault();
+        // Handle drag enter
+    }, []);
+
+    const handleDragLeave = useCallback((e: DragEvent) => {
+        e.preventDefault();
+        // Handle drag leave
+    }, []);
+
+    const handleDragOver = useCallback((e: DragEvent) => {
+        e.preventDefault();
+        // Handle drag over
+    }, []);
+
+    const handleDrop = useCallback((e: DragEvent) => {
+        e.preventDefault();
+        // Handle drop
+    }, []);
+
+    const handleMessageContextMenu = useCallback((e: MouseEvent, message: any) => {
+        // Handle message context menu
+    }, []);
+
+    const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+        // Handle file select
+    }, []);
+
+    const handleSendMessage = useCallback((e: React.FormEvent<HTMLFormElement>) => {
+        e.preventDefault();
+        // Handle send message
+    }, []);
+
+    // Use the channel type info hook to get proper channel detection
+    const channelTypeInfo = useChannelTypeInfo({
+        selectedChannel,
+        isAuthenticated: authState.isAuthenticated,
+    });
 
     if (authState.isLoading) {
         return (
@@ -47,7 +103,7 @@ export function AppShell({ children, authState }: AppShellProps) {
                         Please register to access the application.
                     </p>
                 </div>
-                <UserRegistrationDialog open={true} onOpenChange={() => {}} />
+                <UserRegistrationDialog open={true} onOpenChange={() => { }} />
             </div>
         );
     }
@@ -101,8 +157,8 @@ export function AppShell({ children, authState }: AppShellProps) {
                 {/* Header */}
                 <ChannelHeader
                     onMobileMenuClick={handleMobileMenuClick}
-                    title="Dashboard"
-                    description="Welcome to NiteChat"
+                    title="Chat"
+                    description="Real-time messaging"
                     selectedChannelInfo={null}
                     showServerStats={showServerStats}
                     onToggleServerStats={() => {
@@ -110,49 +166,48 @@ export function AppShell({ children, authState }: AppShellProps) {
                     }}
                 />
 
-                {/* Content Area */}
-                <div className="flex-1 flex overflow-hidden">
-                    {/* Chat Area */}
-                    <div className="flex-1 flex flex-col">
-                        <ChatArea
-                            isDragging={false}
-                            selectedChannel={null}
-                            isAuthenticated={authState.isAuthenticated}
-                            selectedChannelInfo={null}
-                            onDragEnter={() => {}}
-                            onDragLeave={() => {}}
-                            onDragOver={() => {}}
-                            onDrop={() => {}}
-                            currentMessages={[]}
-                            uploadingFiles={[]}
-                            userMetadataMap={new Map()}
-                            onMessageContextMenu={() => {}}
-                            fileInputRef={useRef(null)}
-                            onFileSelect={() => {}}
-                            onSendMessage={() => {}}
-                            messageInput=""
-                            onMessageInputChange={() => {}}
-                            messagePlaceholder="Type a message..."
+                {/* Chat Area */}
+                <div className="flex-1 flex flex-col">
+                    <ChatArea
+                        isDragging={isDragging}
+                        selectedChannel={selectedChannel}
+                        isAuthenticated={authState.isAuthenticated}
+                        initialChannelInfo={null}
+                        channelType={channelTypeInfo.uiType}
+                        explicitChannelType={channelTypeInfo.apiType}
+                        onDragEnter={handleDragEnter}
+                        onDragLeave={handleDragLeave}
+                        onDragOver={handleDragOver}
+                        onDrop={handleDrop}
+                        currentMessages={[]} // This would come from messages store in a real implementation
+                        uploadingFiles={uploadingFiles}
+                        userMetadataMap={userMetadataMap}
+                        onMessageContextMenu={handleMessageContextMenu}
+                        fileInputRef={fileInputRef}
+                        onFileSelect={handleFileSelect}
+                        onSendMessage={handleSendMessage}
+                        messageInput={messageInput}
+                        onMessageInputChange={setMessageInput}
+                        messagePlaceholder={messagePlaceholder}
+                        connected={connected}
+                        nickname={nickname || undefined}
+                        onLoadMoreMessages={onLoadMoreMessages}
+                    />
+                </div>
+
+                {/* Stats Sidebar - only show on chat tab */}
+                {showServerStats && activeTab === 'chat' && (
+                    <div className="w-80 border-l bg-card">
+                        <StatsSidebar
+                            open={showServerStats}
+                            onClose={() => { }}
+                            totalMessages={0}
+                            currentChannelMessages={0}
+                            activeUsers={0}
                             connected={true}
-                            nickname=""
-                            onLoadMoreMessages={async () => []}
                         />
                     </div>
-
-                    {/* Stats Sidebar */}
-                    {showServerStats && (
-                        <div className="w-80 border-l bg-card">
-                            <StatsSidebar
-                                open={showServerStats}
-                                onClose={() => {}}
-                                totalMessages={0}
-                                currentChannelMessages={0}
-                                activeUsers={0}
-                                connected={true}
-                            />
-                        </div>
-                    )}
-                </div>
+                )}
             </div>
 
             {/* Context Menus */}

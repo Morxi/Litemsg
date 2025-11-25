@@ -43,12 +43,17 @@ type ChannelEvent struct {
 
 // Manager handles NATS connection
 type Manager struct {
-	nc            *nats.Conn
-	js            nats.JetStreamContext
-	mu            sync.RWMutex
-	subscriptions map[string]*nats.Subscription
-	channels      map[string]*Channel
-	app           core.App // Add app reference for DB access
+	nc                 *nats.Conn
+	js                 nats.JetStreamContext
+	mu                 sync.RWMutex
+	subscriptions      map[string]*nats.Subscription
+	channels           map[string]*Channel
+	app                core.App // Add app reference for DB access
+	kvManager          *KVManager
+	tempChannelManager *TempChannelManager
+	connected          bool
+	url                string
+	stopCh             chan struct{}
 }
 
 // Channel represents a chat channel
@@ -64,6 +69,7 @@ func NewManager(app core.App) *Manager {
 		subscriptions: make(map[string]*nats.Subscription),
 		channels:      make(map[string]*Channel),
 		app:           app,
+		stopCh:        make(chan struct{}),
 	}
 }
 
@@ -88,6 +94,24 @@ func (nm *Manager) Connect(url string) error {
 	}
 	nm.nc = nc
 	nm.js = js
+	nm.url = url
+	nm.connected = true
+
+	// Initialize KV Manager
+	nm.kvManager = NewKVManager(nc, js)
+	if err := nm.kvManager.Initialize(); err != nil {
+		log.Printf("[NATS Manager] Warning: Failed to initialize KV manager: %v", err)
+	} else {
+		log.Println("[NATS Manager] KV manager initialized")
+	}
+
+	// Initialize Temp Channel Manager
+	nm.tempChannelManager = NewTempChannelManager(nc, js, nm.kvManager)
+	if err := nm.tempChannelManager.Start(); err != nil {
+		log.Printf("[NATS Manager] Warning: Failed to initialize temp channel manager: %v", err)
+	} else {
+		log.Println("[NATS Manager] Temp channel manager initialized")
+	}
 
 	// Load channels from database
 	if nm.app != nil {
@@ -351,4 +375,25 @@ func (nm *Manager) GetConn() *nats.Conn {
 	nm.mu.RLock()
 	defer nm.mu.RUnlock()
 	return nm.nc
+}
+
+// IsConnected returns whether NATS is connected
+func (nm *Manager) IsConnected() bool {
+	nm.mu.RLock()
+	defer nm.mu.RUnlock()
+	return nm.connected && nm.nc != nil && nm.nc.IsConnected()
+}
+
+// GetKVManager returns the KV manager instance
+func (nm *Manager) GetKVManager() *KVManager {
+	nm.mu.RLock()
+	defer nm.mu.RUnlock()
+	return nm.kvManager
+}
+
+// GetTempChannelManager returns the temp channel manager instance
+func (nm *Manager) GetTempChannelManager() *TempChannelManager {
+	nm.mu.RLock()
+	defer nm.mu.RUnlock()
+	return nm.tempChannelManager
 }

@@ -12,6 +12,7 @@ type ServerConfig struct {
 	Host            string
 	Port            int
 	HTTPPort        int
+	WSPort          int
 	EnableJetStream bool
 	StoreDir        string
 }
@@ -33,7 +34,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		StoreDir:  cfg.StoreDir,
 		Websocket: server.WebsocketOpts{
 			Host:             "0.0.0.0",
-			Port:             8223,
+			Port:             cfg.WSPort,
 			HandshakeTimeout: 10 * time.Second,
 			NoTLS:            true,
 		},

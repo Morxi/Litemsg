@@ -1,13 +1,43 @@
 package bootstrap
 
 import (
+	"bufio"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 )
+
+// getDefaultConfig reads configuration from init_config.env file,
+// falls back to environment variable, then to default value
+func getDefaultConfig(key, defaultValue string) string {
+	// First try to read from init_config.env file
+	if file, err := os.Open("init_config.env"); err == nil {
+		defer file.Close()
+		scanner := bufio.NewScanner(file)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			parts := strings.SplitN(line, "=", 2)
+			if len(parts) == 2 && strings.TrimSpace(parts[0]) == key {
+				return strings.TrimSpace(parts[1])
+			}
+		}
+	}
+
+	// Fallback to environment variable
+	if envValue := os.Getenv(key); envValue != "" {
+		return envValue
+	}
+
+	// Final fallback to default value
+	return defaultValue
+}
 
 func EnsureCollections(app core.App) error {
 	// 1. nats_instances
@@ -20,6 +50,7 @@ func EnsureCollections(app core.App) error {
 			&core.TextField{Name: "host", Required: true},
 			&core.NumberField{Name: "port", Required: true},
 			&core.NumberField{Name: "http_port"},
+			&core.NumberField{Name: "ws_port"},
 			&core.BoolField{Name: "enable_jetstream"},
 			&core.TextField{Name: "store_dir"},
 			&core.BoolField{Name: "enabled"},
@@ -32,13 +63,34 @@ func EnsureCollections(app core.App) error {
 		}
 		log.Println("Created collection: nats_instances")
 	} else {
-		// Update existing collection if "enabled" field is missing
+		// Update existing collection if "enabled" or "ws_port" fields are missing
+		needsUpdate := false
 		if instanceCollection.Fields.GetByName("enabled") == nil {
 			instanceCollection.Fields.Add(&core.BoolField{Name: "enabled"})
+			needsUpdate = true
+		}
+		if instanceCollection.Fields.GetByName("ws_port") == nil {
+			instanceCollection.Fields.Add(&core.NumberField{Name: "ws_port"})
+			needsUpdate = true
+		}
+		if needsUpdate {
 			if err := app.Save(instanceCollection); err != nil {
 				return err
 			}
-			log.Println("Updated collection: nats_instances (added 'enabled' field)")
+			log.Println("Updated collection: nats_instances (added 'enabled' and/or 'ws_port' fields)")
+		}
+
+		// Update existing nats_instances records to set default ws_port if missing
+		existingInstances, err := app.FindRecordsByFilter("nats_instances", "", "", 0, 0)
+		if err == nil {
+			for _, instance := range existingInstances {
+				if instance.GetInt("ws_port") == 0 {
+					instance.Set("ws_port", 8223) // Default WebSocket port
+					if err := app.Save(instance); err != nil {
+						log.Printf("Failed to update existing nats instance %s: %v", instance.Id, err)
+					}
+				}
+			}
 		}
 	}
 
@@ -283,7 +335,7 @@ func EnsureCollections(app core.App) error {
 		}
 		log.Println("Created collection: chat_users")
 	} else {
-		// Update existing collection to add avatar and site_host fields if missing
+		// Update existing collection to add avatar, site_host, and privacy fields if missing
 		needsUpdate := false
 		if chatUserCollection.Fields.GetByName("site_host") == nil {
 			chatUserCollection.Fields.Add(&core.TextField{Name: "site_host"})
@@ -291,6 +343,24 @@ func EnsureCollections(app core.App) error {
 		}
 		if chatUserCollection.Fields.GetByName("avatar") == nil {
 			chatUserCollection.Fields.Add(&core.TextField{Name: "avatar"})
+			needsUpdate = true
+		}
+		// Add privacy settings for private messages
+		if chatUserCollection.Fields.GetByName("allow_private_messages") == nil {
+			chatUserCollection.Fields.Add(&core.BoolField{Name: "allow_private_messages"})
+			needsUpdate = true
+		}
+		if chatUserCollection.Fields.GetByName("allow_search_initiated_messages") == nil {
+			chatUserCollection.Fields.Add(&core.BoolField{Name: "allow_search_initiated_messages"})
+			needsUpdate = true
+		}
+		if chatUserCollection.Fields.GetByName("private_message_policy") == nil {
+			chatUserCollection.Fields.Add(&core.SelectField{
+				Name:      "private_message_policy",
+				Values:    []string{"anyone", "contacts_only", "disabled"},
+				MaxSelect: 1,
+				Required:  true,
+			})
 			needsUpdate = true
 		}
 
@@ -919,19 +989,30 @@ func EnsureCollections(app core.App) error {
 	// Create default instance if empty
 	total, err := app.CountRecords("nats_instances")
 	if err == nil && total == 0 {
+		// Read configuration from init_config.env file
+		instanceName := getDefaultConfig("NATS_INSTANCE_NAME", "default")
+		host := getDefaultConfig("NATS_HOST", "0.0.0.0")
+		port, _ := strconv.Atoi(getDefaultConfig("NATS_PORT", "4222"))
+		httpPort, _ := strconv.Atoi(getDefaultConfig("NATS_HTTP_PORT", "8222"))
+		wsPort, _ := strconv.Atoi(getDefaultConfig("NATS_WS_PORT", "8223"))
+		enableJetstream, _ := strconv.ParseBool(getDefaultConfig("NATS_ENABLE_JETSTREAM", "true"))
+		storeDir := getDefaultConfig("NATS_STORE_DIR", "pb_data/nats_stream")
+		enabled, _ := strconv.ParseBool(getDefaultConfig("NATS_ENABLED", "true"))
+
 		record := core.NewRecord(instanceCollection)
-		record.Set("name", "default")
-		record.Set("host", "0.0.0.0")
-		record.Set("port", 4222)
-		record.Set("http_port", 8222)
-		record.Set("enable_jetstream", true)
-		record.Set("store_dir", "pb_data/nats_stream")
-		record.Set("enabled", true)
+		record.Set("name", instanceName)
+		record.Set("host", host)
+		record.Set("port", port)
+		record.Set("http_port", httpPort)
+		record.Set("ws_port", wsPort)
+		record.Set("enable_jetstream", enableJetstream)
+		record.Set("store_dir", storeDir)
+		record.Set("enabled", enabled)
 
 		if err := app.Save(record); err != nil {
 			log.Printf("Failed to create default nats instance: %v", err)
 		} else {
-			log.Println("Created default nats instance record")
+			log.Printf("Created default nats instance record from config: name=%s, host=%s, port=%d", instanceName, host, port)
 		}
 	}
 
@@ -940,17 +1021,8 @@ func EnsureCollections(app core.App) error {
 	if err != nil {
 		privateConvCollection = core.NewBaseCollection("private_conversations")
 		privateConvCollection.Fields.Add(
-			&core.TextField{Name: "name", Required: false}, // Group name, null for private_message
-			&core.SelectField{
-				Name:      "type",
-				Values:    []string{"private_message", "group"},
-				MaxSelect: 1,
-				Required:  true,
-			},
-			&core.TextField{Name: "description", Required: false},
-			&core.TextField{Name: "avatar", Required: false},
-			&core.NumberField{Name: "max_members", Required: true}, // Maximum members
-			&core.NumberField{Name: "member_count"},                // Current member count
+			// For private_message (1-to-1), most metadata is derived from members
+			&core.TextField{Name: "last_activity", Required: false}, // ISO timestamp of last activity
 			&core.RelationField{
 				Name:          "created_by",
 				CollectionId:  chatUserCollection.Id,
@@ -958,17 +1030,17 @@ func EnsureCollections(app core.App) error {
 				MaxSelect:     1,
 				Required:      true,
 			},
-			&core.BoolField{Name: "active", Required: true}, // Whether conversation is active
+			&core.BoolField{Name: "active", Required: true},
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
 
-		// Add indexes for better query performance
+		// Add indexes for better query performance (optimized for 1-to-1 private messages)
 		privateConvCollection.Indexes = []string{
-			"CREATE INDEX idx_private_conversations_type ON private_conversations (type)",
 			"CREATE INDEX idx_private_conversations_created_by ON private_conversations (created_by)",
 			"CREATE INDEX idx_private_conversations_active ON private_conversations (active)",
-			"CREATE INDEX idx_private_conversations_updated ON private_conversations (updated)",
+			"CREATE INDEX idx_private_conversations_updated ON private_conversations (updated DESC)",
+			"CREATE INDEX idx_private_conversations_last_activity ON private_conversations (last_activity DESC)",
 		}
 
 		if err := app.Save(privateConvCollection); err != nil {
@@ -996,24 +1068,24 @@ func EnsureCollections(app core.App) error {
 				MaxSelect:     1,
 				Required:      true,
 			},
+			// For 1-to-1 private messages, both users are equal (no complex roles needed)
 			&core.SelectField{
 				Name:      "role",
-				Values:    []string{"owner", "admin", "member"},
+				Values:    []string{"creator", "participant"},
 				MaxSelect: 1,
 				Required:  true,
-			},
-			&core.TextField{Name: "nickname", Required: false}, // User's nickname in this conversation
-			&core.NumberField{Name: "sort_order"},              // User's custom sort order
-			&core.BoolField{Name: "muted"},                      // Whether notifications are muted (default: false)
+				},
+			&core.BoolField{Name: "muted", Required: true},
+
 			&core.AutodateField{Name: "joined_at", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
 
-		// Add indexes for better query performance
+		// Add indexes for better query performance (optimized for 1-to-1 private messages)
 		privateConvMemberCollection.Indexes = []string{
 			"CREATE UNIQUE INDEX idx_private_conv_members_conv_user ON private_conversation_members (conversation, user)",
 			"CREATE INDEX idx_private_conv_members_user ON private_conversation_members (user)",
-			"CREATE INDEX idx_private_conv_members_role ON private_conversation_members (role)",
+			"CREATE INDEX idx_private_conv_members_joined_at ON private_conversation_members (joined_at DESC)",
 		}
 
 		if err := app.Save(privateConvMemberCollection); err != nil {
@@ -1297,7 +1369,7 @@ func EnsureCollections(app core.App) error {
 		userSessionCollection.Fields.Add(
 			&core.TextField{Name: "user_id", Required: true}, // Link to chat_users
 			&core.TextField{Name: "pubkey", Required: true}, // User's public key
-			&core.TextField{Name: "nats_channel", Required: true, Unique: true}, // Unique NATS channel for this session
+			&core.TextField{Name: "nats_channel", Required: true}, // NATS channel for this session
 			&core.BoolField{Name: "is_active", Required: true}, // Whether session is active
 			&core.DateField{Name: "expires_at", Required: true}, // Session expiration time
 			&core.TextField{Name: "user_agent"}, // Browser user agent
@@ -1331,7 +1403,7 @@ func EnsureCollections(app core.App) error {
 		// Update existing collection if needed
 		needsUpdate := false
 		if userSessionCollection.Fields.GetByName("nats_channel") == nil {
-			userSessionCollection.Fields.Add(&core.TextField{Name: "nats_channel", Required: true, Unique: true})
+			userSessionCollection.Fields.Add(&core.TextField{Name: "nats_channel", Required: true})
 			needsUpdate = true
 		}
 		if userSessionCollection.Fields.GetByName("expires_at") == nil {
@@ -1476,8 +1548,8 @@ func EnsureCollections(app core.App) error {
 	}
 
 	// Create default admin user if not present (for PocketBase admin access)
-	adminEmail := "admin@admin.admin"
-	adminPassword := "adminadmin"
+	adminEmail := getDefaultConfig("ADMIN_EMAIL", "admin@admin.admin")
+	adminPassword := getDefaultConfig("ADMIN_PASSWORD", "adminadmin")
 
 	superuserRecords, err := app.FindRecordsByFilter("_superusers", "email = {:email}", "", 1, 0, map[string]interface{}{"email": adminEmail})
 	if err != nil {

@@ -5,6 +5,8 @@ import ChatArea from "@/components/dashboard/ChatArea";
 import SavedMessageChatArea from "@/components/dashboard/SavedMessageChatArea";
 import DiscoverChatArea from "@/components/dashboard/DiscoverChatArea";
 import StatsSidebar from "@/components/dashboard/StatsSidebar";
+import { logger } from "@/lib/logger";
+import type { ChannelType, ExplicitChannelType } from "@/components/dashboard/ChatArea";
 
 interface ChatLayoutProps {
   /**
@@ -92,6 +94,17 @@ interface ChatLayoutProps {
   };
 
   /**
+   * DM creation callback
+   */
+  onDMCreated?: (dm: any) => void;
+
+  /**
+   * Channel type information - must be explicitly provided
+   */
+  selectedChannelType?: ChannelType; // UI type for display
+  selectedChannelApiType?: ExplicitChannelType | 'special'; // API type for data fetching
+
+  /**
    * Channel header props
    */
   headerProps: {
@@ -160,7 +173,10 @@ export default function ChatLayout({
   headerProps,
   chatAreaProps,
   statsProps,
-  contextMenus
+  contextMenus,
+  onDMCreated,
+  selectedChannelType,
+  selectedChannelApiType
 }: ChatLayoutProps) {
   return (
     <>
@@ -185,20 +201,41 @@ export default function ChatLayout({
 
           <div className="flex-1 overflow-hidden">
             <div className="h-full flex">
-              {/* Render different chat areas based on selected channel */}
-              {chatAreaProps.selectedChannel === "saved-messages" ? (
-                <SavedMessageChatArea
-                  selectedChannel={chatAreaProps.selectedChannel}
-                />
-              ) : chatAreaProps.selectedChannel === "discover" ? (
-                <DiscoverChatArea
-                  selectedChannel={chatAreaProps.selectedChannel}
-                  onChannelSelected={sidebarProps.onSelectChannel}
-                  {...(sidebarProps.onChannelJoined && { onChannelJoined: sidebarProps.onChannelJoined })}
-                />
-              ) : (
-                <ChatArea {...chatAreaProps} />
-              )}
+              {/* Render different components based on selected channel */}
+              {(() => {
+                const channelId = chatAreaProps.selectedChannel;
+
+                // Special channels - use dedicated components
+                if (channelId === 'discover') {
+                  return (
+                    <DiscoverChatArea
+                      selectedChannel={channelId}
+                      onChannelSelected={sidebarProps.onSelectChannel}
+                      {...(sidebarProps.onChannelJoined && { onChannelJoined: sidebarProps.onChannelJoined })}
+                      {...(onDMCreated && { onDMCreated })}
+                    />
+                  );
+                }
+
+                if (channelId === 'saved-messages') {
+                  return (
+                    <SavedMessageChatArea
+                      selectedChannel={channelId}
+                    />
+                  );
+                }
+
+                // Regular channels - use unified ChatArea with explicit types
+                return (
+                  <ChatArea
+                    {...chatAreaProps}
+                    channelType={selectedChannelType || 'public'}
+                    explicitChannelType={selectedChannelApiType || 'channel'}
+                    canUpload={chatAreaProps.isAuthenticated || ['dm', 'conversation'].includes(selectedChannelType || 'public')}
+                    canSendMessages={chatAreaProps.isAuthenticated || ['dm', 'conversation', 'saved-messages'].includes(selectedChannelType || 'public')}
+                  />
+                );
+              })()}
               <StatsSidebar {...statsProps} />
             </div>
           </div>

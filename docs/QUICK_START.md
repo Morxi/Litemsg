@@ -1,4 +1,4 @@
-# 🚀 NiteChat 快速开始
+# 🚀 LiteMsg 快速开始
 
 ## 生产模式（一键启动）
 
@@ -63,15 +63,21 @@ pnpm run dev
 # 获取频道
 curl http://localhost:8090/api/channels
 
-# 创建频道
+# 创建频道（需要签名认证）
 curl -X POST http://localhost:8090/api/channels \
   -H "Content-Type: application/json" \
+  -H "X-Pubkey: YOUR_PUBKEY" \
+  -H "X-Signature: YOUR_SIGNATURE" \
+  -H "X-Timestamp: $(date +%s)" \
   -d '{"name":"test","description":"Test"}'
 
-# 发送消息
-curl -X POST http://localhost:8090/api/messages \
+# 发送消息到频道（需要签名认证）
+curl -X POST http://localhost:8090/api/channel-messages \
   -H "Content-Type: application/json" \
-  -d '{"channel":"general","nickname":"Bot","content":"Hi!"}'
+  -H "X-Pubkey: YOUR_PUBKEY" \
+  -H "X-Signature: YOUR_SIGNATURE" \
+  -H "X-Timestamp: $(date +%s)" \
+  -d '{"channel_id":"channel_id","content":"Hi!","type":"text"}'
 ```
 
 ---
@@ -79,13 +85,20 @@ curl -X POST http://localhost:8090/api/messages \
 ## 目录结构
 
 ```
-NiteChat/
+LiteMsg/
 ├── cmd/main.go              # Go 入口
-├── internal/api/routes.go   # API 路由
+├── internal/
+│   ├── api/routes.go        # API 路由注册
+│   └── api/routes/          # 具体路由处理
+│       ├── auth.go          # 认证
+│       ├── channels.go      # 频道管理
+│       ├── channel_messages.go  # 频道消息
+│       └── nats_kv.go       # NATS KV 存储
 ├── frontend/
 │   ├── src/
-│   │   ├── pages/Dashboard.tsx    # 主界面
-│   │   └── hooks/useNatsClient.ts # NATS Hook
+│   │   ├── components/dashboard/  # 仪表板组件
+│   │   ├── hooks/useNatsClient.ts # NATS Hook
+│   │   └── lib/api.ts        # API 调用
 │   ├── vite.config.ts       # Vite 配置
 │   └── proxy.config.ts      # 代理配置 ⭐
 └── start.sh                 # 启动脚本
@@ -100,8 +113,10 @@ NiteChat/
 | `frontend/proxy.config.ts` | 开发代理配置 |
 | `frontend/vite.config.ts` | Vite 构建配置 |
 | `frontend/src/hooks/useNatsClient.ts` | NATS 客户端 |
-| `internal/api/routes.go` | 后端 API |
-| `internal/nats/client.go` | NATS 管理器 |
+| `frontend/src/lib/api.ts` | API 调用封装 |
+| `internal/api/routes.go` | API 路由注册 |
+| `internal/nats/client.go` | NATS 客户端 |
+| `internal/nats/kv_manager.go` | NATS KV 存储 |
 
 ---
 

@@ -28,8 +28,11 @@
 
 ### 使用 go generate
 ```bash
-cd cmd
-go generate
+# 从项目根目录
+go generate ./...
+
+# 或只生成命令相关
+go generate ./cmd/...
 ```
 
 ### 使用 Makefile（如果可用）
@@ -39,7 +42,7 @@ make swagger
 
 ### 手动生成
 ```bash
-swag init -g internal/api/routes/auth.go --output docs
+swag init -g ./cmd/main.go -o ../docs --parseDependency --parseInternal
 ```
 
 ## 访问 Swagger UI
@@ -99,7 +102,7 @@ func RegisterSwaggerRoute(se *core.ServeEvent) {
 
 确保已生成 API 文档：
 ```bash
-cd cmd && go generate
+go generate ./cmd/...
 ```
 
 ### 2. 404 错误
@@ -112,7 +115,7 @@ cd cmd && go generate
 删除旧的文档并重新生成：
 ```bash
 rm -rf docs/docs.go docs/swagger.json docs/swagger.yaml
-cd cmd && go generate
+go generate ./cmd/...
 ```
 
 ## 参考资源

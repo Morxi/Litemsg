@@ -3,6 +3,7 @@ import { Input } from "@/components/ui/input";
 import { Send, Upload } from "lucide-react";
 import type { Channel } from "@/hooks/useNatsClient";
 import type { ChangeEvent, FormEvent, RefObject } from "react";
+import type { Conversation } from "@/lib/api";
 
 interface MessageInputProps {
     fileInputRef: RefObject<HTMLInputElement | null>;
@@ -12,10 +13,12 @@ interface MessageInputProps {
     onMessageInputChange: (value: string) => void;
     placeholder: string;
     isAuthenticated: boolean;
-    selectedChannelInfo?: Channel | null;
+    selectedChannelInfo?: Channel | Conversation | null;
     connected: boolean;
     nickname?: string | null;
     selectedChannel?: string | null;
+    canUpload?: boolean;
+    channelType?: string;
 }
 
 export default function MessageInput({
@@ -29,17 +32,24 @@ export default function MessageInput({
     selectedChannelInfo,
     connected,
     nickname,
-    selectedChannel
+    selectedChannel,
+    canUpload,
+    channelType
 }: MessageInputProps) {
-    const canUpload = isAuthenticated || selectedChannelInfo?.allow_guest_uploads;
+    const effectiveCanUpload = canUpload ?? (
+        isAuthenticated ||
+        (selectedChannelInfo && 'allow_guest_uploads' in selectedChannelInfo && selectedChannelInfo.allow_guest_uploads) ||
+        channelType === 'dm'
+    );
+
     const isSendDisabled = !connected || !nickname || !selectedChannel || !messageInput.trim();
-    const isUploadDisabled = !connected || !nickname || !selectedChannel;
+    const isUploadDisabled = !connected || !nickname || !selectedChannel || !effectiveCanUpload;
 
     return (
         <div className="p-4 border-t border-border">
             <form onSubmit={onSendMessage} className="flex gap-2">
                 {/* File upload */}
-                {canUpload && (
+                {effectiveCanUpload && (
                     <>
                         <input
                             ref={fileInputRef}

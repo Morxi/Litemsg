@@ -1,24 +1,24 @@
-# 房间管理功能
+# 频道管理功能
 
 ## 概述
 
-NiteChat现在支持完整的房间（Channel）管理功能，并且每个房间可以独立配置消息是否持久化到PocketBase数据库。
+LiteMsg现在支持完整的频道（Channel）管理功能，并且每个频道可以独立配置消息是否持久化到PocketBase数据库。
 
 ## 功能特性
 
-### 1. 数据库驱动的房间管理
-- 所有房间信息存储在PocketBase的`channels`集合中
-- 支持动态创建、更新、删除房间
-- 房间列表实时同步到NATS Manager
+### 1. 数据库驱动的频道管理
+- 所有频道信息存储在PocketBase的`channels`集合中
+- 支持动态创建、更新、删除频道
+- 频道列表实时同步到NATS Manager
 
 ### 2. 消息持久化配置
-- **`persist_messages`** 字段控制是否持久化该房间的消息
-- `persist_messages = true`: 消息会被Consumer持久化到`chat_messages`表
+- **`persist_messages`** 字段控制是否持久化该频道的消息
+- `persist_messages = true`: 消息会被Consumer持久化到`channel_messages`表
 - `persist_messages = false`: 消息只保存在NATS JetStream中，不写入数据库
 
-### 3. 房间统计
-- 自动统计每个房间的消息数量
-- 追踪房间的活跃状态
+### 3. 频道统计
+- 自动统计每个频道的消息数量
+- 追踪频道的活跃状态
 
 ## 数据库结构
 
@@ -26,20 +26,21 @@ NiteChat现在支持完整的房间（Channel）管理功能，并且每个房�
 
 | 字段 | 类型 | 说明 | 默认值 |
 |------|------|------|--------|
-| name | Text | 房间名称（唯一） | 必填 |
-| description | Text | 房间描述 | 可选 |
+| name | Text | 频道名称（唯一） | 必填 |
+| description | Text | 频道描述 | 可选 |
 | persist_messages | Bool | 是否持久化消息 | true |
-| active | Bool | 房间是否激活 | true |
+| active | Bool | 频道是否激活 | true |
 | message_count | Number | 消息总数 | 0 |
+| max_age_days | Number | 消息保留天数 | 30 |
 | created | Date | 创建时间 | 自动 |
 | updated | Date | 更新时间 | 自动 |
 
 索引：
-- `idx_channels_name`: 房间名称唯一索引
+- `idx_channels_name`: 频道名称唯一索引
 
 ## API 端点
 
-### 1. 获取房间列表
+### 1. 获取频道列表
 ```http
 GET /api/channels
 ```
@@ -53,6 +54,7 @@ GET /api/channels
     "description": "General discussion",
     "persist_messages": true,
     "message_count": 150,
+    "max_age_days": 30,
     "created": "2024-01-01T00:00:00Z"
   },
   {
@@ -61,27 +63,33 @@ GET /api/channels
     "description": "Temporary chat (no persistence)",
     "persist_messages": false,
     "message_count": 45,
+    "max_age_days": 7,
     "created": "2024-01-02T00:00:00Z"
   }
 ]
 ```
 
-### 2. 创建新房间
+### 2. 创建新频道
 ```http
 POST /api/channels
 Content-Type: application/json
+X-Pubkey: YOUR_PUBKEY
+X-Signature: YOUR_SIGNATURE
+X-Timestamp: TIMESTAMP
 
 {
   "name": "dev-team",
   "description": "Development team chat",
-  "persist_messages": true
+  "persist_messages": true,
+  "max_age_days": 30
 }
 ```
 
 **参数说明：**
-- `name` (必填): 房间名称，必须唯一
-- `description` (可选): 房间描述
+- `name` (必填): 频道名称，必须唯一
+- `description` (可选): 频道描述
 - `persist_messages` (可选): 是否持久化消息，默认为`true`
+- `max_age_days` (可选): 消息保留天数，默认为30
 
 **返回示例：**
 ```json
@@ -90,25 +98,26 @@ Content-Type: application/json
   "name": "dev-team",
   "description": "Development team chat",
   "persist_messages": true,
+  "max_age_days": 30,
   "message_count": 0,
   "created": "2024-01-03T00:00:00Z"
 }
 ```
 
-### 3. 更新房间
+### 3. 更新频道
 ```http
 PATCH /api/channels/{id}
-Content-Type: application/json
-
 {
   "description": "Updated description",
-  "persist_messages": false
+  "persist_messages": false,
+  "max_age_days": 15
 }
 ```
 
 **可更新字段：**
-- `description`: 房间描述
+- `description`: 频道描述
 - `persist_messages`: 持久化配置
+- `max_age_days`: 消息保留天数
 - `active`: 激活状态
 
 **返回示例：**
@@ -118,17 +127,22 @@ Content-Type: application/json
   "name": "dev-team",
   "description": "Updated description",
   "persist_messages": false,
+  "max_age_days": 15,
   "active": true,
   "message_count": 25
 }
 ```
 
-### 4. 删除（停用）房间
+### 4. 删除（停用）频道
 ```http
 DELETE /api/channels/{id}
+Content-Type: application/json
+X-Pubkey: YOUR_PUBKEY
+X-Signature: YOUR_SIGNATURE
+X-Timestamp: TIMESTAMP
 ```
 
-**说明：** 这是软删除，只会将房间标记为inactive，不会删除数据。
+**说明：** 这是软删除，只会将频道标记为inactive，不会删除数据。
 
 **返回示例：**
 ```json
@@ -139,45 +153,56 @@ DELETE /api/channels/{id}
 
 ## 使用示例
 
-### 示例 1：创建持久化房间
+### 示例 1：创建持久化频道
 ```bash
-# 创建一个消息会持久化的房间
+# 创建一个消息会持久化的频道
 curl -X POST http://localhost:8090/api/channels \
   -H "Content-Type: application/json" \
+  -H "X-Pubkey: YOUR_PUBKEY" \
+  -H "X-Signature: YOUR_SIGNATURE" \
+  -H "X-Timestamp: $(date +%s)" \
   -d '{
     "name": "important-chat",
     "description": "Important conversations",
-    "persist_messages": true
+    "persist_messages": true,
+    "max_age_days": 30
   }'
 ```
 
-此房间的所有消息都会：
+此频道的所有消息都会：
 1. 保存到NATS JetStream（用于实时分发）
 2. 持久化到PocketBase数据库（永久存储）
-3. 可通过`/api/messages/persisted`查询
+3. 可通过`/api/channel-messages`查询历史消息
 
-### 示例 2：创建临时房间（不持久化）
+### 示例 2：创建临时频道（不持久化）
 ```bash
-# 创建一个消息不持久化的临时房间
+# 创建一个消息不持久化的临时频道
 curl -X POST http://localhost:8090/api/channels \
   -H "Content-Type: application/json" \
+  -H "X-Pubkey: YOUR_PUBKEY" \
+  -H "X-Signature: YOUR_SIGNATURE" \
+  -H "X-Timestamp: $(date +%s)" \
   -d '{
     "name": "temp-chat",
-    "description": "Temporary chat room",
-    "persist_messages": false
+    "description": "Temporary chat channel",
+    "persist_messages": false,
+    "max_age_days": 7
   }'
 ```
 
-此房间的消息只会：
+此频道的消息只会：
 1. 保存到NATS JetStream（受JetStream配置限制，如7天）
 2. **不会**写入PocketBase数据库
 3. 节省数据库存储空间
 
-### 示例 3：切换房间持久化模式
+### 示例 3：切换频道持久化模式
 ```bash
-# 将房间从持久化改为不持久化
+# 将频道从持久化改为不持久化
 curl -X PATCH http://localhost:8090/api/channels/xyz789 \
   -H "Content-Type: application/json" \
+  -H "X-Pubkey: YOUR_PUBKEY" \
+  -H "X-Signature: YOUR_SIGNATURE" \
+  -H "X-Timestamp: $(date +%s)" \
   -d '{
     "persist_messages": false
   }'
@@ -185,15 +210,18 @@ curl -X PATCH http://localhost:8090/api/channels/xyz789 \
 
 **注意：** 配置更改只影响新消息，已持久化的消息不会被删除。
 
-### 示例 4：发送消息到不同房间
+### 示例 4：发送消息到不同频道
 ```bash
-# 发送到持久化房间
-curl -X POST http://localhost:8090/api/messages \
+# 发送到持久化频道
+curl -X POST http://localhost:8090/api/channel-messages \
   -H "Content-Type: application/json" \
+  -H "X-Pubkey: YOUR_PUBKEY" \
+  -H "X-Signature: YOUR_SIGNATURE" \
+  -H "X-Timestamp: $(date +%s)" \
   -d '{
-    "channel": "important-chat",
-    "nickname": "Alice",
-    "content": "This will be saved to database"
+    "channel_id": "important-chat",
+    "content": "This will be saved to database",
+    "type": "text"
   }'
 
 # 发送到临时房间

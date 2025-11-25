@@ -138,6 +138,16 @@ func main() {
 					continue
 				}
 				log.Printf("API Manager: Connected to NATS")
+
+			// Initialize NATS KV System
+			if err := bootstrap.InitializeNATSKVSystem(app, natsManager); err != nil {
+				log.Printf("Warning: Failed to initialize NATS KV system: %v", err)
+			} else {
+				log.Println("NATS KV system initialized successfully")
+			}
+
+			// Store managers in app context for route access
+			app.Store().Set("natsManager", natsManager)
 				
 				// Start Notification Consumer
 				if notifManager != nil {

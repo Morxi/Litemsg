@@ -23,6 +23,7 @@ interface VirtualMessageListProps {
     isLoadingMore?: boolean;
     hasMore?: boolean;
     autoScroll?: boolean;
+    channelType?: string;
 }
 
 interface MessageItemProps {
@@ -129,7 +130,8 @@ function VirtualMessageList({
     onLoadMore,
     isLoadingMore = false,
     hasMore = false,
-    autoScroll = true
+    autoScroll = true,
+    channelType
 }: VirtualMessageListProps) {
     const virtuosoRef = useRef<VirtuosoHandle>(null);
     const [isAutoScrollEnabled, setIsAutoScrollEnabled] = useState(true);

@@ -2,7 +2,6 @@ package routes
 
 import (
 	"fmt"
-	"log"
 	"net/http"
 	"time"
 
@@ -41,24 +40,20 @@ func RegisterConversationRoutes(se *core.ServeEvent, natsManager *nats.Manager) 
 	se.Router.GET("/api/conversations/{id}/members", GetConversationMembers)
 }
 
-// ConversationResponse represents a conversation in API responses
+// ConversationResponse represents a private message conversation in API responses
 type ConversationResponse struct {
-	ID             string                 `json:"id"`
-	Name           string                 `json:"name"`
-	Type           string                 `json:"type"` // "private_message" or "group"
-	Description    string                 `json:"description"`
-	Avatar         string                 `json:"avatar"`
-	MaxMembers     int                    `json:"max_members"`
-	MemberCount    int                    `json:"member_count"`
-	Active         bool                   `json:"active"`
-	Created        time.Time              `json:"created"`
-	Updated        time.Time              `json:"updated"`
-	LastMessage    *MessageInfo           `json:"last_message,omitempty"`
-	Members        []ConversationMember   `json:"members,omitempty"`
-	TargetUser     *map[string]interface{} `json:"target_user,omitempty"` // For private_message conversations
-	UnreadCount    int                    `json:"unread_count"`
-	UserRole       string                 `json:"user_role"`
-	Muted          bool                   `json:"muted"`
+	ID          string                 `json:"id"`
+	Name        string                 `json:"name"`         // The other user's nickname for 1-to-1
+	Avatar      string                 `json:"avatar"`         // The other user's avatar
+	Active      bool                   `json:"active"`
+	Created     time.Time              `json:"created"`
+	Updated     time.Time              `json:"updated"`
+	LastActivity string                 `json:"last_activity,omitempty"` // ISO timestamp of last activity
+	LastMessage *MessageInfo           `json:"last_message,omitempty"`
+	Members     []ConversationMember   `json:"members,omitempty"`  // Always 2 members for 1-to-1
+	TargetUser  *map[string]interface{} `json:"target_user,omitempty"` // The other user in conversation
+	UserRole    string                 `json:"user_role"`    // "creator" or "participant"
+	Muted       bool                   `json:"muted"`
 }
 
 type ConversationMember struct {
@@ -131,7 +126,6 @@ func GetUserConversations(e *core.RequestEvent) error {
 			continue // Skip if conversation not found or inactive
 		}
 
-		memberCount := conversation.GetInt("member_count")
 		userRole := membership.GetString("role")
 		muted := membership.GetBool("muted")
 
@@ -162,45 +156,53 @@ func GetUserConversations(e *core.RequestEvent) error {
 		}
 
 		convResponse := ConversationResponse{
-			ID:          conversation.Id,
-			Name:        conversation.GetString("name"),
-			Type:        conversation.GetString("type"),
-			Description: conversation.GetString("description"),
-			Avatar:      conversation.GetString("avatar"),
-			MaxMembers:  conversation.GetInt("max_members"),
-			MemberCount: memberCount,
-			Active:      conversation.GetBool("active"),
-			Created:     conversation.GetDateTime("created").Time(),
-			Updated:     conversation.GetDateTime("updated").Time(),
-			LastMessage: lastMessage,
-			UnreadCount: 0, // TODO: Implement unread count tracking
-			UserRole:    userRole,
-			Muted:       muted,
+			ID:           conversation.Id,
+			Name:         conversation.GetString("name"),
+			Avatar:       conversation.GetString("avatar"),
+			Active:       conversation.GetBool("active"),
+			Created:      conversation.GetDateTime("created").Time(),
+			Updated:      conversation.GetDateTime("updated").Time(),
+			LastActivity: conversation.GetString("last_activity"),
+			LastMessage:  lastMessage,
+			UserRole:     userRole,
+			Muted:        muted,
+			Members: []ConversationMember{}, // Will be populated below
 		}
 
-		// For private_message conversations, show the other user's info
-		if conversation.GetString("type") == "private_message" {
-			// Get the other user in the private message
-			conversationMemberships, _ := e.App.FindRecordsByFilter(
-				"private_conversation_members",
-				"conversation = {:conversation} && user != {:user}",
-				"",
-				1, 0,
-				map[string]interface{}{
-					"conversation": conversation.Id,
-					"user":         authUser.Id,
-				},
-			)
+		// Get all members for this conversation (always 2 for 1-to-1)
+		conversationMemberships, _ := e.App.FindRecordsByFilter(
+			"private_conversation_members",
+			"conversation = {:conversation}",
+			"",
+			0, 0,
+			map[string]interface{}{
+				"conversation": conversation.Id,
+			},
+		)
 
-			if len(conversationMemberships) > 0 {
-				otherUserID := conversationMemberships[0].GetString("user")
-				otherUser, _ := e.App.FindRecordById("chat_users", otherUserID)
-				if otherUser != nil {
-					convResponse.Name = otherUser.GetString("nickname") // Display as other user's nickname
+		for _, member := range conversationMemberships {
+			userRecord, _ := e.App.FindRecordById("chat_users", member.GetString("user"))
+			if userRecord != nil {
+				memberInfo := ConversationMember{
+					ID:        member.Id,
+					UserID:    userRecord.Id,
+					Nickname:  userRecord.GetString("nickname"),
+					Avatar:    userRecord.GetString("avatar"),
+					Role:      member.GetString("role"),
+					SortOrder: member.GetInt("sort_order"),
+					Muted:     member.GetBool("muted"),
+					JoinedAt:  member.GetDateTime("created").Time(),
+				}
+				convResponse.Members = append(convResponse.Members, memberInfo)
+
+				// For private messages, set name and avatar to the other user
+				if userRecord.Id != authUser.Id {
+					convResponse.Name = userRecord.GetString("nickname")
+					convResponse.Avatar = userRecord.GetString("avatar")
 					convResponse.TargetUser = &map[string]interface{}{
-						"id":       otherUser.Id,
-						"nickname": otherUser.GetString("nickname"),
-						"avatar":   otherUser.GetString("avatar"),
+						"id":       userRecord.Id,
+						"nickname": userRecord.GetString("nickname"),
+						"avatar":   userRecord.GetString("avatar"),
 					}
 				}
 			}
@@ -273,7 +275,7 @@ func CreateConversation(e *core.RequestEvent, natsManager *nats.Manager) error {
 		// Check if private message already exists between these users
 		existingConversations, err := e.App.FindRecordsByFilter(
 			"private_conversations",
-			"type = 'private_message'",
+			"active = true",
 			"",
 			0, 0,
 			nil,
@@ -281,30 +283,39 @@ func CreateConversation(e *core.RequestEvent, natsManager *nats.Manager) error {
 		if err == nil {
 			for _, conv := range existingConversations {
 				// Check if both users are members of this conversation
-				authMembership, _ := e.App.FindFirstRecordByData(
+				authMembershipRecords, _ := e.App.FindRecordsByFilter(
 					"private_conversation_members",
-					"conversation && user",
-					conv.Id+"&&"+authUser.Id,
+					"conversation = {:conversation} && user = {:user}",
+					"",
+					1,
+					0,
+					map[string]interface{}{
+						"conversation": conv.Id,
+						"user":         authUser.Id,
+					},
 				)
-				targetMembership, _ := e.App.FindFirstRecordByData(
+				targetMembershipRecords, _ := e.App.FindRecordsByFilter(
 					"private_conversation_members",
-					"conversation && user",
-					conv.Id+"&&"+targetUserID,
+					"conversation = {:conversation} && user = {:user}",
+					"",
+					1,
+					0,
+					map[string]interface{}{
+						"conversation": conv.Id,
+						"user":         targetUserID,
+					},
 				)
-
-				if authMembership != nil && targetMembership != nil {
+				if len(authMembershipRecords) > 0 && len(targetMembershipRecords) > 0 {
 					// Private message already exists, return it
 					convResponse := ConversationResponse{
-						ID:          conv.Id,
-						Name:        targetUser.GetString("nickname"),
-						Type:        "private_message",
-						Description: conv.GetString("description"),
-						MaxMembers:  2,
-						MemberCount: 2,
-						Active:      conv.GetBool("active"),
-						Created:     conv.GetDateTime("created").Time(),
-						Updated:     conv.GetDateTime("updated").Time(),
-						UserRole:    authMembership.GetString("role"),
+						ID:           conv.Id,
+						Name:         targetUser.GetString("nickname"),
+						Avatar:       targetUser.GetString("avatar"),
+						Active:       conv.GetBool("active"),
+						Created:      conv.GetDateTime("created").Time(),
+						Updated:      conv.GetDateTime("updated").Time(),
+						LastActivity: conv.GetString("last_activity"),
+						UserRole:     authMembershipRecords[0].GetString("role"),
 						TargetUser: &map[string]interface{}{
 							"id":       targetUser.Id,
 							"nickname": targetUser.GetString("nickname"),
@@ -320,26 +331,8 @@ func CreateConversation(e *core.RequestEvent, natsManager *nats.Manager) error {
 		return createNewPrivateMessageConversation(e, natsManager, authUser, targetUser)
 	}
 
-	// For group conversations
-	if len(req.UserIDs) < 1 {
-		return e.BadRequestError("Group conversations must have at least one other member", nil)
-	}
-
-	maxMembers := req.MaxMembers
-	if maxMembers == 0 {
-		maxMembers = 50 // Default max for groups
-	}
-
-	if len(req.UserIDs)+1 > maxMembers {
-		return e.BadRequestError("Too many members for group conversation", nil)
-	}
-
-	if req.Name == "" {
-		return e.BadRequestError("Group conversation name is required", nil)
-	}
-
-	// Create new group conversation
-	return createNewGroupConversation(e, natsManager, authUser, req)
+	// Group conversations not supported yet
+	return e.BadRequestError("Group conversations are not supported yet. Only private messages are available.", nil)
 }
 
 // Helper function to create new private message conversation
@@ -351,9 +344,8 @@ func createNewPrivateMessageConversation(e *core.RequestEvent, natsManager *nats
 	}
 
 	conversation := core.NewRecord(conversationCollection)
-	conversation.Set("type", "private_message")
-	conversation.Set("max_members", 2)
-	conversation.Set("member_count", 2)
+	conversation.Set("name", "") // Will be set to target user's nickname
+	conversation.Set("avatar", "") // Will be set to target user's avatar
 	conversation.Set("created_by", authUser.Id)
 	conversation.Set("active", true)
 
@@ -367,21 +359,21 @@ func createNewPrivateMessageConversation(e *core.RequestEvent, natsManager *nats
 		return e.InternalServerError("Failed to find conversation members collection", err)
 	}
 
-	// Add authenticated user (as owner)
+	// Add authenticated user (as creator)
 	authMember := core.NewRecord(memberCollection)
 	authMember.Set("conversation", conversation.Id)
 	authMember.Set("user", authUser.Id)
-	authMember.Set("role", "owner")
+	authMember.Set("role", "creator")
 	authMember.Set("muted", false)
 	if err := e.App.Save(authMember); err != nil {
 		return e.InternalServerError("Failed to add authenticated user to conversation", err)
 	}
 
-	// Add target user (as member)
+	// Add target user (as participant)
 	targetMember := core.NewRecord(memberCollection)
 	targetMember.Set("conversation", conversation.Id)
 	targetMember.Set("user", targetUser.Id)
-	targetMember.Set("role", "member")
+	targetMember.Set("role", "participant")
 	targetMember.Set("muted", false)
 	if err := e.App.Save(targetMember); err != nil {
 		return e.InternalServerError("Failed to add target user to conversation", err)
@@ -403,18 +395,23 @@ func createNewPrivateMessageConversation(e *core.RequestEvent, natsManager *nats
 		e.App.Save(systemMsg)
 	}
 
+	// Update conversation with target user info
+	conversation.Set("name", targetUser.GetString("nickname"))
+	conversation.Set("avatar", targetUser.GetString("avatar"))
+	if err := e.App.Save(conversation); err != nil {
+		return e.InternalServerError("Failed to update conversation", err)
+	}
+
 	// Return the created conversation
 	convResponse := ConversationResponse{
-		ID:          conversation.Id,
-		Name:        targetUser.GetString("nickname"),
-		Type:        "private_message",
-		Description: "",
-		MaxMembers:  2,
-		MemberCount: 2,
-		Active:      true,
-		Created:     conversation.GetDateTime("created").Time(),
-		Updated:     conversation.GetDateTime("updated").Time(),
-		UserRole:    "owner",
+		ID:           conversation.Id,
+		Name:         targetUser.GetString("nickname"),
+		Avatar:       targetUser.GetString("avatar"),
+		Active:       true,
+		Created:      conversation.GetDateTime("created").Time(),
+		Updated:      conversation.GetDateTime("updated").Time(),
+		LastActivity: conversation.GetString("last_activity"),
+		UserRole:     "creator",
 		TargetUser: &map[string]interface{}{
 			"id":       targetUser.Id,
 			"nickname": targetUser.GetString("nickname"),
@@ -425,92 +422,6 @@ func createNewPrivateMessageConversation(e *core.RequestEvent, natsManager *nats
 	return e.JSON(http.StatusCreated, convResponse)
 }
 
-// Helper function to create new group conversation
-func createNewGroupConversation(e *core.RequestEvent, natsManager *nats.Manager, authUser *core.Record, req CreateConversationRequest) error {
-	// Create conversation record
-	conversationCollection, err := e.App.FindCollectionByNameOrId("private_conversations")
-	if err != nil {
-		return e.InternalServerError("Failed to find conversations collection", err)
-	}
-
-	conversation := core.NewRecord(conversationCollection)
-	conversation.Set("name", req.Name)
-	conversation.Set("type", "group")
-	conversation.Set("description", req.Description)
-	conversation.Set("max_members", req.MaxMembers)
-	conversation.Set("member_count", len(req.UserIDs)+1) // +1 for creator
-	conversation.Set("created_by", authUser.Id)
-	conversation.Set("active", true)
-
-	if err := e.App.Save(conversation); err != nil {
-		return e.InternalServerError("Failed to create conversation", err)
-	}
-
-	// Add conversation members
-	memberCollection, err := e.App.FindCollectionByNameOrId("private_conversation_members")
-	if err != nil {
-		return e.InternalServerError("Failed to find conversation members collection", err)
-	}
-
-	// Add authenticated user (as owner)
-	authMember := core.NewRecord(memberCollection)
-	authMember.Set("conversation", conversation.Id)
-	authMember.Set("user", authUser.Id)
-	authMember.Set("role", "owner")
-	authMember.Set("muted", false)
-	if err := e.App.Save(authMember); err != nil {
-		return e.InternalServerError("Failed to add authenticated user to conversation", err)
-	}
-
-	// Add other users
-	for _, userID := range req.UserIDs {
-		user, err := e.App.FindRecordById("chat_users", userID)
-		if err != nil {
-			continue // Skip invalid users, but don't fail the whole operation
-		}
-
-		member := core.NewRecord(memberCollection)
-		member.Set("conversation", conversation.Id)
-		member.Set("user", user.Id)
-		member.Set("role", "member")
-		member.Set("muted", false)
-		if err := e.App.Save(member); err != nil {
-			log.Printf("Failed to add user %s to conversation: %v", user.Id, err)
-		}
-	}
-
-	// Send system message
-	messageID := uuid.New().String()
-	messageCollection, err := e.App.FindCollectionByNameOrId("private_messages")
-	if err == nil {
-		systemMsg := core.NewRecord(messageCollection)
-		systemMsg.Set("conversation_id", conversation.Id)
-		systemMsg.Set("message_id", messageID)
-		systemMsg.Set("sender", authUser.Id)
-		systemMsg.Set("content", fmt.Sprintf("Group conversation '%s' started", req.Name))
-		systemMsg.Set("message_type", "system")
-		systemMsg.Set("timestamp", time.Now().UTC())
-		systemMsg.Set("edited", false)
-		systemMsg.Set("deleted", false)
-		e.App.Save(systemMsg)
-	}
-
-	// Return the created conversation
-	convResponse := ConversationResponse{
-		ID:          conversation.Id,
-		Name:        req.Name,
-		Type:        "group",
-		Description: req.Description,
-		MaxMembers:  req.MaxMembers,
-		MemberCount: len(req.UserIDs) + 1,
-		Active:      true,
-		Created:     conversation.GetDateTime("created").Time(),
-		Updated:     conversation.GetDateTime("updated").Time(),
-		UserRole:    "owner",
-	}
-
-	return e.JSON(http.StatusCreated, convResponse)
-}
 
 // GetConversationDetails returns details of a specific conversation
 func GetConversationDetails(e *core.RequestEvent) error {
@@ -530,14 +441,21 @@ func GetConversationDetails(e *core.RequestEvent) error {
 	}
 
 	// Check if user is a member of this conversation
-	membership, err := e.App.FindFirstRecordByData(
+	membershipRecords, err := e.App.FindRecordsByFilter(
 		"private_conversation_members",
-		"conversation && user",
-		conversationID+"&&"+authUser.Id,
+		"conversation = {:conversation} && user = {:user}",
+		"",
+		1,
+		0,
+		map[string]interface{}{
+			"conversation": conversationID,
+			"user":         authUser.Id,
+		},
 	)
-	if err != nil {
+	if err != nil || len(membershipRecords) == 0 {
 		return e.ForbiddenError("You are not a member of this conversation", nil)
 	}
+	membership := membershipRecords[0]
 
 	// Get conversation details
 	conversation, err := e.App.FindRecordById("private_conversations", conversationID)
@@ -549,7 +467,7 @@ func GetConversationDetails(e *core.RequestEvent) error {
 	members, err := e.App.FindRecordsByFilter(
 		"private_conversation_members",
 		"conversation = {:conversation}",
-		"-created",
+		"-joined_at",
 		0, 0,
 		map[string]interface{}{"conversation": conversationID},
 	)
@@ -577,17 +495,14 @@ func GetConversationDetails(e *core.RequestEvent) error {
 	}
 
 	convResponse := ConversationResponse{
-		ID:          conversation.Id,
-		Name:        conversation.GetString("name"),
-		Type:        conversation.GetString("type"),
-		Description: conversation.GetString("description"),
-		Avatar:      conversation.GetString("avatar"),
-		MaxMembers:  conversation.GetInt("max_members"),
-		MemberCount: conversation.GetInt("member_count"),
-		Active:      conversation.GetBool("active"),
-		Created:     conversation.GetDateTime("created").Time(),
-		Updated:     conversation.GetDateTime("updated").Time(),
-		Members:     memberDetails,
+		ID:           conversation.Id,
+		Name:         conversation.GetString("name"),
+		Avatar:       conversation.GetString("avatar"),
+		Active:       conversation.GetBool("active"),
+		Created:      conversation.GetDateTime("created").Time(),
+		Updated:      conversation.GetDateTime("updated").Time(),
+		LastActivity: conversation.GetString("last_activity"),
+		Members:      memberDetails,
 		UserRole:    membership.GetString("role"),
 		Muted:       membership.GetBool("muted"),
 	}
@@ -628,14 +543,21 @@ func UpdateConversation(e *core.RequestEvent) error {
 	}
 
 	// Check if user is admin/owner of this conversation
-	authMembership, err := e.App.FindFirstRecordByData(
+	authMembershipRecords, err := e.App.FindRecordsByFilter(
 		"private_conversation_members",
-		"conversation && user",
-		conversationID+"&&"+authUser.Id,
+		"conversation = {:conversation} && user = {:user}",
+		"",
+		1,
+		0,
+		map[string]interface{}{
+			"conversation": conversationID,
+			"user":         authUser.Id,
+		},
 	)
-	if err != nil {
+	if err != nil || len(authMembershipRecords) == 0 {
 		return e.ForbiddenError("You are not a member of this conversation", nil)
 	}
+	authMembership := authMembershipRecords[0]
 
 	if authMembership.GetString("role") != "owner" && authMembership.GetString("role") != "admin" {
 		return e.ForbiddenError("Only owners and admins can update conversations", nil)
@@ -695,14 +617,21 @@ func LeaveConversation(e *core.RequestEvent) error {
 	}
 
 	// Find user's membership
-	membership, err := e.App.FindFirstRecordByData(
+	membershipRecords, err := e.App.FindRecordsByFilter(
 		"private_conversation_members",
-		"conversation && user",
-		conversationID+"&&"+authUser.Id,
+		"conversation = {:conversation} && user = {:user}",
+		"",
+		1,
+		0,
+		map[string]interface{}{
+			"conversation": conversationID,
+			"user":         authUser.Id,
+		},
 	)
-	if err != nil {
+	if err != nil || len(membershipRecords) == 0 {
 		return e.NotFoundError("You are not a member of this conversation", nil)
 	}
+	membership := membershipRecords[0]
 
 	// Get conversation details
 	conversation, err := e.App.FindRecordById("private_conversations", conversationID)

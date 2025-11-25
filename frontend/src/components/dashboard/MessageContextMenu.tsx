@@ -2,7 +2,7 @@ import React from "react";
 import type { Message } from "@/components/dashboard/types";
 import { Edit, Trash2, Bookmark } from "lucide-react";
 import type { RefObject } from "react";
-import { useNatsClient } from '@/hooks/useNatsClient';
+import { useSavedMessages } from '@/hooks/useSavedMessages';
 import { logger } from '@/lib/logger';
 
 interface MessageContextMenuProps {
@@ -26,7 +26,7 @@ export default function MessageContextMenu({
 
     const canModify = contextMenu.message.nickname === nickname;
     const [isSaving, setIsSaving] = React.useState(false);
-    const { saveMessageToChannel } = useNatsClient();
+    const { saveMessageToChannel } = useSavedMessages();
 
     const handleSaveToSavedMessages = async () => {
         try {

@@ -3,21 +3,33 @@ package routes
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"time"
 
+	"strings"
+
 	"github.com/google/uuid"
 	"github.com/morxi/NiteChat/internal/auth"
+	"github.com/morxi/NiteChat/internal/nats"
+	"github.com/morxi/NiteChat/internal/websocket"
 	"github.com/pocketbase/pocketbase/core"
 )
 
+// Helper function to check if a string contains a substring (case-insensitive)
+func containsString(s, substr string) bool {
+	return strings.Contains(strings.ToLower(s), strings.ToLower(substr))
+}
+
 // RegisterConversationMessageRoutes registers message-related routes for conversations
-func RegisterConversationMessageRoutes(se *core.ServeEvent) {
+func RegisterConversationMessageRoutes(se *core.ServeEvent, wsManager *websocket.Manager, natsManager *nats.Manager) {
 	// Get conversation messages
 	se.Router.GET("/api/conversations/{id}/messages", GetConversationMessages)
 
 	// Send message
-	se.Router.POST("/api/conversations/{id}/messages", SendConversationMessage)
+	se.Router.POST("/api/conversations/{id}/messages", func(e *core.RequestEvent) error {
+		return SendConversationMessage(e, wsManager, natsManager)
+	})
 
 	// Edit message
 	se.Router.PATCH("/api/conversations/{conversationId}/messages/{messageId}", EditConversationMessage)
@@ -225,7 +237,7 @@ func GetConversationMessages(e *core.RequestEvent) error {
 // @Failure 404 {object} dto.ErrorResponse
 // @Security ApiKeyAuth
 // @Router /api/conversations/{id}/messages [post]
-func SendConversationMessage(e *core.RequestEvent) error {
+func SendConversationMessage(e *core.RequestEvent, wsManager *websocket.Manager, natsManager *nats.Manager) error {
 	if err := auth.VerifySignature(e.App)(e); err != nil {
 		return err
 	}
@@ -241,14 +253,124 @@ func SendConversationMessage(e *core.RequestEvent) error {
 		return e.UnauthorizedError("Authentication required", err)
 	}
 
+	var convRecord *core.Record
+	var membership *core.Record
+
 	// Check if user is a member of this conversation
-	membership, err := e.App.FindFirstRecordByData(
+	membership, err = e.App.FindFirstRecordByData(
 		"private_conversation_members",
 		"conversation && user",
 		conversationID+"&&"+authUser.Id,
 	)
+
+	// If user is not a member, try to automatically add them
 	if err != nil {
-		return e.ForbiddenError("You are not a member of this conversation", nil)
+		// First check if conversation exists and is private_message type
+		convRecord, err := e.App.FindRecordById("private_conversations", conversationID)
+		if err != nil {
+			return e.NotFoundError("Conversation not found", err)
+		}
+
+		// Only auto-add members for private_message type conversations
+		if convRecord.GetString("type") != "private_message" {
+			return e.ForbiddenError("You are not a member of this conversation", nil)
+		}
+
+		// Check if the other participant allows private messages
+		// Get existing members to find the other participant
+		existingMembers, err := e.App.FindRecordsByFilter(
+			"private_conversation_members",
+			"conversation = {:conversationId}",
+			"", 20, 0,
+			map[string]interface{}{"conversationId": conversationID},
+		)
+		if err != nil || len(existingMembers) == 0 {
+			return e.ForbiddenError("Cannot verify conversation participants", nil)
+		}
+
+		// Find the other participant (not the current user)
+		var otherParticipant *core.Record
+		for _, member := range existingMembers {
+			if member.GetString("user") != authUser.Id {
+				otherParticipant = member
+				break
+			}
+		}
+		if otherParticipant == nil {
+			return e.ForbiddenError("Cannot find conversation participant", nil)
+		}
+
+		// Get the other participant's user record to check privacy settings
+		otherUser, err := e.App.FindRecordById("chat_users", otherParticipant.GetString("user"))
+		if err != nil {
+			return e.ForbiddenError("Cannot find conversation participant", nil)
+		}
+
+		// Check privacy settings
+		privateMessagePolicy := otherUser.GetString("private_message_policy")
+		if privateMessagePolicy == "disabled" {
+			return e.ForbiddenError("User does not allow private messages", nil)
+		}
+		if privateMessagePolicy == "contacts_only" {
+			// For now, allow since we don't have contact system implemented yet
+			// TODO: Check if users are contacts when contact system is implemented
+		}
+
+		// Try to create membership record with retry logic for concurrent requests
+		membersCollection, err := e.App.FindCollectionByNameOrId("private_conversation_members")
+		if err != nil {
+			return e.InternalServerError("Failed to find members collection", err)
+		}
+
+		// First, try to find the record again in case it was created by a concurrent request
+		membership, err = e.App.FindFirstRecordByData(
+			"private_conversation_members",
+			"conversation && user",
+			conversationID+"&&"+authUser.Id,
+		)
+		if err == nil {
+			// Record was created by another request, just use it
+			log.Printf("Found existing membership for user %s in conversation %s", authUser.GetString("nickname"), conversationID)
+		} else {
+			// Create new membership record for the user
+			newMembership := core.NewRecord(membersCollection)
+			newMembership.Set("conversation", conversationID)
+			newMembership.Set("user", authUser.Id)
+			newMembership.Set("role", "member")
+			newMembership.Set("muted", false)
+			newMembership.Set("joined_at", time.Now())
+
+			if err := e.App.Save(newMembership); err != nil {
+				// Check if this is a unique constraint violation
+				if err.Error() == "约束失败" ||
+				   (err.Error() != "" &&
+				    (containsString(err.Error(), "unique") ||
+				     containsString(err.Error(), "约束") ||
+				     containsString(err.Error(), "duplicate"))) {
+					// Concurrent creation attempt, try to find the record again
+					membership, err = e.App.FindFirstRecordByData(
+						"private_conversation_members",
+						"conversation && user",
+						conversationID+"&&"+authUser.Id,
+					)
+					if err != nil {
+						return e.InternalServerError("Failed to add user to conversation", err)
+					}
+					log.Printf("Found membership after concurrent creation for user %s in conversation %s", authUser.GetString("nickname"), conversationID)
+				} else {
+					return e.InternalServerError("Failed to add user to conversation", err)
+				}
+			} else {
+				membership = newMembership
+				// Update conversation member count
+				currentCount := convRecord.GetInt("member_count")
+				convRecord.Set("member_count", currentCount+1)
+				if err := e.App.Save(convRecord); err != nil {
+					log.Printf("Warning: Failed to update conversation member count: %v", err)
+				}
+				log.Printf("Auto-added user %s to conversation %s", authUser.GetString("nickname"), conversationID)
+			}
+		}
 	}
 
 	// Check if user is not muted
@@ -281,10 +403,12 @@ func SendConversationMessage(e *core.RequestEvent) error {
 		return e.BadRequestError("Invalid message type", nil)
 	}
 
-	// Check if conversation is active
-	convRecord, err := e.App.FindRecordById("private_conversations", conversationID)
-	if err != nil {
-		return e.NotFoundError("Conversation not found", err)
+	// Check if conversation is active (use convRecord if already fetched)
+	if convRecord == nil {
+		convRecord, err = e.App.FindRecordById("private_conversations", conversationID)
+		if err != nil {
+			return e.NotFoundError("Conversation not found", err)
+		}
 	}
 
 	if !convRecord.GetBool("active") {
@@ -336,6 +460,77 @@ func SendConversationMessage(e *core.RequestEvent) error {
 
 	if err := e.App.Save(messageRecord); err != nil {
 		return e.InternalServerError("Failed to send message", err)
+	}
+
+	// Send real-time notification via WebSocket Manager to conversation participants
+	if wsManager != nil {
+		// Get all conversation members
+		allMembers, err := e.App.FindRecordsByFilter(
+			"private_conversation_members",
+			"conversation = {:conversationId}",
+			"", 50, 0,
+			map[string]interface{}{"conversationId": conversationID},
+		)
+		if err == nil {
+			// Create message payload for NATS
+			messagePayload := map[string]interface{}{
+				"type":             "conversation_message",
+				"conversation_id": conversationID,
+				"message_id":       messageID,
+				"sender_id":        authUser.Id,
+				"sender_nickname":  authUser.GetString("nickname"),
+				"content":          req.Content,
+				"message_type":     req.MessageType,
+				"timestamp":        time.Now().UTC(),
+				"reply_to":         req.ReplyTo,
+				"attachments":      req.Attachments,
+			}
+
+			// Add signature if available
+			if pubkey, signature := auth.GetRequestSignature(e); pubkey != "" && signature != "" {
+				messagePayload["sender_pubkey"] = pubkey
+				messagePayload["signature"] = signature
+			}
+
+			// Send to each member's user topic
+			for _, member := range allMembers {
+				if member.GetString("user") != authUser.Id { // Don't send to sender
+					userTopic, err := wsManager.GetUserTopicPrefix(member.GetString("user"))
+					if err != nil {
+						log.Printf("Failed to get user topic for %s: %v", member.GetString("user"), err)
+						continue
+					}
+
+					// Publish to user's private topic
+					topic := fmt.Sprintf("%s.conversation.%s", userTopic, conversationID)
+
+					// Create NATS message
+					natsMsg := nats.Message{
+						ID:        messageID,
+						Channel:   topic,
+						Nickname:  authUser.GetString("nickname"),
+						Content:   req.Content,
+						Timestamp: time.Now(),
+						Type:      "conversation_message",
+					}
+
+					// Add signature if available
+					if pubkey, signature := auth.GetRequestSignature(e); pubkey != "" && signature != "" {
+						natsMsg.Pubkey = pubkey
+						natsMsg.Signature = signature
+					}
+
+					// Publish to NATS
+					if err := natsManager.PublishMessage(natsMsg); err != nil {
+						log.Printf("Failed to publish conversation message to NATS topic %s: %v", topic, err)
+					} else {
+						log.Printf("Published conversation message to topic: %s", topic)
+					}
+				}
+			}
+		} else {
+			log.Printf("Failed to get conversation members for NATS push: %v", err)
+		}
 	}
 
 	// Update conversation's updated timestamp

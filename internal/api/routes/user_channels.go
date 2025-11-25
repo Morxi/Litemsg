@@ -195,14 +195,14 @@ type ChannelInfo struct {
 	TargetUser           *map[string]interface{} `json:"target_user,omitempty"` // For DM channels
 }
 
-// GetUserChannels returns the complete list of channels and conversations accessible to a user
-// @Summary Get user channels and conversations
-// @Description Get the complete list of public channels and private conversations accessible to a user
+// GetUserChannels returns all channels for a user (excludes conversations)
+// @Summary Get user channels
+// @Description Get all channels that the user has access to (excludes conversations - use /api/conversations for those)
 // @Tags user channels
 // @Accept json
 // @Produce json
 // @Param pubkey path string true "User public key"
-// @Success 200 {object} object "Complete channel and conversation information for the user"
+// @Success 200 {object} object "Channel information for the user"
 // @Failure 400 {object} dto.ErrorResponse
 // @Failure 401 {object} dto.ErrorResponse
 // @Failure 500 {object} dto.ErrorResponse
@@ -270,85 +270,8 @@ func GetUserChannels(e *core.RequestEvent) error {
 		}
 	}
 
-	// Get user's private conversations (DMs and groups)
-	conversationMemberships, err := e.App.FindRecordsByFilter(
-		"private_conversation_members",
-		"user = {:user}",
-		"-updated",
-		0, 0,
-		map[string]interface{}{"user": user.Id},
-	)
-	if err == nil {
-		for _, membership := range conversationMemberships {
-			conversationID := membership.GetString("conversation")
-			conversation, err := e.App.FindRecordById("private_conversations", conversationID)
-			if err != nil || !conversation.GetBool("active") {
-				continue // Skip if conversation not found or inactive
-			}
-
-			sortOrder := int64(membership.GetInt("sort_order"))
-			if sortOrder == 0 {
-				// Use created timestamp as default sort for unsorted conversations
-				sortOrder = membership.GetDateTime("joined_at").Unix()
-			}
-
-			channelInfo := ChannelInfo{
-				ID:                   conversation.Id,
-				Name:                 conversation.GetString("name"),
-				Description:          conversation.GetString("description"),
-				Type:                 "conversation", // Mark as conversation type
-				IsPrivate:            true, // All conversations are private
-				PersistMessages:      true, // Conversations always persist messages
-				MessageCount:         0,    // TODO: Get actual message count
-				AllowGuestMessages:   false,
-				AllowGuestUploads:    false,
-				MaxMembers:           conversation.GetInt("max_members"),
-				SortOrder:            sortOrder,
-				Role:                 membership.GetString("role"),
-				MemberID:             membership.Id,
-				Created:              conversation.GetDateTime("created").String(),
-				Updated:              conversation.GetDateTime("updated").String(),
-			}
-
-			// For private_message conversations, show the other user's info
-			if conversation.GetString("type") == "private_message" {
-				// Get the other user in the private message
-				conversationMemberships, _ := e.App.FindRecordsByFilter(
-					"private_conversation_members",
-					"conversation = {:conversation} && user != {:user}",
-					"",
-					1, 0,
-					map[string]interface{}{
-						"conversation": conversation.Id,
-						"user":         user.Id,
-					},
-				)
-
-				if len(conversationMemberships) > 0 {
-					otherUserID := conversationMemberships[0].GetString("user")
-					otherUser, _ := e.App.FindRecordById("chat_users", otherUserID)
-					if otherUser != nil {
-						channelInfo.Name = otherUser.GetString("nickname") // Display as other user's nickname
-						channelInfo.TargetUser = &map[string]interface{}{
-							"id":       otherUser.Id,
-							"nickname": otherUser.GetString("nickname"),
-							"avatar":   otherUser.GetString("avatar"),
-						}
-					}
-				}
-			}
-
-			allChannels = append(allChannels, channelInfo)
-		}
-	}
-
-	// Sort all channels by sort_order
-	sort.Slice(allChannels, func(i, j int) bool {
-		return allChannels[i].SortOrder < allChannels[j].SortOrder
-	})
-
 	
-	// Re-sort after adding public channels
+	// Sort channels by sort_order
 	sort.Slice(allChannels, func(i, j int) bool {
 		return allChannels[i].SortOrder < allChannels[j].SortOrder
 	})
@@ -546,9 +469,9 @@ func UpdateChannelSortOrder(e *core.RequestEvent) error {
 	})
 }
 
-// LeaveChannel allows a user to leave a channel
+// LeaveChannel allows a user to leave a channel (for conversations, use /api/conversations/{id}/leave)
 // @Summary Leave channel
-// @Description Remove a user from a channel. Works for all channel types including public channels, private channels, and conversations.
+// @Description Remove a user from a channel (for conversations, use /api/conversations/{id}/leave)
 // @Tags user channels
 // @Accept json
 // @Produce json
@@ -583,75 +506,16 @@ func LeaveChannel(e *core.RequestEvent) error {
 		return e.NotFoundError("User not found", err)
 	}
 
-	// Try to find as a channel first
+	// Find the channel
 	channel, err := e.App.FindRecordById("channels", channelId)
 	if err != nil {
-		// Try to find as a conversation
-		conversation, err := e.App.FindRecordById("private_conversations", channelId)
-		if err != nil {
-			return e.NotFoundError("Channel/Conversation not found", err)
-		}
-
-		// Handle leaving a conversation
-		return leaveConversation(e, user, conversation)
+		return e.NotFoundError("Channel not found", err)
 	}
 
 	// Handle leaving a channel
 	return leavePublicChannel(e, user, channel)
 }
 
-func leaveConversation(e *core.RequestEvent, user *core.Record, conversation *core.Record) error {
-	// Find the user's membership in the conversation
-	memberships, err := e.App.FindRecordsByFilter(
-		"private_conversation_members",
-		"conversation = {:conversation} && user = {:user}",
-		"",
-		1, 0,
-		map[string]interface{}{
-			"conversation": conversation.Id,
-			"user":         user.Id,
-		},
-	)
-	if err != nil {
-		return e.InternalServerError("Failed to check conversation membership", err)
-	}
-
-	// If user is not a member, consider it already left - this is an idempotent operation
-	if len(memberships) == 0 {
-		log.Printf("[API] User %s attempted to leave conversation %s but was not a member (treating as success)",
-			user.GetString("nickname"), conversation.GetString("name"))
-
-		return e.JSON(http.StatusOK, map[string]interface{}{
-			"message":        "Successfully left conversation (already not a member)",
-			"conversation_id": conversation.Id,
-			"user_pubkey":     user.GetString("pubkey"),
-			"status":          "already_left",
-		})
-	}
-
-	// Remove the user from the conversation
-	membership := memberships[0]
-	if err := e.App.Delete(membership); err != nil {
-		return e.InternalServerError("Failed to remove user from conversation", err)
-	}
-
-	// Update member count
-	currentCount := conversation.GetInt("member_count")
-	if currentCount > 0 {
-		conversation.Set("member_count", currentCount-1)
-		e.App.Save(conversation)
-	}
-
-	// Log the action
-	log.Printf("[API] User %s left conversation %s", user.GetString("nickname"), conversation.GetString("name"))
-
-	return e.JSON(http.StatusOK, map[string]interface{}{
-		"message":        "Successfully left conversation",
-		"conversation_id": conversation.Id,
-		"user_pubkey":     user.GetString("pubkey"),
-		"status":          "left",
-	})
-}
 
 func leavePublicChannel(e *core.RequestEvent, user *core.Record, channel *core.Record) error {
 	// Find the user's membership in the channel

@@ -7,11 +7,28 @@ import (
 	"github.com/morxi/NiteChat/internal/federation"
 	"github.com/morxi/NiteChat/internal/nats"
 	"github.com/morxi/NiteChat/internal/notifications"
+	"github.com/morxi/NiteChat/internal/websocket"
 	"github.com/pocketbase/pocketbase/core"
 )
 
 // RegisterRoutes registers all API routes
 func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator routes.OrchestratorInterface, notifManager *notifications.Manager, federationManager *federation.FederationManager) {
+	// Initialize WebSocket manager with user topic management (TTL: 1 hour)
+	wsManager, err := websocket.NewManagerWithTopicManager("nats://localhost:4222", 3600)
+	if err != nil {
+		se.App.Logger().Error("Failed to create WebSocket manager with topic management", "error", err)
+		return
+	}
+	wsManager.Start()
+
+	// Register WebSocket proxy routes
+	routes.RegisterWebSocketProxyRoutes(se, wsManager)
+
+	// TODO: Re-enable Code WebSocket when coder/websocket integration is complete
+	// codeManager := websocket.NewCodeManager("nats://localhost:4222")
+	// codeManager.Start()
+	// routes.RegisterCodeWebSocketRoutes(se, codeManager)
+
 	// Register Swagger UI route
 	routes.RegisterSwaggerRoute(se)
 
@@ -33,11 +50,14 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 	// Register message routes
 	routes.RegisterMessageRoutes(se, natsManager)
 
-	// Register conversation message routes
-	routes.RegisterConversationMessageRoutes(se)
+	// Register channel message routes (includes history and search)
+	routes.RegisterChannelMessageRoutes(se)
 
 	// Register conversation management routes
 	routes.RegisterConversationRoutes(se, natsManager)
+
+	// Register unified channel info routes
+	routes.RegisterChannelInfoRoutes(se)
 
 	// Register bot management routes
 	routes.RegisterBotRoutes(se, natsManager)
@@ -59,6 +79,20 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 
 	// Register Saved Messages routes
 	routes.RegisterSavedMessagesRoutes(se)
+
+	// Register NATS KV routes
+	routes.RegisterNATSKVRoutes(se, natsManager)
+
+	// Register System Notifications routes
+	routes.RegisterSystemNotificationRoutes(se)
+
+	// Register User Topic routes
+	if wsManager != nil {
+		routes.RegisterUserTopicRoutes(se, wsManager)
+	}
+
+	// Register Conversation Message routes with WebSocket Manager and NATS Manager
+	routes.RegisterConversationMessageRoutes(se, wsManager, natsManager)
 
 	// Register file upload hook
 	registerFileUploadHook(se, natsManager)

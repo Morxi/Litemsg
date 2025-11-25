@@ -34,17 +34,27 @@ type SessionManager struct {
 	sessionCleanupDone chan struct{}
 	maxSessionsPerUser int
 	mutex              sync.RWMutex
+	kvManager          *nats.KVManager
+	tempChannelManager *nats.TempChannelManager
 }
 
 // NewSessionManager creates a new session manager
 func NewSessionManager(app core.App, natsManager *nats.Manager) *SessionManager {
-	return &SessionManager{
+	sm := &SessionManager{
 		app:                app,
 		natsManager:        natsManager,
 		sessions:           make(map[string]*UserSession),
 		sessionCleanupDone: make(chan struct{}),
 		maxSessionsPerUser: 5, // Maximum 5 concurrent sessions per user
 	}
+
+	// Initialize KV and temp channel managers if NATS is available
+	if natsManager != nil && natsManager.IsConnected() {
+		sm.kvManager = natsManager.GetKVManager()
+		sm.tempChannelManager = natsManager.GetTempChannelManager()
+	}
+
+	return sm
 }
 
 // Start initializes the session manager and starts cleanup routine
@@ -112,8 +122,32 @@ func (sm *SessionManager) CreateSession(userID, pubkey, userAgent, ipAddress str
 		IPAddress:   ipAddress,
 	}
 
-	// Save to database
+	// Store in KV store for faster access
+	if sm.kvManager != nil {
+		sessionData := nats.SessionData{
+			SessionID:   session.ID,
+			UserID:      session.UserID,
+			Pubkey:      session.Pubkey,
+			NATSChannel: session.NATSChannel,
+			IsActive:    session.IsActive,
+			CreatedAt:   session.CreatedAt,
+			ExpiresAt:   session.ExpiresAt,
+			LastActive:  session.LastActive,
+			UserAgent:   session.UserAgent,
+			IPAddress:   session.IPAddress,
+		}
+
+		if err := sm.kvManager.StoreSession(sessionData); err != nil {
+			log.Printf("[SessionManager] Warning: Failed to store session in KV: %v", err)
+		}
+	}
+
+	// Also save to database as fallback
 	if err := sm.saveSessionToDB(session); err != nil {
+		// Try to cleanup KV store if DB save failed
+		if sm.kvManager != nil {
+			sm.kvManager.DeleteSession(sessionID, userID)
+		}
 		return nil, fmt.Errorf("failed to save session to database: %w", err)
 	}
 
@@ -144,6 +178,30 @@ func (sm *SessionManager) GetSession(sessionID string) (*UserSession, error) {
 		delete(sm.sessions, sessionID)
 	}
 
+	// Try KV store next
+	if sm.kvManager != nil {
+		sessionData, err := sm.kvManager.GetSession(sessionID)
+		if err == nil && sessionData.IsActive && time.Now().Before(sessionData.ExpiresAt) {
+			// Convert KV data to UserSession
+			session := &UserSession{
+				ID:          sessionData.SessionID,
+				UserID:      sessionData.UserID,
+				Pubkey:      sessionData.Pubkey,
+				NATSChannel: sessionData.NATSChannel,
+				IsActive:    sessionData.IsActive,
+				CreatedAt:   sessionData.CreatedAt,
+				ExpiresAt:   sessionData.ExpiresAt,
+				LastActive:  sessionData.LastActive,
+				UserAgent:   sessionData.UserAgent,
+				IPAddress:   sessionData.IPAddress,
+			}
+
+			// Cache in memory
+			sm.sessions[sessionID] = session
+			return session, nil
+		}
+	}
+
 	// Fallback to database lookup
 	return sm.loadSessionFromDB(sessionID)
 }
@@ -169,6 +227,36 @@ func (sm *SessionManager) GetActiveSessionForUser(userID string) (*UserSession, 
 		return mostRecentSession, nil
 	}
 
+	// Try KV store next
+	if sm.kvManager != nil {
+		sessions, err := sm.kvManager.GetSessionsByUser(userID)
+		if err == nil {
+			for _, sessionData := range sessions {
+				if sessionData.LastActive.After(mostRecentTime) {
+					mostRecentTime = sessionData.LastActive
+					mostRecentSession = &UserSession{
+						ID:          sessionData.SessionID,
+						UserID:      sessionData.UserID,
+						Pubkey:      sessionData.Pubkey,
+						NATSChannel: sessionData.NATSChannel,
+						IsActive:    sessionData.IsActive,
+						CreatedAt:   sessionData.CreatedAt,
+						ExpiresAt:   sessionData.ExpiresAt,
+						LastActive:  sessionData.LastActive,
+						UserAgent:   sessionData.UserAgent,
+						IPAddress:   sessionData.IPAddress,
+					}
+				}
+			}
+
+			if mostRecentSession != nil {
+				// Cache in memory
+				sm.sessions[mostRecentSession.ID] = mostRecentSession
+				return mostRecentSession, nil
+			}
+		}
+	}
+
 	// Fallback to database lookup
 	return sm.loadActiveSessionFromDB(userID)
 }
@@ -180,17 +268,58 @@ func (sm *SessionManager) RefreshSession(sessionID string) error {
 
 	session, exists := sm.sessions[sessionID]
 	if !exists {
-		// Try to load from database
-		loadedSession, err := sm.loadSessionFromDB(sessionID)
-		if err != nil {
-			return fmt.Errorf("session not found: %w", err)
+		// Try to load from KV store first
+		if sm.kvManager != nil {
+			sessionData, err := sm.kvManager.GetSession(sessionID)
+			if err == nil {
+				session = &UserSession{
+					ID:          sessionData.SessionID,
+					UserID:      sessionData.UserID,
+					Pubkey:      sessionData.Pubkey,
+					NATSChannel: sessionData.NATSChannel,
+					IsActive:    sessionData.IsActive,
+					CreatedAt:   sessionData.CreatedAt,
+					ExpiresAt:   sessionData.ExpiresAt,
+					LastActive:  sessionData.LastActive,
+					UserAgent:   sessionData.UserAgent,
+					IPAddress:   sessionData.IPAddress,
+				}
+			}
 		}
-		session = loadedSession
+
+		// If still not found, try database
+		if session == nil {
+			loadedSession, err := sm.loadSessionFromDB(sessionID)
+			if err != nil {
+				return fmt.Errorf("session not found: %w", err)
+			}
+			session = loadedSession
+		}
 	}
 
 	// Extend expiration by 24 hours from now
 	session.ExpiresAt = time.Now().Add(24 * time.Hour)
 	session.LastActive = time.Now()
+
+	// Update in KV store
+	if sm.kvManager != nil {
+		sessionData := nats.SessionData{
+			SessionID:   session.ID,
+			UserID:      session.UserID,
+			Pubkey:      session.Pubkey,
+			NATSChannel: session.NATSChannel,
+			IsActive:    session.IsActive,
+			CreatedAt:   session.CreatedAt,
+			ExpiresAt:   session.ExpiresAt,
+			LastActive:  session.LastActive,
+			UserAgent:   session.UserAgent,
+			IPAddress:   session.IPAddress,
+		}
+
+		if err := sm.kvManager.UpdateSession(sessionData); err != nil {
+			log.Printf("[SessionManager] Warning: Failed to update session in KV: %v", err)
+		}
+	}
 
 	// Update in database
 	if err := sm.updateSessionInDB(session); err != nil {
@@ -215,7 +344,7 @@ func (sm *SessionManager) DeactivateSession(sessionID string) error {
 // AuthorizeChannelAccess checks if a user has permission to access a NATS channel
 func (sm *SessionManager) AuthorizeChannelAccess(userID, channelName string) bool {
 	// Channel naming pattern: saved.{userID}.{sessionID}
-	if len(channelName) < 10 || !channelName[:6] == "saved." {
+	if len(channelName) < 10 || channelName[:6] != "saved." {
 		return false
 	}
 
@@ -262,7 +391,7 @@ func (sm *SessionManager) GetSessionByNATSChannel(channel string) (*UserSession,
 func (sm *SessionManager) loadActiveSessions() error {
 	records, err := sm.app.FindRecordsByFilter(
 		"user_sessions",
-		"is_active = {:active} AND expires_at > {:now}",
+		"is_active = {:active} && expires_at > {:now}",
 		"",
 		0, 0,
 		map[string]interface{}{
@@ -305,6 +434,7 @@ func (sm *SessionManager) cleanupExpiredSessions() {
 	now := time.Now()
 	var expiredCount int
 
+	// Clean up in-memory cache
 	for sessionID, session := range sm.sessions {
 		if now.After(session.ExpiresAt) {
 			sm.deactivateSessionUnsafe(sessionID)
@@ -312,9 +442,74 @@ func (sm *SessionManager) cleanupExpiredSessions() {
 		}
 	}
 
-	if expiredCount > 0 {
-		log.Printf("[SessionManager] Cleaned up %d expired sessions", expiredCount)
+	// Also clean up KV store if available
+	if sm.kvManager != nil {
+		if err := sm.kvManager.CleanupExpiredSessions(); err != nil {
+			log.Printf("[SessionManager] Warning: Failed to cleanup expired sessions from KV: %v", err)
+		}
 	}
+
+	// Also trigger temp channel cleanup
+	if sm.tempChannelManager != nil {
+		// TempChannelManager has its own cleanup routine, but we can log it
+		log.Printf("[SessionManager] Temp channel cleanup running in background")
+	}
+
+	if expiredCount > 0 {
+		log.Printf("[SessionManager] Cleaned up %d expired sessions from memory", expiredCount)
+	}
+}
+
+// ForceCleanupAll forces cleanup of all expired sessions across all stores
+func (sm *SessionManager) ForceCleanupAll() error {
+	log.Println("[SessionManager] Starting force cleanup of all expired sessions")
+
+	// Clean up memory cache first
+	sm.mutex.Lock()
+	now := time.Now()
+	var memoryExpiredCount int
+
+	for sessionID, session := range sm.sessions {
+		if now.After(session.ExpiresAt) || !session.IsActive {
+			sm.deactivateSessionUnsafe(sessionID)
+			memoryExpiredCount++
+		}
+	}
+	sm.mutex.Unlock()
+
+	// Clean up KV store
+	if sm.kvManager != nil {
+		if err := sm.kvManager.CleanupExpiredSessions(); err != nil {
+			log.Printf("[SessionManager] Error cleaning KV store: %v", err)
+			return err
+		}
+	}
+
+	// Clean up database
+	var dbExpiredCount int
+	records, err := sm.app.FindRecordsByFilter(
+		"user_sessions",
+		"expires_at < {:now} OR is_active = {:inactive}",
+		"",
+		0, 0,
+		map[string]interface{}{
+			"now":      time.Now(),
+			"inactive": false,
+		},
+	)
+	if err == nil {
+		for _, record := range records {
+			record.Set("is_active", false)
+			if err := sm.app.Save(record); err == nil {
+				dbExpiredCount++
+			}
+		}
+	} else {
+		log.Printf("[SessionManager] Error finding expired sessions in DB: %v", err)
+	}
+
+	log.Printf("[SessionManager] Force cleanup completed - Memory: %d, KV: cleaned, DB: %d", memoryExpiredCount, dbExpiredCount)
+	return nil
 }
 
 func (sm *SessionManager) deactivateSessionUnsafe(sessionID string) error {
@@ -323,23 +518,29 @@ func (sm *SessionManager) deactivateSessionUnsafe(sessionID string) error {
 		return fmt.Errorf("session %s not found", sessionID)
 	}
 
+	userID := session.UserID // Store user ID for KV cleanup
+
+	// Remove from KV store first
+	if sm.kvManager != nil {
+		if err := sm.kvManager.DeleteSession(sessionID, userID); err != nil {
+			log.Printf("[SessionManager] Warning: Failed to delete session from KV: %v", err)
+		}
+	}
+
 	// Mark as inactive in database
 	session.IsActive = false
 	if err := sm.updateSessionInDB(session); err != nil {
 		log.Printf("[SessionManager] Warning: Failed to mark session %s as inactive: %v", sessionID, err)
 	}
 
-	// Close NATS stream
-	if sm.natsManager != nil {
-		if err := sm.natsManager.CloseStream(session.NATSChannel); err != nil {
-			log.Printf("[SessionManager] Warning: Failed to close NATS stream %s: %v", session.NATSChannel, err)
-		}
-	}
+	// Close NATS stream - NATS streams are automatically cleaned up when they expire
+	// The stream name follows pattern SESSION_{sessionID} and will be cleaned up by KV manager
+	log.Printf("[SessionManager] NATS stream for session %s will be cleaned up automatically", sessionID)
 
 	// Remove from cache
 	delete(sm.sessions, sessionID)
 
-	log.Printf("[SessionManager] Deactivated session %s for user %s", sessionID, session.UserID)
+	log.Printf("[SessionManager] Deactivated session %s for user %s", sessionID, userID)
 	return nil
 }
 
@@ -411,7 +612,7 @@ func (sm *SessionManager) loadSessionFromDB(sessionID string) (*UserSession, err
 func (sm *SessionManager) loadActiveSessionFromDB(userID string) (*UserSession, error) {
 	records, err := sm.app.FindRecordsByFilter(
 		"user_sessions",
-		"user_id = {:user_id} AND is_active = {:active} AND expires_at > {:now}",
+		"user_id = {:user_id} && is_active = {:active} && expires_at > {:now}",
 		"-last_active",
 		1, 0,
 		map[string]interface{}{

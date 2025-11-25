@@ -513,7 +513,7 @@ func ensureChannelMembership(app core.App, userId, channelId, role string) error
 
 func createSavedMessagesChannel(app core.App, userId, userNickname string) error {
 	// First check by exact name for this user (most reliable)
-	existingChannels, err := app.FindRecordsByFilter("channels", "name = 'Saved Messages' AND created_by = {:userId}", "", 1, 0, map[string]interface{}{"userId": userId})
+	existingChannels, err := app.FindRecordsByFilter("channels", "name = 'Saved Messages' && created_by = {:userId}", "", 1, 0, map[string]interface{}{"userId": userId})
     if err == nil && len(existingChannels) > 0 {
         log.Printf("[Auth] Saved Messages channel already exists for user %s (found by name+user)", userNickname)
         // Ensure membership exists
@@ -524,7 +524,7 @@ func createSavedMessagesChannel(app core.App, userId, userNickname string) error
     }
 
 	// Also check by type 'owner' for this user
-	existingByType, err := app.FindRecordsByFilter("channels", "created_by = {:userId} AND type = 'owner'", "", 1, 0, map[string]interface{}{"userId": userId})
+	existingByType, err := app.FindRecordsByFilter("channels", "created_by = {:userId} && type = 'owner'", "", 1, 0, map[string]interface{}{"userId": userId})
     if err == nil && len(existingByType) > 0 {
         log.Printf("[Auth] Saved Messages channel already exists for user %s (found by type)", userNickname)
         // Ensure membership exists
@@ -554,7 +554,7 @@ func createSavedMessagesChannel(app core.App, userId, userNickname string) error
     if err := app.Save(channel); err != nil {
         // If unique constraint prevents creation, resolve existing and ensure membership
         log.Printf("[Auth] Save Saved Messages channel failed for user %s: %v (will try to ensure membership)", userNickname, err)
-        existing, findErr := app.FindRecordsByFilter("channels", "name = 'Saved Messages' AND created_by = {:userId}", "", 1, 0, map[string]interface{}{"userId": userId})
+        existing, findErr := app.FindRecordsByFilter("channels", "name = 'Saved Messages' && created_by = {:userId}", "", 1, 0, map[string]interface{}{"userId": userId})
         if findErr == nil && len(existing) > 0 {
             if memErr := ensureChannelMembership(app, userId, existing[0].Id, "owner"); memErr != nil {
                 return memErr
@@ -562,7 +562,7 @@ func createSavedMessagesChannel(app core.App, userId, userNickname string) error
             return nil
         }
         // Try fallback: find any owner channel by this user
-        byType, typeErr := app.FindRecordsByFilter("channels", "created_by = {:userId} AND type = 'owner'", "", 1, 0, map[string]interface{}{"userId": userId})
+        byType, typeErr := app.FindRecordsByFilter("channels", "created_by = {:userId} && type = 'owner'", "", 1, 0, map[string]interface{}{"userId": userId})
         if typeErr == nil && len(byType) > 0 {
             if memErr := ensureChannelMembership(app, userId, byType[0].Id, "owner"); memErr != nil {
                 return memErr
