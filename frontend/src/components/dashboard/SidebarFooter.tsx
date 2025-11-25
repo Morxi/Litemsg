@@ -9,9 +9,10 @@ import type { Channel } from "@/hooks/useNatsClient";
 import { cn } from "@/lib/utils";
 import type { LucideIcon } from "lucide-react";
 import { AlertTriangle, Copy, Download, Key, LogOut, MessageSquare, Settings, User } from "lucide-react";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import type { Location } from "react-router-dom";
 import { Link } from "react-router-dom";
+import { ThemeCustomizer } from "../theme-customizer";
 
 interface SidebarFooterProps {
     isSettingsOpen: boolean;
@@ -83,9 +84,48 @@ export default function SidebarFooter({
     toggleAutoSwitch
 }: SidebarFooterProps) {
     const [isAvatarDialogOpen, setIsAvatarDialogOpen] = useState(false);
+    const [isThemeCustomizerOpen, setIsThemeCustomizerOpen] = useState(false);
+
+    // Effect to control dialog overlay opacity
+    useEffect(() => {
+        const handleOverlayOpacity = () => {
+            const overlays = document.querySelectorAll('[data-radix-dialog-overlay]');
+            overlays.forEach((overlay) => {
+                if (isThemeCustomizerOpen) {
+                    (overlay as HTMLElement).style.backgroundColor = 'rgba(0, 0, 0, 0.02)';
+                } else {
+                    (overlay as HTMLElement).style.backgroundColor = '';
+                }
+            });
+        };
+
+        if (isSettingsOpen) {
+            const observer = new MutationObserver(handleOverlayOpacity);
+            observer.observe(document.body, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['data-radix-dialog-overlay']
+            });
+
+            // Initial check
+            setTimeout(handleOverlayOpacity, 0);
+
+            return () => observer.disconnect();
+        }
+
+        return undefined;
+    }, [isThemeCustomizerOpen, isSettingsOpen]);
+
+    // Close ThemeCustomizer when Settings dialog closes
+    useEffect(() => {
+        if (!isSettingsOpen && isThemeCustomizerOpen) {
+            setIsThemeCustomizerOpen(false);
+        }
+    }, [isSettingsOpen, isThemeCustomizerOpen]);
 
     return (
-        <div className="px-2 py-2.5 border-t border-sidebar-border bg-sidebar">
+        <div className={`px-2 py-2.5 border-t border-sidebar-border bg-sidebar ${isThemeCustomizerOpen ? 'theme-customizer-open' : ''}`}>
             <Dialog open={isSettingsOpen} onOpenChange={setIsSettingsOpen}>
                 <DialogTrigger asChild>
                     <Button
@@ -244,18 +284,17 @@ export default function SidebarFooter({
                                 </div>
                             )}
 
-                            {/* <ThemeCustomizer>
+                            <ThemeCustomizer
+                            onStateChange={setIsThemeCustomizerOpen}
+                        >
                                 <Button
                                     variant="outline"
                                     className="w-full justify-start gap-2"
-                                    onClick={() => {
-                                        setIsSettingsOpen(false);
-                                    }}
                                 >
                                     <Settings className="h-4 w-4" />
                                     Theme Settings
                                 </Button>
-                            </ThemeCustomizer> */}
+                            </ThemeCustomizer>
 
                             {(isAuthenticated || hasLocalKeys) && (
                                 <Button

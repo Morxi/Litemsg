@@ -1,8 +1,5 @@
-import { ThemeCustomizer } from "@/components/theme-customizer";
 import { useCryptoAuth } from "@/hooks/use-crypto-auth";
-import { Settings } from "lucide-react";
 import { Outlet } from "react-router-dom";
-import { Button } from "./ui/button";
 
 export default function DashboardLayout() {
     const { isLoading } = useCryptoAuth();
@@ -25,7 +22,7 @@ export default function DashboardLayout() {
             {/* Main Content Area */}
             <main className="flex-1 flex flex-col bg-background/50">
                 {/* Top Bar */}
-                <header className="h-12 bg-background border-b border-border flex items-center px-4 sticky top-0 z-10 justify-between">
+                {/* <header className="h-12 bg-background border-b border-border flex items-center px-4 sticky top-0 z-10 justify-between">
                     <h1 className="text-foreground text-lg font-semibold">NiteChat</h1>
                     <div className="flex items-center gap-2">
                         <ThemeCustomizer>
@@ -35,7 +32,7 @@ export default function DashboardLayout() {
                             </Button>
                         </ThemeCustomizer>
                     </div>
-                </header>
+                </header> */}
 
                 {/* Content */}
                 <div className="flex-1 overflow-hidden">

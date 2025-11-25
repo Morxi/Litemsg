@@ -841,6 +841,23 @@ func EnsureCollections(app core.App) error {
 		}
 	}
 
+	// Create default allow_auto_register if not present
+	if _, err := app.FindFirstRecordByData("app_config", "key", "allow_auto_register"); err != nil {
+		allowAutoRegister := "false" // Default to disabled for security
+		if envAllowAutoRegister := os.Getenv("ALLOW_AUTO_REGISTER"); envAllowAutoRegister != "" {
+			allowAutoRegister = envAllowAutoRegister
+		}
+
+		record := core.NewRecord(configCollection)
+		record.Set("key", "allow_auto_register")
+		record.Set("value", allowAutoRegister)
+		if err := app.Save(record); err != nil {
+			log.Printf("Failed to create default allow_auto_register app_config entry: %v", err)
+		} else {
+			log.Printf("Created default allow_auto_register app_config entry: %s", allowAutoRegister)
+		}
+	}
+
 	// 12. user_channel_permissions (for managing user channel access)
 	userChannelPermCollection, err := app.FindCollectionByNameOrId("user_channel_permissions")
 	if err != nil {
@@ -1273,24 +1290,205 @@ func EnsureCollections(app core.App) error {
 		}
 	}
 
-	// Create default admin user if not present
-	adminEmail := "admin@example.com"
-	adminUsername := "admin"
-	adminPassword := "password"
+	// 19. user_sessions (for session-level NATS channels and temporary messaging)
+	userSessionCollection, err := app.FindCollectionByNameOrId("user_sessions")
+	if err != nil {
+		userSessionCollection = core.NewBaseCollection("user_sessions")
+		userSessionCollection.Fields.Add(
+			&core.TextField{Name: "user_id", Required: true}, // Link to chat_users
+			&core.TextField{Name: "pubkey", Required: true}, // User's public key
+			&core.TextField{Name: "nats_channel", Required: true, Unique: true}, // Unique NATS channel for this session
+			&core.BoolField{Name: "is_active", Required: true}, // Whether session is active
+			&core.DateField{Name: "expires_at", Required: true}, // Session expiration time
+			&core.TextField{Name: "user_agent"}, // Browser user agent
+			&core.TextField{Name: "ip_address"}, // Client IP address
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "last_active", OnCreate: true, OnUpdate: true},
+		)
 
-	userRecords, err := app.FindRecordsByFilter("users", "email = {:email}", "", 1, 0, map[string]interface{}{"email": adminEmail})
+		// Add indexes for efficient session management
+		userSessionCollection.Indexes = []string{
+			"CREATE UNIQUE INDEX idx_user_sessions_nats_channel ON user_sessions (nats_channel)",
+			"CREATE INDEX idx_user_sessions_user_id ON user_sessions (user_id)",
+			"CREATE INDEX idx_user_sessions_pubkey ON user_sessions (pubkey)",
+			"CREATE INDEX idx_user_sessions_active ON user_sessions (is_active)",
+			"CREATE INDEX idx_user_sessions_expires ON user_sessions (expires_at)",
+			"CREATE INDEX idx_user_sessions_last_active ON user_sessions (last_active)",
+		}
+
+		// Set access rules - users can only access their own sessions
+		userSessionCollection.ListRule = types.Pointer("user_id = '{user}'")
+		userSessionCollection.ViewRule = types.Pointer("user_id = '{user}'")
+		userSessionCollection.CreateRule = types.Pointer("user_id = '{user}'")
+		userSessionCollection.UpdateRule = types.Pointer("user_id = '{user}'")
+		userSessionCollection.DeleteRule = types.Pointer("user_id = '{user}'")
+
+		if err := app.Save(userSessionCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: user_sessions")
+	} else {
+		// Update existing collection if needed
+		needsUpdate := false
+		if userSessionCollection.Fields.GetByName("nats_channel") == nil {
+			userSessionCollection.Fields.Add(&core.TextField{Name: "nats_channel", Required: true, Unique: true})
+			needsUpdate = true
+		}
+		if userSessionCollection.Fields.GetByName("expires_at") == nil {
+			userSessionCollection.Fields.Add(&core.DateField{Name: "expires_at", Required: true})
+			needsUpdate = true
+		}
+		if userSessionCollection.Fields.GetByName("user_agent") == nil {
+			userSessionCollection.Fields.Add(&core.TextField{Name: "user_agent"})
+			needsUpdate = true
+		}
+		if userSessionCollection.Fields.GetByName("ip_address") == nil {
+			userSessionCollection.Fields.Add(&core.TextField{Name: "ip_address"})
+			needsUpdate = true
+		}
+
+		// Update indexes if needed
+		newIndexes := []string{
+			"CREATE UNIQUE INDEX idx_user_sessions_nats_channel ON user_sessions (nats_channel)",
+			"CREATE INDEX idx_user_sessions_user_id ON user_sessions (user_id)",
+			"CREATE INDEX idx_user_sessions_pubkey ON user_sessions (pubkey)",
+			"CREATE INDEX idx_user_sessions_active ON user_sessions (is_active)",
+			"CREATE INDEX idx_user_sessions_expires ON user_sessions (expires_at)",
+			"CREATE INDEX idx_user_sessions_last_active ON user_sessions (last_active)",
+		}
+		if strings.Join(userSessionCollection.Indexes, "\n") != strings.Join(newIndexes, "\n") {
+			userSessionCollection.Indexes = newIndexes
+			needsUpdate = true
+		}
+
+		// Set proper access rules
+		if userSessionCollection.ListRule == nil || *userSessionCollection.ListRule != "user_id = '{user}'" {
+			userSessionCollection.ListRule = types.Pointer("user_id = '{user}'")
+			userSessionCollection.ViewRule = types.Pointer("user_id = '{user}'")
+			userSessionCollection.CreateRule = types.Pointer("user_id = '{user}'")
+			userSessionCollection.UpdateRule = types.Pointer("user_id = '{user}'")
+			userSessionCollection.DeleteRule = types.Pointer("user_id = '{user}'")
+			needsUpdate = true
+		}
+
+		if needsUpdate {
+			if err := app.Save(userSessionCollection); err != nil {
+				return err
+			}
+			log.Println("Updated collection: user_sessions")
+		}
+	}
+
+	// 20. system_notifications (for system-wide notifications and alerts)
+	systemNotificationCollection, err := app.FindCollectionByNameOrId("system_notifications")
+	if err != nil {
+		systemNotificationCollection = core.NewBaseCollection("system_notifications")
+		systemNotificationCollection.Fields.Add(
+			&core.TextField{Name: "user_id", Required: true}, // Target user
+			&core.TextField{Name: "session_id"}, // Optional target session
+			&core.TextField{Name: "content", Required: true}, // Notification content
+			&core.SelectField{
+				Name:      "type",
+				Values:    []string{"info", "warning", "error", "success"},
+				MaxSelect: 1,
+				Required:  true,
+			},
+			&core.SelectField{
+				Name:      "priority",
+				Values:    []string{"low", "medium", "high"},
+				MaxSelect: 1,
+				Required:  true,
+			},
+			&core.BoolField{Name: "read", Required: true}, // Read status
+			&core.TextField{Name: "action_url"}, // Optional action URL for the notification
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "read_at", OnUpdate: true}, // When notification was marked as read
+		)
+
+		// Add indexes for efficient notification queries
+		systemNotificationCollection.Indexes = []string{
+			"CREATE INDEX idx_system_notifications_user_id ON system_notifications (user_id)",
+			"CREATE INDEX idx_system_notifications_session_id ON system_notifications (session_id)",
+			"CREATE INDEX idx_system_notifications_read ON system_notifications (read)",
+			"CREATE INDEX idx_system_notifications_type ON system_notifications (type)",
+			"CREATE INDEX idx_system_notifications_priority ON system_notifications (priority)",
+			"CREATE INDEX idx_system_notifications_created ON system_notifications (created DESC)",
+			"CREATE INDEX idx_system_notifications_user_read_created ON system_notifications (user_id, read, created DESC)",
+		}
+
+		// Set access rules - users can only access their own notifications
+		systemNotificationCollection.ListRule = types.Pointer("user_id = '{user}'")
+		systemNotificationCollection.ViewRule = types.Pointer("user_id = '{user}'")
+		systemNotificationCollection.CreateRule = types.Pointer("user_id = '{user}'") // For creating system notifications (admin only)
+		systemNotificationCollection.UpdateRule = types.Pointer("user_id = '{user}'")
+		systemNotificationCollection.DeleteRule = types.Pointer("user_id = '{user}'")
+
+		if err := app.Save(systemNotificationCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: system_notifications")
+	} else {
+		// Update existing collection if needed
+		needsUpdate := false
+		if systemNotificationCollection.Fields.GetByName("session_id") == nil {
+			systemNotificationCollection.Fields.Add(&core.TextField{Name: "session_id"})
+			needsUpdate = true
+		}
+		if systemNotificationCollection.Fields.GetByName("action_url") == nil {
+			systemNotificationCollection.Fields.Add(&core.TextField{Name: "action_url"})
+			needsUpdate = true
+		}
+		if systemNotificationCollection.Fields.GetByName("read_at") == nil {
+			systemNotificationCollection.Fields.Add(&core.AutodateField{Name: "read_at", OnUpdate: true})
+			needsUpdate = true
+		}
+
+		// Update indexes if needed
+		newIndexes := []string{
+			"CREATE INDEX idx_system_notifications_user_id ON system_notifications (user_id)",
+			"CREATE INDEX idx_system_notifications_session_id ON system_notifications (session_id)",
+			"CREATE INDEX idx_system_notifications_read ON system_notifications (read)",
+			"CREATE INDEX idx_system_notifications_type ON system_notifications (type)",
+			"CREATE INDEX idx_system_notifications_priority ON system_notifications (priority)",
+			"CREATE INDEX idx_system_notifications_created ON system_notifications (created DESC)",
+			"CREATE INDEX idx_system_notifications_user_read_created ON system_notifications (user_id, read, created DESC)",
+		}
+		if strings.Join(systemNotificationCollection.Indexes, "\n") != strings.Join(newIndexes, "\n") {
+			systemNotificationCollection.Indexes = newIndexes
+			needsUpdate = true
+		}
+
+		// Set proper access rules
+		if systemNotificationCollection.ListRule == nil || *systemNotificationCollection.ListRule != "user_id = '{user}'" {
+			systemNotificationCollection.ListRule = types.Pointer("user_id = '{user}'")
+			systemNotificationCollection.ViewRule = types.Pointer("user_id = '{user}'")
+			systemNotificationCollection.UpdateRule = types.Pointer("user_id = '{user}'")
+			systemNotificationCollection.DeleteRule = types.Pointer("user_id = '{user}'")
+			needsUpdate = true
+		}
+
+		if needsUpdate {
+			if err := app.Save(systemNotificationCollection); err != nil {
+				return err
+			}
+			log.Println("Updated collection: system_notifications")
+		}
+	}
+
+	// Create default admin user if not present (for PocketBase admin access)
+	adminEmail := "admin@admin.admin"
+	adminPassword := "adminadmin"
+
+	superuserRecords, err := app.FindRecordsByFilter("_superusers", "email = {:email}", "", 1, 0, map[string]interface{}{"email": adminEmail})
 	if err != nil {
 		log.Printf("Error checking for existing admin user: %v", err)
-	} else if len(userRecords) == 0 {
-		userCollection, err := app.FindCollectionByNameOrId("users")
+	} else if len(superuserRecords) == 0 {
+		superuserCollection, err := app.FindCollectionByNameOrId("_superusers")
 		if err != nil {
 			return err
 		}
-		record := core.NewRecord(userCollection)
+		record := core.NewRecord(superuserCollection)
 		record.Set("email", adminEmail)
-		record.Set("emailVisibility", true)
-		record.Set("username", adminUsername)
-		record.Set("name", "Administrator")
 		record.Set("verified", true)
 		record.Set("password", adminPassword)
 		record.Set("password_confirm", adminPassword)

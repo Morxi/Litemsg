@@ -76,8 +76,8 @@ func fetchPersistedMessagesWithOffset(app core.App, channelIdentifier string, li
 	// 按时间戳降序，然后按NATS序列号降序，确保同一秒内的消息也能正确排序
 	query := `
 		SELECT message_id, channel, content, timestamp,
-		       pubkey as sender_pubkey, signature, nats_sequence
-		FROM chat_messages
+		       sender_pubkey, signature, nats_sequence, sender_nickname
+		FROM channel_messages
 		WHERE channel = {:channelId} AND archived = false
 		ORDER BY timestamp DESC, nats_sequence DESC
 		LIMIT {:limit} OFFSET {:offset}
@@ -91,6 +91,7 @@ func fetchPersistedMessagesWithOffset(app core.App, channelIdentifier string, li
 		SenderPubkey   string    `db:"sender_pubkey"`
 		Signature      string    `db:"signature"`
 		NatsSequence   int64     `db:"nats_sequence"`
+		SenderNickname string    `db:"sender_nickname"`
 	}
 
 	err = app.DB().NewQuery(query).
@@ -105,12 +106,17 @@ func fetchPersistedMessagesWithOffset(app core.App, channelIdentifier string, li
 		return nil, err
 	}
 
+	// If no results found, return empty array instead of error
+	if len(results) == 0 {
+		return []nats.Message{}, nil
+	}
+
 	messages := make([]nats.Message, 0, len(results))
 	for _, row := range results {
-		nickname := ""
+		nickname := row.SenderNickname
 
-		// 从用户表获取昵称
-		if row.SenderPubkey != "" {
+		// 如果没有昵称，尝试从用户表获取
+		if nickname == "" && row.SenderPubkey != "" {
 			if user, err := app.FindRecordsByFilter("chat_users", "pubkey = {:pubkey}", "", 1, 0, map[string]interface{}{"pubkey": row.SenderPubkey}); err == nil && len(user) > 0 {
 				nickname = user[0].GetString("nickname")
 			}

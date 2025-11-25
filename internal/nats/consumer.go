@@ -378,14 +378,14 @@ func (mc *MessageConsumer) persistMessage(msg *Message, sequence uint64) error {
 		return nil
 	}
 
-	collection, err := mc.app.FindCollectionByNameOrId("chat_messages")
+	collection, err := mc.app.FindCollectionByNameOrId("channel_messages")
 	if err != nil {
 		return fmt.Errorf("failed to find collection: %w", err)
 	}
 
 	// Check if message already exists (idempotency)
 	existingRecords, err := mc.app.FindRecordsByFilter(
-		"chat_messages",
+		"channel_messages",
 		"message_id = {:messageId}",
 		"",
 		1,

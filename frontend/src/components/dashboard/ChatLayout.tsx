@@ -79,6 +79,7 @@ interface ChatLayoutProps {
     channels: any[];
     selectedChannel: string | null;
     onSelectChannel: (channelId: string) => void;
+    onChannelJoined?: (channelId: string) => void;
     onContextMenu: (e: React.MouseEvent, channel: any) => void;
     unreadCounts: Map<string, number>;
     isSubscribedTo: (topic: string) => boolean;
@@ -193,6 +194,7 @@ export default function ChatLayout({
                 <DiscoverChatArea
                   selectedChannel={chatAreaProps.selectedChannel}
                   onChannelSelected={sidebarProps.onSelectChannel}
+                  {...(sidebarProps.onChannelJoined && { onChannelJoined: sidebarProps.onChannelJoined })}
                 />
               ) : (
                 <ChatArea {...chatAreaProps} />

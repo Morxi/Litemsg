@@ -22,6 +22,7 @@ import { useEffect, useState } from 'react';
 
 interface ChannelExplorerPageProps {
   onChannelSelected?: (channelId: string) => void;
+  onChannelJoined?: (channelId: string) => void;
   onDMCreated?: (dm: Conversation) => void;
   onSavedMessagesSelected?: () => void;
   onBack?: () => void;
@@ -34,6 +35,7 @@ interface SearchResult {
 
 export default function ChannelExplorerPage({
   onChannelSelected,
+  onChannelJoined,
   onDMCreated,
   onSavedMessagesSelected,
   onBack
@@ -159,6 +161,9 @@ export default function ChannelExplorerPage({
         throw new Error('User not authenticated');
       }
       await joinChannel(currentUserPubkey, channelId);
+
+      // Notify that channel was joined (to refresh channel list)
+      onChannelJoined?.(channelId);
 
       // Then notify parent component to switch to the channel
       onChannelSelected?.(channelId);

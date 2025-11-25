@@ -74,6 +74,7 @@ export interface UpdateAvatarResponse {
 
 export interface SiteConfig {
   site_name: string; // Keep as site_name for config consistency
+  allow_auto_register: boolean;
 }
 
 /**

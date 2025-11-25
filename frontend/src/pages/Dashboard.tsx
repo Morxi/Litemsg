@@ -601,6 +601,7 @@ export default function Dashboard() {
                                             channels: channelData.channels,
                                             selectedChannel,
                                             onSelectChannel: setSelectedChannel,
+                                            onChannelJoined: channelData.refreshAllChannelData,
                                             onContextMenu: onChannelContextMenu,
                                             unreadCounts,
                                             isSubscribedTo,

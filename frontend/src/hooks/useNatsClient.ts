@@ -499,11 +499,22 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
 
             let history: Message[] = [];
             try {
-                const data = await apiRequest<Message[]>({
-                    method: 'GET',
-                    path: apiPath,
-                });
-                history = Array.isArray(data) ? data : [];
+                // For persisted messages endpoint, use fetch directly (no auth required)
+                if (apiPath.includes('/messages/persisted')) {
+                    const response = await fetch(`/api${apiPath}`);
+                    if (!response.ok) {
+                        throw new Error(`Failed to fetch persisted messages: ${response.statusText}`);
+                    }
+                    const data = await response.json();
+                    history = Array.isArray(data) ? data : [];
+                } else {
+                    // For other endpoints that require authentication
+                    const data = await apiRequest<Message[]>({
+                        method: 'GET',
+                        path: apiPath,
+                    });
+                    history = Array.isArray(data) ? data : [];
+                }
             } catch (error) {
                 logger.error(`Failed to fetch history for ${channelId}:`, error);
                 return;

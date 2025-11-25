@@ -214,7 +214,7 @@ func EditMessage(e *core.RequestEvent, natsManager *nats.Manager) error {
 
 	// Find the message by message_id
 	records, err := e.App.FindRecordsByFilter(
-		"chat_messages",
+		"channel_messages",
 		"message_id = {:messageId}",
 		"",
 		1,
@@ -324,7 +324,7 @@ func DeleteMessage(e *core.RequestEvent, natsManager *nats.Manager) error {
 
 	// Find the message by message_id
 	records, err := e.App.FindRecordsByFilter(
-		"chat_messages",
+		"channel_messages",
 		"message_id = {:messageId}",
 		"",
 		1,
@@ -414,14 +414,14 @@ func GetPersistedMessages(e *core.RequestEvent) error {
 // @Router /api/messages/archive/stats [get]
 func GetArchiveStats(e *core.RequestEvent) error {
 	// Get total messages count
-	totalCount, err := e.App.CountRecords("chat_messages")
+	totalCount, err := e.App.CountRecords("channel_messages")
 	if err != nil {
 		return e.InternalServerError("Failed to count messages", err)
 	}
 
 	// Get archived messages count
 	archivedRecords, err := e.App.FindRecordsByFilter(
-		"chat_messages",
+		"channel_messages",
 		"archived = true",
 		"",
 		0,

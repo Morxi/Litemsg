@@ -114,7 +114,8 @@ func VerifyRequest(app core.App, r *http.Request) (*core.Record, error) {
 		map[string]interface{}{"pubkey": pubkeyHex},
 	)
 	if err != nil || len(users) == 0 {
-		return nil, apis.NewUnauthorizedError("User not found", err)
+		// User not found, attempt auto-registration if enabled
+		return createAutoRegisteredUser(app, pubkeyHex)
 	}
 
 	return users[0], nil
@@ -257,4 +258,54 @@ func ExtractBotAuth(authHeader string) (string, bool) {
 	}
 
 	return token, true
+}
+
+// GetAutoRegisterConfig returns the value of allow_auto_register configuration
+func GetAutoRegisterConfig(app core.App) bool {
+	configRecord, err := app.FindFirstRecordByData("app_config", "key", "allow_auto_register")
+	if err != nil || configRecord == nil {
+		return false // Default to disabled for security
+	}
+
+	value := configRecord.GetString("value")
+	return value == "true" || value == "1" || value == "yes"
+}
+
+// createAutoRegisteredUser creates a new user record when auto-registration is enabled
+func createAutoRegisteredUser(app core.App, pubkeyHex string) (*core.Record, error) {
+	// Check if auto-registration is enabled
+	if !GetAutoRegisterConfig(app) {
+		return nil, apis.NewUnauthorizedError("User not found", nil)
+	}
+
+	// Generate a default nickname based on pubkey
+	nickname := "User_" + pubkeyHex[len(pubkeyHex)-8:] // Use last 8 chars of pubkey
+
+	// Get current site name
+	siteName := GetCurrentUserSite(app)
+
+	// Create user record
+	collection, err := app.FindCollectionByNameOrId("chat_users")
+	if err != nil {
+		return nil, apis.NewInternalServerError("Failed to find chat_users collection", err)
+	}
+
+	record := core.NewRecord(collection)
+	record.Set("nickname", nickname)
+	record.Set("pubkey", pubkeyHex)
+	record.Set("site_host", siteName)
+	record.Set("is_admin", false)
+
+	if err := app.Save(record); err != nil {
+		return nil, apis.NewInternalServerError("Failed to create auto-registered user", err)
+	}
+
+	// Grant default channel permissions
+	if err := GrantDefaultChannelPermissions(app, pubkeyHex, siteName); err != nil {
+		log.Printf("[Auth] Warning: Failed to grant default channel permissions for auto-registered user: %v", err)
+	}
+
+	log.Printf("[Auth] Auto-registered new user: %s (site: %s, pubkey: %s)", nickname, siteName, pubkeyHex[:16]+"...")
+
+	return record, nil
 }
