@@ -1022,6 +1022,16 @@ func EnsureCollections(app core.App) error {
 		privateConvCollection = core.NewBaseCollection("private_conversations")
 		privateConvCollection.Fields.Add(
 			// For private_message (1-to-1), most metadata is derived from members
+			&core.TextField{Name: "name", Required: false}, // Name/alias for the conversation (for group chats)
+			&core.TextField{Name: "avatar", Required: false}, // Avatar URL or identifier
+			&core.TextField{Name: "description", Required: false}, // Description for group chats
+			&core.SelectField{
+				Name:      "type",
+				Values:    []string{"private_message", "group"},
+				MaxSelect: 1,
+				Required:  true,
+			},
+			&core.NumberField{Name: "max_members", Required: true}, // Maximum members allowed
 			&core.TextField{Name: "last_activity", Required: false}, // ISO timestamp of last activity
 			&core.RelationField{
 				Name:          "created_by",
@@ -1047,6 +1057,42 @@ func EnsureCollections(app core.App) error {
 			return err
 		}
 		log.Println("Created collection: private_conversations")
+	} else {
+		// Update existing collection to add missing fields for conversation creation
+		log.Println("Force updating private_conversations collection with correct schema...")
+
+		// Clear all existing fields and add the correct ones
+		privateConvCollection.Fields = core.NewFieldsList()
+
+		// Add all required fields with correct configuration
+		privateConvCollection.Fields.Add(&core.TextField{Name: "name", Required: false})
+		privateConvCollection.Fields.Add(&core.TextField{Name: "avatar", Required: false})
+		privateConvCollection.Fields.Add(&core.TextField{Name: "description", Required: false})
+		privateConvCollection.Fields.Add(&core.SelectField{
+			Name:      "type",
+			Values:    []string{"private_message", "group"},
+			MaxSelect: 1,
+			Required:  true,
+		})
+		privateConvCollection.Fields.Add(&core.NumberField{Name: "max_members", Required: true})
+		privateConvCollection.Fields.Add(&core.RelationField{
+			Name:          "created_by",
+			CollectionId:  chatUserCollection.Id,
+			CascadeDelete: false,
+			MaxSelect:     1,
+			Required:      true,
+		})
+		privateConvCollection.Fields.Add(&core.BoolField{Name: "active", Required: true})
+		privateConvCollection.Fields.Add(&core.TextField{Name: "last_activity", Required: false})
+		privateConvCollection.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
+		privateConvCollection.Fields.Add(&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true})
+
+		log.Println("Saving completely updated private_conversations collection schema...")
+		if err := app.Save(privateConvCollection); err != nil {
+			log.Printf("Failed to update private_conversations collection: %v", err)
+			return err
+		}
+		log.Println("Updated collection: private_conversations (complete schema reset)")
 	}
 
 	// 15. private_conversation_members (for conversation membership)
@@ -1093,71 +1139,138 @@ func EnsureCollections(app core.App) error {
 		}
 		log.Println("Created collection: private_conversation_members")
 	} else {
-		// Update existing collection to fix muted field if it's required
-		needsUpdate := false
-		if mutedField := privateConvMemberCollection.Fields.GetByName("muted"); mutedField != nil {
-			if bf, ok := mutedField.(*core.BoolField); ok && bf.Required {
-				bf.Required = false
-				needsUpdate = true
-				log.Println("Updated private_conversation_members: made muted field optional")
-			}
-		}
+		// Force update existing collection with correct schema
+		log.Println("Force updating private_conversation_members collection with correct schema...")
 
-		if needsUpdate {
-			if err := app.Save(privateConvMemberCollection); err != nil {
-				return err
-			}
-			log.Println("Updated collection: private_conversation_members (fixed muted field)")
-		}
-	}
+		// Clear all existing fields and add the correct ones
+		privateConvMemberCollection.Fields = core.NewFieldsList()
 
-	// 16. private_messages (for DM and group chat messages)
-	privateMsgCollection, err := app.FindCollectionByNameOrId("private_messages")
-	if err != nil {
-		privateMsgCollection = core.NewBaseCollection("private_messages")
-		privateMsgCollection.Fields.Add(
-			&core.TextField{Name: "conversation_id", Required: true},
-			&core.TextField{Name: "message_id", Required: true}, // Unique message ID
-			&core.RelationField{
-				Name:          "sender",
-				CollectionId:  chatUserCollection.Id,
-				CascadeDelete: true,
-				MaxSelect:     1,
-				Required:      true,
-			},
-			&core.TextField{Name: "content", Required: true},
-			&core.SelectField{
-				Name:      "message_type",
-				Values:    []string{"text", "image", "file", "system"},
-				MaxSelect: 1,
-				Required:  true,
-			},
-			&core.JSONField{Name: "attachments", MaxSize: 2048}, // Array of attachment metadata
-			&core.DateField{Name: "timestamp", Required: true},
-			&core.TextField{Name: "reply_to", Required: false}, // Reply to message ID
-			&core.BoolField{Name: "edited", Required: true},    // Whether message is edited
-			&core.DateField{Name: "edited_at", Required: false},
-			&core.TextField{Name: "pubkey", Required: false},    // Message signer's public key
-			&core.TextField{Name: "signature", Required: false}, // Message signature
-			&core.BoolField{Name: "deleted", Required: true},    // Soft delete flag
-			&core.AutodateField{Name: "created", OnCreate: true},
-			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
-		)
+		// Add all required fields with correct configuration
+		privateConvMemberCollection.Fields.Add(&core.RelationField{
+			Name:          "conversation",
+			CollectionId:  privateConvCollection.Id,
+			CascadeDelete: true,
+			MaxSelect:     1,
+			Required:      true,
+		})
+		privateConvMemberCollection.Fields.Add(&core.RelationField{
+			Name:          "user",
+			CollectionId:  chatUserCollection.Id,
+			CascadeDelete: true,
+			MaxSelect:     1,
+			Required:      true,
+		})
+		privateConvMemberCollection.Fields.Add(&core.SelectField{
+			Name:      "role",
+			Values:    []string{"creator", "participant"},
+			MaxSelect: 1,
+			Required:  true,
+		})
+		privateConvMemberCollection.Fields.Add(&core.BoolField{Name: "muted", Required: false})
+		privateConvMemberCollection.Fields.Add(&core.AutodateField{Name: "joined_at", OnCreate: true})
+		privateConvMemberCollection.Fields.Add(&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true})
 
-		// Add indexes for better query performance
-		privateMsgCollection.Indexes = []string{
-			"CREATE UNIQUE INDEX idx_private_messages_message_id ON private_messages (message_id)",
-			"CREATE INDEX idx_private_messages_conversation ON private_messages (conversation_id)",
-			"CREATE INDEX idx_private_messages_sender ON private_messages (sender)",
-			"CREATE INDEX idx_private_messages_timestamp ON private_messages (timestamp)",
-			"CREATE INDEX idx_private_messages_deleted ON private_messages (deleted)",
-		}
-
-		if err := app.Save(privateMsgCollection); err != nil {
+		log.Println("Saving updated private_conversation_members collection schema...")
+		if err := app.Save(privateConvMemberCollection); err != nil {
+			log.Printf("Failed to update private_conversation_members collection: %v", err)
 			return err
 		}
-		log.Println("Created collection: private_messages")
+		log.Println("Updated collection: private_conversation_members (forced update with correct values)")
 	}
+
+    // 16. private_messages (for DM and group chat messages)
+    privateMsgCollection, err := app.FindCollectionByNameOrId("private_messages")
+    if err != nil {
+        privateMsgCollection = core.NewBaseCollection("private_messages")
+        privateMsgCollection.Fields.Add(
+            &core.TextField{Name: "conversation_id", Required: true},
+            &core.TextField{Name: "message_id", Required: true}, // Unique message ID
+            &core.RelationField{
+                Name:          "sender",
+                CollectionId:  chatUserCollection.Id,
+                CascadeDelete: true,
+                MaxSelect:     1,
+                Required:      true,
+            },
+            &core.TextField{Name: "content", Required: true},
+            &core.SelectField{
+                Name:      "message_type",
+                Values:    []string{"text", "image", "file", "system"},
+                MaxSelect: 1,
+                Required:  true,
+            },
+            &core.JSONField{Name: "attachments", MaxSize: 2048}, // Array of attachment metadata
+            &core.DateField{Name: "timestamp", Required: true},
+            &core.TextField{Name: "reply_to", Required: false}, // Reply to message ID
+            &core.BoolField{Name: "edited", Required: false},   // Whether message is edited
+            &core.DateField{Name: "edited_at", Required: false},
+            &core.TextField{Name: "pubkey", Required: false},    // Message signer's public key
+            &core.TextField{Name: "signature", Required: false}, // Message signature
+            &core.BoolField{Name: "deleted", Required: false},   // Soft delete flag
+            &core.AutodateField{Name: "created", OnCreate: true},
+            &core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+        )
+
+        // Add indexes for better query performance
+        privateMsgCollection.Indexes = []string{
+            "CREATE UNIQUE INDEX idx_private_messages_message_id ON private_messages (message_id)",
+            "CREATE INDEX idx_private_messages_conversation ON private_messages (conversation_id)",
+            "CREATE INDEX idx_private_messages_sender ON private_messages (sender)",
+            "CREATE INDEX idx_private_messages_timestamp ON private_messages (timestamp)",
+            "CREATE INDEX idx_private_messages_deleted ON private_messages (deleted)",
+        }
+
+        if err := app.Save(privateMsgCollection); err != nil {
+            return err
+        }
+        log.Println("Created collection: private_messages")
+    } else {
+        // Force update existing collection to avoid strict required flags on bool fields
+        log.Println("Force updating private_messages collection with correct schema...")
+        privateMsgCollection.Fields = core.NewFieldsList()
+        privateMsgCollection.Fields.Add(
+            &core.TextField{Name: "conversation_id", Required: true},
+            &core.TextField{Name: "message_id", Required: true}, // Unique message ID
+            &core.RelationField{
+                Name:          "sender",
+                CollectionId:  chatUserCollection.Id,
+                CascadeDelete: true,
+                MaxSelect:     1,
+                Required:      true,
+            },
+            &core.TextField{Name: "content", Required: true},
+            &core.SelectField{
+                Name:      "message_type",
+                Values:    []string{"text", "image", "file", "system"},
+                MaxSelect: 1,
+                Required:  true,
+            },
+            &core.JSONField{Name: "attachments", MaxSize: 2048},
+            &core.DateField{Name: "timestamp", Required: true},
+            &core.TextField{Name: "reply_to", Required: false},
+            &core.BoolField{Name: "edited", Required: false},
+            &core.DateField{Name: "edited_at", Required: false},
+            &core.TextField{Name: "pubkey", Required: false},
+            &core.TextField{Name: "signature", Required: false},
+            &core.BoolField{Name: "deleted", Required: false},
+            &core.AutodateField{Name: "created", OnCreate: true},
+            &core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+        )
+        // Preserve or set indexes
+        privateMsgCollection.Indexes = []string{
+            "CREATE UNIQUE INDEX idx_private_messages_message_id ON private_messages (message_id)",
+            "CREATE INDEX idx_private_messages_conversation ON private_messages (conversation_id)",
+            "CREATE INDEX idx_private_messages_sender ON private_messages (sender)",
+            "CREATE INDEX idx_private_messages_timestamp ON private_messages (timestamp)",
+            "CREATE INDEX idx_private_messages_deleted ON private_messages (deleted)",
+        }
+        log.Println("Saving updated private_messages collection schema...")
+        if err := app.Save(privateMsgCollection); err != nil {
+            log.Printf("Failed to update private_messages collection: %v", err)
+            return err
+        }
+        log.Println("Updated collection: private_messages (forced update with relaxed bool requirements)")
+    }
 
 	// 17. conversation_invitations (for conversation invites)
 	conversationInviteCollection, err := app.FindCollectionByNameOrId("conversation_invitations")

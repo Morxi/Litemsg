@@ -346,6 +346,9 @@ func createNewPrivateMessageConversation(e *core.RequestEvent, natsManager *nats
 	conversation := core.NewRecord(conversationCollection)
 	conversation.Set("name", "") // Will be set to target user's nickname
 	conversation.Set("avatar", "") // Will be set to target user's avatar
+	conversation.Set("description", "") // Description for private messages
+	conversation.Set("type", "private_message") // Set conversation type
+	conversation.Set("max_members", 2) // Private messages have exactly 2 members
 	conversation.Set("created_by", authUser.Id)
 	conversation.Set("active", true)
 
@@ -645,6 +648,25 @@ func LeaveConversation(e *core.RequestEvent) error {
 			return e.InternalServerError("Failed to leave conversation", err)
 		}
 
+		// Send NATS notification about user leaving private conversation
+		if manager := e.App.Store().Get("natsManager"); manager != nil {
+			if natsManager, ok := manager.(*nats.Manager); ok {
+				leaveEvent := nats.ChannelEvent{
+					Type:      "member_removed",
+					ChannelID: conversationID,
+					UserID:    authUser.Id,
+					CreatedAt: time.Now(),
+					CreatedBy: authUser.GetString("pubkey"),
+				}
+
+				if err := natsManager.PublishChannelEvent(leaveEvent); err != nil {
+					fmt.Printf("[API] Failed to publish leave conversation event to NATS: %v\n", err)
+				} else {
+					fmt.Printf("[API] Successfully published leave conversation event to NATS\n")
+				}
+			}
+		}
+
 		return e.JSON(http.StatusOK, map[string]string{
 			"message": "Left private message conversation successfully",
 		})
@@ -671,6 +693,25 @@ func LeaveConversation(e *core.RequestEvent) error {
 	// Remove user from conversation
 	if err := e.App.Delete(membership); err != nil {
 		return e.InternalServerError("Failed to leave conversation", err)
+	}
+
+	// Send NATS notification about user leaving conversation
+	if manager := e.App.Store().Get("natsManager"); manager != nil {
+		if natsManager, ok := manager.(*nats.Manager); ok {
+			leaveEvent := nats.ChannelEvent{
+				Type:      "member_removed",
+				ChannelID: conversationID,
+				UserID:    authUser.Id,
+				CreatedAt: time.Now(),
+				CreatedBy: authUser.GetString("pubkey"),
+			}
+
+			if err := natsManager.PublishChannelEvent(leaveEvent); err != nil {
+				fmt.Printf("[API] Failed to publish leave conversation event to NATS: %v\n", err)
+			} else {
+				fmt.Printf("[API] Successfully published leave conversation event to NATS\n")
+			}
+		}
 	}
 
 	// Update member count

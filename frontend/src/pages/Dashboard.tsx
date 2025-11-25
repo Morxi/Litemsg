@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useCallback } from "react";
 import { useLocation } from "react-router-dom";
 
 import { usePushNotifications } from "@/hooks/usePushNotifications";
@@ -16,7 +16,6 @@ import ContextMenuManager from "@/components/dashboard/ContextMenuManager";
 import { useChannelData } from "@/hooks/useChannelData";
 import { useChannelActions } from "@/hooks/useChannelActions";
 import { useNatsVirtualLoader } from "@/hooks/useNatsVirtualLoader";
-import { useChannelTypeInfo } from "@/hooks/useChannelTypeInfo";
 
 import type { Message as DashboardMessage } from "@/components/dashboard/types";
 
@@ -38,8 +37,6 @@ export default function Dashboard() {
         toggleAutoSwitch,
         selectedChannel,
         setSelectedChannel,
-        channelTypeCache,
-        setChannelTypeCache,
         messageInput,
         setMessageInput,
         channelDialogOpen,
@@ -144,7 +141,7 @@ export default function Dashboard() {
                     setIsLoadingUserChannels
                 });
 
-                // Revert to the original logic for now
+                // Define selectedChannelInfo before using it
                 const selectedChannelInfo = selectedChannel ? localChannels.find(c => c.id === selectedChannel) ?? null : null;
 
                 // Initialize virtual message loader
@@ -176,53 +173,6 @@ export default function Dashboard() {
                         logger.log(`[Dashboard] Auto-switch on new message: ${next ? 'enabled' : 'disabled'}`);
                     }
                 }, [autoSwitchOnNewMessage, toggleAutoSwitch]);
-
-                // Handle DM creation - auto-switch to the new DM channel
-                const handleDMCreated = useCallback(async (dm: any) => {
-                    logger.log('[Dashboard] DM created:', dm);
-
-                    // Cache the DM type information to avoid API calls
-                    if (dm.id) {
-                        const dmTypeInfo = {
-                            uiType: 'dm' as ChannelType,
-                            apiType: 'conversation' as ExplicitChannelType
-                        };
-
-                        logger.log('[Dashboard] Caching DM type info:', dm.id, dmTypeInfo);
-
-                        setChannelTypeCache((prev) => {
-                            const newCache = new Map(prev);
-                            newCache.set(dm.id, dmTypeInfo);
-                            return newCache;
-                        });
-
-                        // Wait a bit for backend to finish processing the DM
-                        await new Promise(resolve => setTimeout(resolve, 1500));
-
-                        logger.log('[Dashboard] Switching to DM channel after delay:', dm.id);
-                        setSelectedChannel(dm.id);
-
-                        // Refresh channel data after switching
-                        await channelData.refreshAllChannelData();
-                    }
-                }, [setSelectedChannel, setChannelTypeCache, channelData.refreshAllChannelData]);
-
-                // Use backend API to get channel type info instead of frontend inference
-                const channelTypeInfo = useChannelTypeInfo({
-                    selectedChannel,
-                    isAuthenticated,
-                });
-
-                // Debug: Log channel type changes (simplified)
-                useEffect(() => {
-                    if (selectedChannel) {
-                        logger.log('[Dashboard] Selected channel:', selectedChannel, {
-                            uiType: channelTypeInfo.uiType,
-                            apiType: channelTypeInfo.apiType,
-                            isLoading: channelTypeInfo.isLoading
-                        });
-                    }
-                }, [selectedChannel, channelTypeInfo.uiType, channelTypeInfo.apiType, channelTypeInfo.isLoading]);
 
                 // Push notifications
                 const {
@@ -702,9 +652,6 @@ export default function Dashboard() {
                                             connected: channelData.connected
                                         }}
                                         contextMenus={null} // Handled by ContextMenuManager
-                                        onDMCreated={handleDMCreated}
-                                        selectedChannelType={channelTypeInfo.uiType}
-                                        selectedChannelApiType={channelTypeInfo.apiType}
                                     />
                                 )}
                             </ContextMenuManager>

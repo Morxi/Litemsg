@@ -5,8 +5,10 @@ import (
 	"log"
 	"net/http"
 	"sort"
+	"time"
 
 	"github.com/morxi/NiteChat/internal/auth"
+	"github.com/morxi/NiteChat/internal/nats"
 	"github.com/pocketbase/pocketbase/core"
 )
 
@@ -557,6 +559,25 @@ func leavePublicChannel(e *core.RequestEvent, user *core.Record, channel *core.R
 	// Log the action
 	channelType := channel.GetString("type")
 	log.Printf("[API] User %s left %s channel %s", user.GetString("nickname"), channelType, channel.GetString("name"))
+
+	// Send NATS notification about user leaving
+	if manager := e.App.Store().Get("natsManager"); manager != nil {
+		if natsManager, ok := manager.(*nats.Manager); ok {
+			leaveEvent := nats.ChannelEvent{
+				Type:      "member_removed",
+				ChannelID: channel.Id,
+				UserID:    user.Id,
+				CreatedAt: time.Now(),
+				CreatedBy: user.GetString("pubkey"),
+			}
+
+			if err := natsManager.PublishChannelEvent(leaveEvent); err != nil {
+				log.Printf("[API] Failed to publish leave channel event to NATS: %v", err)
+			} else {
+				log.Printf("[API] Successfully published leave channel event to NATS")
+			}
+		}
+	}
 
 	return e.JSON(http.StatusOK, map[string]interface{}{
 		"message":      "Successfully left channel",

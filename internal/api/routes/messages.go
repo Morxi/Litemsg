@@ -61,10 +61,11 @@ func RegisterMessageRoutes(se *core.ServeEvent, natsManager *nats.Manager) {
 // @Security ApiKeyAuth
 // @Router /api/channels/{channel}/messages/persisted [get]
 func GetPersistedChannelMessages(e *core.RequestEvent) error {
-	// Verify authentication
+	// Optional authentication - allow both authenticated and guest access
 	user, err := auth.VerifyRequest(e.App, e.Request)
 	if err != nil {
-		return err
+		// If authentication fails, treat as guest user
+		user = nil
 	}
 
 	channelId := e.Request.PathValue("channel")

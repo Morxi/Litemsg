@@ -127,12 +127,16 @@ func GetConversationMessages(e *core.RequestEvent) error {
 	}
 
 	// Check if user is a member of this conversation
-	_, err = e.App.FindFirstRecordByData(
+	members, err := e.App.FindRecordsByFilter(
 		"private_conversation_members",
-		"conversation && user",
-		conversationID+"&&"+authUser.Id,
+		"conversation = {:conversation} && user = {:user}",
+		"", 1, 0,
+		map[string]interface{}{
+			"conversation": conversationID,
+			"user":         authUser.Id,
+		},
 	)
-	if err != nil {
+	if err != nil || len(members) == 0 {
 		return e.ForbiddenError("You are not a member of this conversation", nil)
 	}
 
@@ -256,20 +260,27 @@ func SendConversationMessage(e *core.RequestEvent, wsManager *websocket.Manager,
 	var convRecord *core.Record
 	var membership *core.Record
 
-	// Check if user is a member of this conversation
-	membership, err = e.App.FindFirstRecordByData(
-		"private_conversation_members",
-		"conversation && user",
-		conversationID+"&&"+authUser.Id,
-	)
+    // Check if user is a member of this conversation
+    members, err := e.App.FindRecordsByFilter(
+        "private_conversation_members",
+        "conversation = {:conversation} && user = {:user}",
+        "", 1, 0,
+        map[string]interface{}{
+            "conversation": conversationID,
+            "user":         authUser.Id,
+        },
+    )
+    if err == nil && len(members) > 0 {
+        membership = members[0]
+    }
 
-	// If user is not a member, try to automatically add them
-	if err != nil {
-		// First check if conversation exists and is private_message type
-		convRecord, err := e.App.FindRecordById("private_conversations", conversationID)
-		if err != nil {
-			return e.NotFoundError("Conversation not found", err)
-		}
+    // If user is not a member (either query errored or returned zero records), try to automatically add them
+    if membership == nil {
+        // First check if conversation exists and is private_message type
+        convRecord, err := e.App.FindRecordById("private_conversations", conversationID)
+        if err != nil {
+            return e.NotFoundError("Conversation not found", err)
+        }
 
 		// Only auto-add members for private_message type conversations
 		if convRecord.GetString("type") != "private_message" {
@@ -322,61 +333,73 @@ func SendConversationMessage(e *core.RequestEvent, wsManager *websocket.Manager,
 			return e.InternalServerError("Failed to find members collection", err)
 		}
 
-		// First, try to find the record again in case it was created by a concurrent request
-		membership, err = e.App.FindFirstRecordByData(
-			"private_conversation_members",
-			"conversation && user",
-			conversationID+"&&"+authUser.Id,
-		)
-		if err == nil {
-			// Record was created by another request, just use it
-			log.Printf("Found existing membership for user %s in conversation %s", authUser.GetString("nickname"), conversationID)
-		} else {
-			// Create new membership record for the user
-			newMembership := core.NewRecord(membersCollection)
-			newMembership.Set("conversation", conversationID)
-			newMembership.Set("user", authUser.Id)
-			newMembership.Set("role", "member")
-			newMembership.Set("muted", false)
-			newMembership.Set("joined_at", time.Now())
+        // First, try to find the record again in case it was created by a concurrent request
+        members, findErr := e.App.FindRecordsByFilter(
+            "private_conversation_members",
+            "conversation = {:conversation} && user = {:user}",
+            "", 1, 0,
+            map[string]interface{}{
+                "conversation": conversationID,
+                "user":         authUser.Id,
+            },
+        )
+        if findErr == nil && len(members) > 0 {
+            membership = members[0]
+        }
+        if membership != nil {
+            // Record was created by another request, just use it
+            log.Printf("Found existing membership for user %s in conversation %s", authUser.GetString("nickname"), conversationID)
+        } else {
+            // Create new membership record for the user
+            newMembership := core.NewRecord(membersCollection)
+            newMembership.Set("conversation", conversationID)
+            newMembership.Set("user", authUser.Id)
+            newMembership.Set("role", "participant")
+            newMembership.Set("muted", false)
+            newMembership.Set("joined_at", time.Now())
 
-			if err := e.App.Save(newMembership); err != nil {
-				// Check if this is a unique constraint violation
-				if err.Error() == "约束失败" ||
-				   (err.Error() != "" &&
-				    (containsString(err.Error(), "unique") ||
-				     containsString(err.Error(), "约束") ||
-				     containsString(err.Error(), "duplicate"))) {
-					// Concurrent creation attempt, try to find the record again
-					membership, err = e.App.FindFirstRecordByData(
-						"private_conversation_members",
-						"conversation && user",
-						conversationID+"&&"+authUser.Id,
-					)
-					if err != nil {
-						return e.InternalServerError("Failed to add user to conversation", err)
-					}
-					log.Printf("Found membership after concurrent creation for user %s in conversation %s", authUser.GetString("nickname"), conversationID)
-				} else {
-					return e.InternalServerError("Failed to add user to conversation", err)
-				}
-			} else {
-				membership = newMembership
-				// Update conversation member count
-				currentCount := convRecord.GetInt("member_count")
-				convRecord.Set("member_count", currentCount+1)
-				if err := e.App.Save(convRecord); err != nil {
-					log.Printf("Warning: Failed to update conversation member count: %v", err)
-				}
-				log.Printf("Auto-added user %s to conversation %s", authUser.GetString("nickname"), conversationID)
-			}
-		}
-	}
+            if err := e.App.Save(newMembership); err != nil {
+                // On any error, try to detect common constraint/race conditions and recheck.
+                // We've seen different backends/localizations return varying messages, so be liberal here.
+                errStr := err.Error()
+                isMaybeUnique := errStr == "约束失败" ||
+                    (errStr != "" && (containsString(errStr, "UNIQUE") ||
+                        containsString(errStr, "unique") ||
+                        containsString(errStr, "duplicate") ||
+                        containsString(errStr, "约束") ||
+                        containsString(errStr, "constraint")))
 
-	// Check if user is not muted
-	if membership.GetBool("muted") {
-		return e.ForbiddenError("You cannot send messages in muted conversations", nil)
-	}
+                // Always recheck membership in case another concurrent request created it.
+                if members, reErr := e.App.FindRecordsByFilter(
+                    "private_conversation_members",
+                    "conversation = {:conversation} && user = {:user}",
+                    "", 1, 0,
+                    map[string]interface{}{
+                        "conversation": conversationID,
+                        "user":         authUser.Id,
+                    },
+                ); reErr == nil && len(members) > 0 {
+                    membership = members[0]
+                    log.Printf("Found membership after save error (concurrent creation?) for user %s in conversation %s: %v", authUser.GetString("nickname"), conversationID, err)
+                } else if isMaybeUnique {
+                    // If we suspect a uniqueness race but couldn't fetch immediately, return a clearer error
+                    // to avoid 500s that confuse the client.
+                    return e.ForbiddenError("You are not a member of this conversation", nil)
+                } else {
+                    // Unknown failure - keep the error but avoid leaking DB internals
+                    return e.InternalServerError("Failed to add user to conversation", err)
+                }
+            } else {
+                membership = newMembership
+                log.Printf("Auto-added user %s to conversation %s", authUser.GetString("nickname"), conversationID)
+            }
+        }
+    }
+
+    // Check if user is not muted
+    if membership != nil && membership.GetBool("muted") {
+        return e.ForbiddenError("You cannot send messages in muted conversations", nil)
+    }
 
 	var req SendMessageRequest
 	if err := e.BindBody(&req); err != nil {
@@ -417,14 +440,18 @@ func SendConversationMessage(e *core.RequestEvent, wsManager *websocket.Manager,
 
 	// Validate reply_to if provided
 	if req.ReplyTo != "" {
-		replyToRecord, err := e.App.FindFirstRecordByData(
+		replyToMessages, err := e.App.FindRecordsByFilter(
 			"private_messages",
-			"message_id",
-			req.ReplyTo,
+			"message_id = {:message_id}",
+			"", 1, 0,
+			map[string]interface{}{
+				"message_id": req.ReplyTo,
+			},
 		)
-		if err != nil || replyToRecord.GetString("conversation_id") != conversationID {
+		if err != nil || len(replyToMessages) == 0 || replyToMessages[0].GetString("conversation_id") != conversationID {
 			return e.BadRequestError("Invalid reply_to message ID", nil)
 		}
+		_ = replyToMessages[0] // Use the message implicitly for validation
 	}
 
 	// Create new message
@@ -606,24 +633,33 @@ func EditConversationMessage(e *core.RequestEvent) error {
 	}
 
 	// Check if user is a member of this conversation
-	_, err = e.App.FindFirstRecordByData(
+	members, err := e.App.FindRecordsByFilter(
 		"private_conversation_members",
-		"conversation && user",
-		conversationID+"&&"+authUser.Id,
+		"conversation = {:conversation} && user = {:user}",
+		"", 1, 0,
+		map[string]interface{}{
+			"conversation": conversationID,
+			"user":         authUser.Id,
+		},
 	)
-	if err != nil {
+	if err != nil || len(members) == 0 {
 		return e.ForbiddenError("You are not a member of this conversation", nil)
 	}
 
 	// Find the message
-	messageRecord, err := e.App.FindFirstRecordByData(
+	messages, err := e.App.FindRecordsByFilter(
 		"private_messages",
-		"conversation_id && message_id",
-		conversationID+"&&"+messageID,
+		"conversation_id = {:conversation_id} && message_id = {:message_id}",
+		"", 1, 0,
+		map[string]interface{}{
+			"conversation_id": conversationID,
+			"message_id":      messageID,
+		},
 	)
-	if err != nil {
+	if err != nil || len(messages) == 0 {
 		return e.NotFoundError("Message not found", err)
 	}
+	messageRecord := messages[0]
 
 	// Check if user is the sender
 	if messageRecord.GetString("sender") != authUser.Id {
@@ -713,34 +749,39 @@ func DeleteConversationMessage(e *core.RequestEvent) error {
 	}
 
 	// Check if user is a member of this conversation
-	_, err = e.App.FindFirstRecordByData(
+	members, err := e.App.FindRecordsByFilter(
 		"private_conversation_members",
-		"conversation && user",
-		conversationID+"&&"+authUser.Id,
+		"conversation = {:conversation} && user = {:user}",
+		"", 1, 0,
+		map[string]interface{}{
+			"conversation": conversationID,
+			"user":         authUser.Id,
+		},
 	)
-	if err != nil {
+	if err != nil || len(members) == 0 {
 		return e.ForbiddenError("You are not a member of this conversation", nil)
 	}
 
 	// Find the message
-	messageRecord, err := e.App.FindFirstRecordByData(
+	messages, err := e.App.FindRecordsByFilter(
 		"private_messages",
-		"conversation_id && message_id",
-		conversationID+"&&"+messageID,
+		"conversation_id = {:conversation_id} && message_id = {:message_id}",
+		"", 1, 0,
+		map[string]interface{}{
+			"conversation_id": conversationID,
+			"message_id":      messageID,
+		},
 	)
-	if err != nil {
+	if err != nil || len(messages) == 0 {
 		return e.NotFoundError("Message not found", err)
 	}
+	messageRecord := messages[0]
 
 	// Check if user is the sender or admin/owner
 	if messageRecord.GetString("sender") != authUser.Id {
 		// Check if user has admin privileges in this conversation
-		membership, err := e.App.FindFirstRecordByData(
-			"private_conversation_members",
-			"conversation && user",
-			conversationID+"&&"+authUser.Id,
-		)
-		if err != nil || (membership.GetString("role") != "admin" && membership.GetString("role") != "owner") {
+		membership := members[0]
+		if membership.GetString("role") != "admin" && membership.GetString("role") != "owner" {
 			return e.ForbiddenError("You can only delete your own messages", nil)
 		}
 	}
@@ -795,12 +836,16 @@ func MarkMessagesAsRead(e *core.RequestEvent) error {
 	}
 
 	// Check if user is a member of this conversation
-	_, err = e.App.FindFirstRecordByData(
+	members, err := e.App.FindRecordsByFilter(
 		"private_conversation_members",
-		"conversation && user",
-		conversationID+"&&"+authUser.Id,
+		"conversation = {:conversation} && user = {:user}",
+		"", 1, 0,
+		map[string]interface{}{
+			"conversation": conversationID,
+			"user":         authUser.Id,
+		},
 	)
-	if err != nil {
+	if err != nil || len(members) == 0 {
 		return e.ForbiddenError("You are not a member of this conversation", nil)
 	}
 

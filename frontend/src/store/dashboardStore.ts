@@ -2,8 +2,7 @@ import { create } from "zustand";
 
 import type { BotConfig, Message } from "@/components/dashboard/types";
 import type { Channel } from "@/hooks/useNatsClient";
-import type { UserChannel, Conversation } from "@/lib/api";
-import type { ChannelType, ExplicitChannelType } from "@/hooks/useChannelInfo";
+import type { UserChannel } from "@/lib/api";
 
 type ContextMenuState = { x: number; y: number; channel: Channel } | null;
 type MessageContextMenuState = { x: number; y: number; message: Message } | null;
@@ -127,9 +126,6 @@ interface DashboardState {
     setLocalChannels: (channels: Channel[]) => void;
     userChannels: UserChannel[];
     setUserChannels: (channels: UserChannel[]) => void;
-    conversations: Map<string, Conversation>;
-    setConversation: (id: string, conversation: Conversation) => void;
-    getConversation: (id: string) => Conversation | undefined;
     isLoadingUserChannels: boolean;
     setIsLoadingUserChannels: (value: boolean) => void;
     enableUserSorting: boolean;
@@ -144,22 +140,6 @@ interface DashboardState {
     setConnected: (value: boolean) => void;
     messages: Map<string, any[]>;
     setMessages: (updater: StateUpdater<Map<string, any[]>>) => void;
-    // Chat area specific state
-    nickname: string | null;
-    setNickname: (value: string | null) => void;
-    fileInputRef: React.RefObject<HTMLInputElement | null>;
-    setFileInputRef: (ref: React.RefObject<HTMLInputElement | null>) => void;
-    messagePlaceholder: string;
-    setMessagePlaceholder: (value: string) => void;
-    onLoadMoreMessages: (channelId: string, offset: number, limit: number) => Promise<any[]>;
-    setOnLoadMoreMessages: (fn: (channelId: string, offset: number, limit: number) => Promise<any[]>) => void;
-    canUpload: boolean;
-    setCanUpload: (value: boolean) => void;
-    canSendMessages: boolean;
-    setCanSendMessages: (value: boolean) => void;
-    // Channel type cache for known channels
-    channelTypeCache: Map<string, { uiType: ChannelType; apiType: ExplicitChannelType | 'special' }>;
-    setChannelTypeCache: (updater: StateUpdater<Map<string, { uiType: ChannelType; apiType: ExplicitChannelType | 'special' }>>) => void;
 }
 
 export const useDashboardStore = create<DashboardState>((set, get) => ({
@@ -269,16 +249,6 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
     setLocalChannels: (channels) => set({ localChannels: channels }),
     userChannels: [],
     setUserChannels: (channels) => set({ userChannels: channels }),
-    conversations: new Map(),
-    setConversation: (id, conversation) =>
-        set((state) => {
-            const newConversations = new Map(state.conversations);
-            newConversations.set(id, conversation);
-            return { conversations: newConversations };
-        }),
-    getConversation: (id) => {
-        return get().conversations.get(id);
-    },
     isLoadingUserChannels: false,
     setIsLoadingUserChannels: (value) => set({ isLoadingUserChannels: value }),
     enableUserSorting: false,
@@ -295,24 +265,5 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
     setMessages: (updater) =>
         set((state) => ({
             messages: resolveUpdater(updater, state.messages),
-        })),
-    // Chat area specific state
-    nickname: null,
-    setNickname: (value) => set({ nickname: value }),
-    fileInputRef: { current: null },
-    setFileInputRef: (ref) => set({ fileInputRef: ref }),
-    messagePlaceholder: "Type a message...",
-    setMessagePlaceholder: (value) => set({ messagePlaceholder: value }),
-    onLoadMoreMessages: async () => [],
-    setOnLoadMoreMessages: (fn) => set({ onLoadMoreMessages: fn }),
-    canUpload: false,
-    setCanUpload: (value) => set({ canUpload: value }),
-    canSendMessages: false,
-    setCanSendMessages: (value) => set({ canSendMessages: value }),
-    // Channel type cache for known channels
-    channelTypeCache: new Map(),
-    setChannelTypeCache: (updater) =>
-        set((state) => ({
-            channelTypeCache: resolveUpdater(updater, state.channelTypeCache),
         })),
 }));

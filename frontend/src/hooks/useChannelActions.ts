@@ -1,30 +1,26 @@
-import type { ChannelInfo } from "@/hooks/useChannelInfo";
-import type { Channel } from "@/hooks/useNatsClient";
-import type { Conversation } from "@/lib/api";
-import {
-  createChannel as apiCreateChannel,
-  deleteChannel as apiDeleteChannel,
-  deleteMessage as apiDeleteMessage,
-  editMessage as apiEditMessage,
-  sendChannelMessage as apiSendChannelMessage,
-  sendGroupMessage as apiSendGroupMessage,
-  sendPrivateMessage as apiSendPrivateMessage,
-  updateChannel as apiUpdateChannel,
-  uploadFile as apiUploadFile,
-  leaveChannel,
-  getConversationDetails
-} from "@/lib/api";
+import { useCallback, useState } from "react";
 import { logger } from "@/lib/logger";
 import { signChannelMessage } from "@/lib/message";
-import { useDashboardStore } from "@/store/dashboardStore";
-import { useCallback, useState } from "react";
+import {
+  sendChannelMessage as apiSendChannelMessage,
+  sendPrivateMessage as apiSendPrivateMessage,
+  sendGroupMessage as apiSendGroupMessage,
+  createChannel as apiCreateChannel,
+  updateChannel as apiUpdateChannel,
+  deleteChannel as apiDeleteChannel,
+  editMessage as apiEditMessage,
+  deleteMessage as apiDeleteMessage,
+  uploadFile as apiUploadFile,
+  leaveChannel
+} from "@/lib/api";
+import type { Channel } from "@/hooks/useNatsClient";
 
 interface UseChannelActionsProps {
   isAuthenticated: boolean;
   publicKey: string | null;
   nickname: string | null;
   selectedChannel: string | null;
-  selectedChannelInfo: ChannelInfo;
+  selectedChannelInfo: Channel | null;
   publishMessage: (channelId: string, nickname: string, content: string) => Promise<void>;
   setSelectedChannel: (channelId: string | null) => void;
   refreshAllChannelData: () => Promise<void>;
@@ -52,9 +48,6 @@ export function useChannelActions({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Get store functions
-  const { localChannels, getConversation, setConversation } = useDashboardStore();
-
   // Centralized error handling
   const handleError = useCallback((err: unknown, fallbackMessage: string) => {
     const message = err instanceof Error ? err.message : fallbackMessage;
@@ -71,285 +64,111 @@ export function useChannelActions({
   }, [setErrorMessage]);
 
   // Helper to normalize conversation type metadata
-  const resolveConversationType = useCallback((channelInfo: ChannelInfo): Channel['conversation_type'] | null => {
+  const resolveConversationType = useCallback((channelInfo: Channel | null): Channel['conversation_type'] | null => {
     if (!channelInfo) return null;
-
-    // Handle Conversation objects
-    if ('type' in channelInfo && (channelInfo as Conversation).type === 'private_message') {
+    if (channelInfo.type === 'conversation') {
+      return channelInfo.conversation_type || (channelInfo.target_user ? 'private_message' : 'group');
+    }
+    if (channelInfo.type === 'private_message' || channelInfo.type === 'dm') {
       return 'private_message';
     }
-
-    if ('type' in channelInfo && (channelInfo as Conversation).type === 'group') {
+    if (channelInfo.type === 'group') {
       return 'group';
     }
-
-    // Handle Channel objects
-    if ('type' in channelInfo && (channelInfo as Channel).type === 'conversation') {
-      return (channelInfo as Channel).conversation_type || ((channelInfo as Channel).target_user ? 'private_message' : 'group');
-    }
-
-    // Handle direct private message or DM channels
-    if ((channelInfo as Channel).type === 'private_message' || (channelInfo as Channel).type === 'dm') {
-      return 'private_message';
-    }
-
-    // Handle group type channels
-    if ((channelInfo as Channel).type === 'group') {
-      return 'group';
-    }
-
-    // Check if channel has conversation_type metadata that indicates it's a private conversation
-    if ((channelInfo as Channel).conversation_type === 'private_message') {
-      return 'private_message';
-    }
-
-    if ((channelInfo as Channel).conversation_type === 'group') {
-      return 'group';
-    }
-
-    // Check if this is a private channel with target_user (indicating DM)
-    if ((channelInfo as Channel).target_user) {
-      return 'private_message';
-    }
-
     return null;
   }, []);
 
   // Helper function to determine which API endpoint to use
-  const shouldUsePrivateMessageAPI = useCallback((channelInfo: ChannelInfo) => {
+  const shouldUsePrivateMessageAPI = useCallback((channelInfo: Channel | null) => {
     return resolveConversationType(channelInfo) === 'private_message';
   }, [resolveConversationType]);
 
   // Helper function to determine which API endpoint to use
-  const shouldUseGroupMessageAPI = useCallback((channelInfo: ChannelInfo) => {
+  const shouldUseGroupMessageAPI = useCallback((channelInfo: Channel | null) => {
     return resolveConversationType(channelInfo) === 'group';
   }, [resolveConversationType]);
 
   // Helper function to determine which API endpoint to use
-  const shouldUseChannelMessageAPI = useCallback((channelInfo: ChannelInfo) => {
+  const shouldUseChannelMessageAPI = useCallback((channelInfo: Channel | null) => {
     if (!channelInfo) return false;
     // Use channel messages API for regular channels only (public, owner)
     // DMs, conversations, and groups use their specific APIs
-    const channelType = (channelInfo as Channel).type;
+    const channelType = channelInfo.type;
     return channelType === 'public' || channelType === 'owner';
-  }, []);
-
-  // Determine message type and API endpoint based on channel
-  const determineMessageType = useCallback((channelInfo: ChannelInfo) => {
-    if (!channelInfo) {
-      logger.warn('[determineMessageType] No channelInfo provided');
-      return 'channel-messages';
-    }
-
-    // Debug: Log the actual channelInfo structure
-    logger.log('[determineMessageType] channelInfo:', {
-      type: channelInfo?.type,
-      conversation_type: (channelInfo as any)?.conversation_type,
-      target_user: (channelInfo as any)?.target_user,
-      id: (channelInfo as any)?.id,
-      allKeys: Object.keys(channelInfo)
-    });
-
-    // Check if it's a Conversation object (has type field from Conversation interface)
-    if ('type' in channelInfo && (channelInfo as Conversation).type) {
-      const conversationType = (channelInfo as Conversation).type;
-      logger.log('[determineMessageType] Found Conversation type:', conversationType);
-
-      switch (conversationType) {
-        case 'private_message':
-          return 'private-messages';
-        case 'group':
-          return 'group-messages';
-        default:
-          return 'channel-messages';
-      }
-    }
-
-    // Check if it's a Channel object with conversation_type metadata
-    if ('conversation_type' in channelInfo && (channelInfo as Channel).conversation_type) {
-      const conversationType = (channelInfo as Channel).conversation_type;
-      logger.log('[determineMessageType] Found Channel conversation_type:', conversationType);
-
-      switch (conversationType) {
-        case 'private_message':
-          return 'private-messages';
-        case 'group':
-          return 'group-messages';
-        default:
-          break;
-      }
-    }
-
-    // Check Channel type fields
-    const channelType = (channelInfo as Channel)?.type;
-    logger.log('[determineMessageType] Checking Channel type:', channelType);
-
-    switch (channelType) {
-      case 'private_message':
-      case 'dm':
-        return 'private-messages';
-      case 'group':
-        return 'group-messages';
-      case 'public':
-      case 'owner':
-        return 'channel-messages';
-      default:
-        // Final fallback: check for target_user (indicates DM)
-        if ((channelInfo as Channel)?.target_user) {
-          logger.log('[determineMessageType] Found target_user, treating as private message');
-          return 'private-messages';
-        }
-        logger.log('[determineMessageType] Using fallback channel-messages');
-        return 'channel-messages';
-    }
   }, []);
 
   // Send message
   const handleSendMessage = useCallback(async (e: React.FormEvent, messageInput: string) => {
     e.preventDefault();
-
-    // Basic validation
-    if (!messageInput?.trim() || !nickname || !selectedChannel) {
-      logger.warn('[handleSendMessage] Invalid input', {
-        hasMessage: !!messageInput?.trim(),
-        hasNickname: !!nickname,
-        hasChannel: !!selectedChannel
-      });
-      return;
-    }
+    if (!messageInput.trim() || !nickname || !selectedChannel) return;
 
     setLoading(true);
     clearError();
 
     try {
-      const trimmedMessage = messageInput.trim();
-
       if (isAuthenticated) {
-        // Get channel info - try selectedChannelInfo first, then fallback to dynamic lookup
-        let effectiveChannelInfo = selectedChannelInfo;
+        // Determine which API endpoint to use
+        const isPrivate = shouldUsePrivateMessageAPI(selectedChannelInfo);
+        const isGroup = shouldUseGroupMessageAPI(selectedChannelInfo);
 
-        if (!effectiveChannelInfo) {
-          try {
-            // Try to get from store first (both localChannels and conversations cache)
-            effectiveChannelInfo = localChannels.find(c => c.id === selectedChannel) ||
-                                 getConversation(selectedChannel) || null;
-
-            // If not found in store, fetch as conversation and cache it
-            if (!effectiveChannelInfo) {
-              logger.log('[handleSendMessage] Fetching and caching conversation details for:', selectedChannel);
-              const conversation = await getConversationDetails(selectedChannel);
-              setConversation(selectedChannel, conversation);
-              effectiveChannelInfo = conversation;
-            }
-          } catch (error) {
-            logger.warn('[handleSendMessage] Failed to fetch channel info:', error);
-            effectiveChannelInfo = null;
-          }
-        }
-
-        logger.info('[handleSendMessage] Sending authenticated message', {
-          channel: selectedChannel,
-          channelType: effectiveChannelInfo?.type,
-          messageLength: trimmedMessage.length
-        });
-
-        // Sign the message
+        // Sign the channel message (Authenticated User)
         const signedMsg = await signChannelMessage(
           selectedChannel,
-          nickname,
-          trimmedMessage,
-          'text'
+          nickname || "",
+          messageInput.trim(),
+          'text' // message type
         );
 
-        // Determine which API endpoint to use
-        const apiEndpoint = determineMessageType(effectiveChannelInfo);
-        logger.log(`[handleSendMessage] Using ${apiEndpoint} API`);
-
-        // Send via appropriate API
-        const messageParams = {
-          channel: signedMsg.channel,
-          content: signedMsg.content,
-          messageId: signedMsg.message_id,
-          timestamp: signedMsg.timestamp,
-          messagePubkey: signedMsg.message_pubkey,
-          messageSignature: signedMsg.message_signature,
-          messageType: signedMsg.message_type,
-          replyTo: signedMsg.reply_to
-        };
-
-        switch (apiEndpoint) {
-          case 'private-messages':
-            await apiSendPrivateMessage(
-              messageParams.channel,
-              messageParams.content,
-              messageParams.messageId,
-              messageParams.timestamp,
-              messageParams.messagePubkey,
-              messageParams.messageSignature,
-              messageParams.messageType,
-              messageParams.replyTo
-            );
-            break;
-          case 'group-messages':
-            await apiSendGroupMessage(
-              messageParams.channel,
-              messageParams.content,
-              messageParams.messageId,
-              messageParams.timestamp,
-              messageParams.messagePubkey,
-              messageParams.messageSignature,
-              messageParams.messageType,
-              messageParams.replyTo
-            );
-            break;
-          default:
-            await apiSendChannelMessage(
-              messageParams.channel,
-              messageParams.content,
-              messageParams.messageId,
-              messageParams.timestamp,
-              messageParams.messagePubkey,
-              messageParams.messageSignature,
-              messageParams.messageType,
-              messageParams.replyTo
-            );
-            break;
+        // Send the signed message via appropriate API
+        if (isPrivate) {
+          logger.log(`[useChannelActions] Using private-messages API for DM channel`);
+          await apiSendPrivateMessage(
+            signedMsg.channel,
+            signedMsg.content,
+            signedMsg.message_id,
+            signedMsg.timestamp,
+            signedMsg.message_pubkey,
+            signedMsg.message_signature,
+            signedMsg.message_type,
+            signedMsg.reply_to
+          );
+        } else if (isGroup) {
+          logger.log(`[useChannelActions] Using group-messages API for group channel`);
+          await apiSendGroupMessage(
+            signedMsg.channel,
+            signedMsg.content,
+            signedMsg.message_id,
+            signedMsg.timestamp,
+            signedMsg.message_pubkey,
+            signedMsg.message_signature,
+            signedMsg.message_type,
+            signedMsg.reply_to
+          );
+        } else {
+          logger.log(`[useChannelActions] Using enhanced channel-messages API for public channel type: ${selectedChannelInfo?.type}`);
+          await apiSendChannelMessage(
+            signedMsg.channel,
+            signedMsg.content,
+            signedMsg.message_id,
+            signedMsg.timestamp,
+            signedMsg.message_pubkey,
+            signedMsg.message_signature,
+            signedMsg.message_type,
+            signedMsg.reply_to
+          );
         }
-
       } else {
-        // Guest user: send directly via NATS
-        logger.info('[handleSendMessage] Sending guest message', {
-          channel: selectedChannel,
-          messageLength: trimmedMessage.length
-        });
-
-        await publishMessage(selectedChannel, nickname, trimmedMessage);
+        // Guest User: Send directly to NATS (unsigned)
+        await publishMessage(selectedChannel, nickname, messageInput.trim());
       }
 
-      // Clear input on success
       setMessageInput("");
-      logger.info('[handleSendMessage] Message sent successfully');
-
-    } catch (error) {
-      logger.error('[handleSendMessage] Failed to send message', error);
-      handleError(error, "Failed to send message");
+    } catch (err) {
+      handleError(err, "Failed to send message");
     } finally {
       setLoading(false);
     }
-  }, [
-    isAuthenticated,
-    nickname,
-    selectedChannel,
-    selectedChannelInfo,
-    publishMessage,
-    setMessageInput,
-    handleError,
-    clearError,
-    determineMessageType,
-    localChannels,
-    getConversation,
-    setConversation
-  ]);
+  }, [isAuthenticated, nickname, selectedChannel, selectedChannelInfo, publicKey, publishMessage, setMessageInput, handleError, clearError, shouldUsePrivateMessageAPI, shouldUseGroupMessageAPI, shouldUseChannelMessageAPI]);
 
   // Create channel
   const handleCreateChannel = useCallback(async (

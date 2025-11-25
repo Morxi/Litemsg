@@ -284,8 +284,7 @@ export function useChannelData({
     onChannelRefreshNeeded: refreshAllChannelData,
     onChannelShouldSubscribe: (channelId: string) => {
       // Auto-subscribe to new channels when they're added
-      const channelInfo = natsChannels.find(ch => ch.id === channelId);
-      subscribeToChannel(channelId, channelInfo).catch(err => {
+      subscribeToChannel(channelId).catch(err => {
         logger.error(`[useChannelData] Failed to auto-subscribe to channel ${channelId}:`, err);
       });
     }
@@ -305,9 +304,7 @@ export function useChannelData({
     if (selectedChannel && connected) {
       // Skip subscription for special system channels
       if (selectedChannel !== 'saved-messages') {
-        // Get channel info to determine subscription strategy
-        const channelInfo = natsChannels.find(ch => ch.id === selectedChannel);
-        subscribeToChannel(selectedChannel, channelInfo);
+        subscribeToChannel(selectedChannel);
       }
 
       // Mark channel as read when selected
@@ -323,7 +320,7 @@ export function useChannelData({
         return next;
       });
     }
-  }, [selectedChannel, connected, subscribeToChannel, setLastReadTimestamp, setUnreadCounts, natsChannels]);
+  }, [selectedChannel, connected, subscribeToChannel, setLastReadTimestamp, setUnreadCounts]);
 
   // Additional effect to handle clearing unread counts when already in a channel
   useEffect(() => {

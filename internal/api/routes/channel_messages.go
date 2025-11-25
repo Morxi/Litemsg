@@ -92,9 +92,12 @@ func SendChannelMessage(e *core.RequestEvent, natsManager *nats.Manager) error {
 	}
 
 	// Enhanced permission checking (includes group-specific logic)
+	log.Printf("[API] Checking send permissions for channel %s, user %v", channel.Id, userRecord != nil)
 	if err := checkChannelSendPermissions(e, channel, userRecord); err != nil {
+		log.Printf("[API] Send permissions failed: %v", err)
 		return err
 	}
+	log.Printf("[API] Send permissions passed")
 
 	// Create message object
 	msg := nats.Message{
@@ -111,14 +114,23 @@ func SendChannelMessage(e *core.RequestEvent, natsManager *nats.Manager) error {
 	}
 
 	log.Printf("[API] Publishing message to NATS: ID=%s, Channel=%s, Content=%.50s", msg.ID, msg.Channel, msg.Content)
+	log.Printf("[API] NATS Subject: chat.%s", msg.Channel)
+	log.Printf("[API] NATS Manager Connected: %v", natsManager != nil)
+
+	// Check NATS manager connection status
+	if natsManager == nil {
+		log.Printf("[API] ERROR: NATS manager is nil!")
+		return e.InternalServerError("NATS manager not initialized", nil)
+	}
 
 	// Publish to NATS
 	if err := natsManager.PublishMessage(msg); err != nil {
 		log.Printf("[API] Failed to publish message to NATS: %v", err)
+		log.Printf("[API] Error details: %+v", err)
 		return e.BadRequestError("Failed to send message", err)
 	}
 
-	log.Printf("[API] Successfully published message to NATS")
+	log.Printf("[API] Successfully published message to NATS subject: chat.%s", msg.Channel)
 
 	// Persist to database if channel requires it
 	if channel.GetBool("persist_messages") {
@@ -660,8 +672,8 @@ func SearchChannelMessages(e *core.RequestEvent) error {
 
 // checkChannelReadPermissions checks if user can read messages from the channel
 func checkChannelReadPermissions(e *core.RequestEvent, channel *core.Record, userRecord *core.Record) error {
-	// Check if channel is public
-	if channel.GetString("visibility") == "public" {
+	// Check if channel is public (using is_private field)
+	if !channel.GetBool("is_private") {
 		return nil
 	}
 

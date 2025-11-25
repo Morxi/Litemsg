@@ -3,6 +3,7 @@ package routes
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"log"
 	"strconv"
 	"time"
 
@@ -125,11 +126,15 @@ func fetchPersistedMessagesByID(app core.App, channelId string, limit int, offse
 			}
 		}
 
-		// Parse timestamp
-		parsedTime, err := time.Parse(time.RFC3339, row.Timestamp)
+		// Parse timestamp - PocketBase database format
+		log.Printf("[Utils] Parsing timestamp '%s' for message %s", row.Timestamp, row.MessageId)
+		parsedTime, err := time.Parse("2006-01-02 15:04:05.000Z", row.Timestamp)
 		if err != nil {
-			// Fallback to current time if parsing fails
+			// Log the error and use current time as fallback
+			log.Printf("[Utils] Failed to parse timestamp '%s' for message %s: %v", row.Timestamp, row.MessageId, err)
 			parsedTime = time.Now()
+		} else {
+			log.Printf("[Utils] Successfully parsed timestamp '%s' to '%v' for message %s", row.Timestamp, parsedTime, row.MessageId)
 		}
 
 		messages = append(messages, nats.Message{

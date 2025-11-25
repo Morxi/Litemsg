@@ -2,8 +2,9 @@ import { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { useSavedMessages, type SavedMessage } from '@/hooks/useSavedMessages';
+import { useNatsClient, type SavedMessage } from '@/hooks/useNatsClient';
 import { logger } from '@/lib/logger';
+import { apiRequest } from '@/lib/api';
 import { UserAvatar } from '@/components/UserAvatar';
 import { UserBadge } from '@/components/UserBadge';
 import {
@@ -31,14 +32,11 @@ export default function SavedMessageChatArea({
     return null;
   }
 
-  const {
-    savedMessages,
-    isLoading,
-    saveMessageToChannel,
-    refresh
-  } = useSavedMessages();
+  const { subscribeToSavedMessages, unsubscribeFromSavedMessages, saveMessageToChannel } = useNatsClient();
+  const [messages, setMessages] = useState<SavedMessage[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [messageInput, setMessageInput] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
   const [showFilters, setShowFilters] = useState(false);
   const [category, setCategory] = useState<string>('all');
   const [starredOnly, setStarredOnly] = useState(false);
@@ -48,16 +46,17 @@ export default function SavedMessageChatArea({
   const [isSaving, setIsSaving] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const subscriptionRef = useRef<boolean>(false);
 
   // Filter and sort messages
-  const filteredMessages = savedMessages.filter(msg => {
+  const filteredMessages = messages.filter(msg => {
     // Filter by search term
     if (searchTerm) {
       const lowerSearch = searchTerm.toLowerCase();
-      if (!msg.content?.toLowerCase().includes(lowerSearch) &&
-          !msg.channel_name.toLowerCase().includes(lowerSearch) &&
-          !msg.sender_nickname.toLowerCase().includes(lowerSearch) &&
-          !msg.category.toLowerCase().includes(lowerSearch) &&
+      if (!msg.content.toLowerCase().includes(lowerSearch) &&
+          !msg.channelName.toLowerCase().includes(lowerSearch) &&
+          !msg.senderNickname.toLowerCase().includes(lowerSearch) &&
+          !(msg.category && msg.category.toLowerCase().includes(lowerSearch)) &&
           !(msg.notes && msg.notes.toLowerCase().includes(lowerSearch))) {
         return false;
       }
@@ -74,14 +73,14 @@ export default function SavedMessageChatArea({
     }
 
     // Filter by message type
-    if (messageType !== 'all' && msg.message_type !== messageType) {
+    if (messageType !== 'all' && msg.messageType !== messageType) {
       return false;
     }
 
     // Filter by date range
     if (dateRange !== 'all') {
       const now = new Date();
-      const msgDate = new Date(msg.created_at);
+      const msgDate = new Date(msg.savedAt);
 
       switch (dateRange) {
         case 'today':
@@ -102,7 +101,7 @@ export default function SavedMessageChatArea({
   }).sort((a, b) => {
     switch (sortBy) {
       case 'saved_at':
-        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime(); // Newest first
+        return new Date(b.savedAt).getTime() - new Date(a.savedAt).getTime(); // Newest first
       case 'category':
         const aCat = a.category || '';
         const bCat = b.category || '';
@@ -117,9 +116,110 @@ export default function SavedMessageChatArea({
   // Auto scroll to bottom when new messages arrive
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [savedMessages]);
+  }, [messages]);
 
-  
+  // Load saved messages from API and subscribe to updates
+  useEffect(() => {
+    // Prevent double subscription in React strict mode
+    if (subscriptionRef.current) {
+      return;
+    }
+    subscriptionRef.current = true;
+
+    loadSavedMessages();
+
+    const handleSavedMessage = (message: SavedMessage) => {
+      setMessages(prev => {
+        // Check if message already exists
+        const existingIndex = prev.findIndex(m => m.id === message.id);
+        if (existingIndex >= 0) {
+          const updated = [...prev];
+          updated[existingIndex] = message;
+          return updated;
+        }
+        return [message, ...prev];
+      });
+      setIsLoading(false);
+    };
+
+    const handleSavedMessageDeleted = (messageId: string) => {
+      setMessages(prev => prev.filter(m => m.id !== messageId));
+    };
+
+    let cleanupInterval: NodeJS.Timeout | null = null;
+
+    // Only subscribe if not already subscribed
+    try {
+      subscribeToSavedMessages(handleSavedMessage, handleSavedMessageDeleted);
+    } catch (error) {
+      logger.warn('Failed to subscribe to saved messages updates, will use API polling fallback');
+      // Fallback: set up polling for updates if NATS is not available
+      cleanupInterval = setInterval(loadSavedMessages, 30000); // Poll every 30 seconds
+    }
+
+    return () => {
+      subscriptionRef.current = false;
+      unsubscribeFromSavedMessages();
+      if (cleanupInterval) {
+        clearInterval(cleanupInterval);
+      }
+    };
+  }, [subscribeToSavedMessages, unsubscribeFromSavedMessages]); // Add back dependencies
+
+  const loadSavedMessages = async () => {
+    try {
+      setIsLoading(true);
+      const response = await apiRequest<{
+        success: boolean;
+        data: {
+          messages: any[];
+          total: number;
+          limit: number;
+          offset: number;
+        };
+      }>({
+        method: 'GET',
+        path: '/messages/saved',
+      });
+
+      // Convert API response to SavedMessage format
+      const savedMessages: SavedMessage[] = response.data.messages.map((msg: any) => {
+        // Debug: Log timestamp formats
+        if (msg.savedAt) {
+          logger.log('savedAt timestamp:', msg.savedAt, 'Type:', typeof msg.savedAt);
+        }
+        if (msg.originalTimestamp) {
+          logger.log('originalTimestamp:', msg.originalTimestamp, 'Type:', typeof msg.originalTimestamp);
+        }
+
+        return {
+          id: msg.id,
+          messageId: msg.messageId,
+          channelId: msg.channelId,
+          channelName: msg.channelName,
+          senderNickname: msg.senderNickname,
+          senderPubkey: msg.senderPubkey,
+          content: msg.content,
+          messageType: msg.messageType,
+          originalTimestamp: msg.originalTimestamp,
+          attachments: msg.attachments,
+          category: msg.category,
+          notes: msg.notes,
+          starred: msg.starred,
+          savedAt: msg.savedAt,
+          created: msg.created,
+          updated: msg.updated,
+        };
+      });
+
+      setMessages(savedMessages);
+      setIsLoading(false);
+    } catch (error) {
+      logger.error('Failed to load saved messages:', error);
+      setIsLoading(false);
+    }
+  };
+
   const handleSendMessage = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 

@@ -316,8 +316,11 @@ func (m *Manager) handleSubscribe(client *Client, msg *WSMessage) {
 	// Translate subject for user if they have a topic mapping
 	subject := m.translateSubjectForUser(client, msg.Subject)
 
+	log.Printf("[WebSocket] Client %s subscribing to subject: %s (original: %s)", client.ID, subject, msg.Subject)
+
 	subID := fmt.Sprintf("%s_%s", client.ID, subject)
 	if _, exists := client.Subs[subID]; exists {
+		log.Printf("[WebSocket] Client %s already subscribed to %s", client.ID, subject)
 		m.sendError(client, "Already subscribed to subject", msg.RequestID)
 		return
 	}
@@ -326,20 +329,24 @@ func (m *Manager) handleSubscribe(client *Client, msg *WSMessage) {
 	var err error
 
 	if msg.Queue != "" {
+		log.Printf("[WebSocket] Client %s queue subscribing to %s with queue %s", client.ID, subject, msg.Queue)
 		sub, err = client.NC.QueueSubscribe(subject, msg.Queue, func(natsMsg *nats.Msg) {
 			m.forwardNATSMessage(client, natsMsg)
 		})
 	} else {
+		log.Printf("[WebSocket] Client %s subscribing to %s", client.ID, subject)
 		sub, err = client.NC.Subscribe(subject, func(natsMsg *nats.Msg) {
 			m.forwardNATSMessage(client, natsMsg)
 		})
 	}
 
 	if err != nil {
+		log.Printf("[WebSocket] Client %s subscription failed for %s: %v", client.ID, subject, err)
 		m.sendError(client, fmt.Sprintf("Subscription failed: %v", err), msg.RequestID)
 		return
 	}
 
+	log.Printf("[WebSocket] Client %s successfully subscribed to %s", client.ID, subject)
 	client.Subs[subID] = sub
 
 	response := WSMessage{

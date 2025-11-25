@@ -313,51 +313,6 @@ export async function getAllChannels(): Promise<PublicChannel[]> {
   return response.channels || [];
 }
 
-export async function getChannelDetails(id: string): Promise<Channel> {
-  return apiRequest<Channel>({
-    method: 'GET',
-    path: `/channels/${id}`,
-    requiresAuth: true,
-  });
-}
-
-// Get channel type by ID - tries both channels and conversations
-export async function getChannelType(id: string): Promise<{
-  type: string;     // "channel" or "conversation"
-  sub_type: string; // "public", "private", "private_message", "group", etc.
-}> {
-  return apiRequest<{ type: string; sub_type: string }>({
-    method: 'GET',
-    path: `/channel-type/${id}`,
-    requiresAuth: true,
-  });
-}
-
-// Get unified channel info by ID - tries both channels and conversations
-export async function getUnifiedChannelInfo(id: string): Promise<{
-  id: string;
-  name: string;
-  type: string;        // "channel" or "conversation"
-  sub_type: string;    // "public", "private", "private_message", "group", etc.
-  description: string;
-  avatar?: string;
-  channel_data?: any;  // Full channel data
-}> {
-  return apiRequest<{
-    id: string;
-    name: string;
-    type: string;
-    sub_type: string;
-    description: string;
-    avatar?: string;
-    channel_data?: any;
-  }>({
-    method: 'GET',
-    path: `/channel-info/${id}`,
-    requiresAuth: true,
-  });
-}
-
 export async function getChannelsForUser(forceAdminView?: boolean): Promise<PublicChannel[]> {
   if (forceAdminView === true) {
     // Force admin view
@@ -668,7 +623,12 @@ export async function sendPrivateMessage(
   replyTo?: string
 ): Promise<ApiSuccessResponse> {
   const body: any = {
+    conversation_id: conversationId,
     content,
+    message_id: messageId,
+    timestamp,
+    message_pubkey: messagePubkey,
+    message_signature: messageSignature,
   };
 
   if (messageType) {
@@ -681,7 +641,7 @@ export async function sendPrivateMessage(
 
   return apiRequest<ApiSuccessResponse>({
     method: 'POST',
-    path: `/conversations/${conversationId}/messages`,
+    path: '/private-messages',
     body,
   });
 }
