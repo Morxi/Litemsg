@@ -3,7 +3,6 @@ import { useNatsClient, type ChannelEvent, type Message as NatsMessage } from "@
 import { useUserMetadata } from "@/hooks/useUserMetadata";
 import { logger } from "@/lib/logger";
 import { getUserChannels, getPublicChannels, type UserChannel } from "@/lib/api";
-import { useDashboardStore } from "@/store/dashboardStore";
 import type { Channel } from "@/hooks/useNatsClient";
 
 interface UseChannelDataProps {
@@ -19,6 +18,8 @@ interface UseChannelDataProps {
   setUserChannels: (channels: UserChannel[]) => void;
   setEnableUserSorting: (enabled: boolean) => void;
   setIsLoadingUserChannels: (loading: boolean) => void;
+  // 新增：显式传递 localChannels，避免隐式依赖
+  localChannels: Channel[];
 }
 
 /**
@@ -38,15 +39,15 @@ export function useChannelData({
   setLocalChannels,
   setUserChannels,
   setEnableUserSorting,
-  setIsLoadingUserChannels
+  setIsLoadingUserChannels,
+  localChannels // 显式传递，避免隐式依赖
 }: UseChannelDataProps) {
   const { getUserMetadata, prefetchUsers } = useUserMetadata();
-  const { localChannels } = useDashboardStore();
   const setChannelListRef = useRef<((channels: Channel[]) => void) | null>(null);
 
   // 使用 ref 存储最新的状态值，避免回调闭包陷阱
   const selectedChannelRef = useRef(selectedChannel);
-  const localChannelsRef = useRef(localChannels);
+  const localChannelsRef = useRef(localChannels); // 现在使用传入的 localChannels
   const autoSwitchRef = useRef(autoSwitchOnNewMessage);
   const publicKeyRef = useRef(publicKey);
 

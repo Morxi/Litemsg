@@ -2,65 +2,99 @@ import { useDashboardStore } from './dashboardStore';
 
 // UI State selectors - for layout, dialogs, and visual states
 export const useUIState = () => {
-  const store = useDashboardStore();
+  const isSettingsOpen = useDashboardStore(state => state.isSettingsOpen);
+  const setIsSettingsOpen = useDashboardStore(state => state.setIsSettingsOpen);
+  const isExportKeyOpen = useDashboardStore(state => state.isExportKeyOpen);
+  const setIsExportKeyOpen = useDashboardStore(state => state.setIsExportKeyOpen);
+  const showPrivateKey = useDashboardStore(state => state.showPrivateKey);
+  const setShowPrivateKey = useDashboardStore(state => state.setShowPrivateKey);
+  const copySuccess = useDashboardStore(state => state.copySuccess);
+  const setCopySuccess = useDashboardStore(state => state.setCopySuccess);
+  const mobileMenuOpen = useDashboardStore(state => state.mobileMenuOpen);
+  const setMobileMenuOpen = useDashboardStore(state => state.setMobileMenuOpen);
+  const contextMenu = useDashboardStore(state => state.contextMenu);
+  const setContextMenu = useDashboardStore(state => state.setContextMenu);
+  const messageContextMenu = useDashboardStore(state => state.messageContextMenu);
+  const setMessageContextMenu = useDashboardStore(state => state.setMessageContextMenu);
+  const showServerStats = useDashboardStore(state => state.showServerStats);
+  const setShowServerStats = useDashboardStore(state => state.setShowServerStats);
+
   return {
-    isSettingsOpen: store.isSettingsOpen,
-    setIsSettingsOpen: store.setIsSettingsOpen,
-    isExportKeyOpen: store.isExportKeyOpen,
-    setIsExportKeyOpen: store.setIsExportKeyOpen,
-    showPrivateKey: store.showPrivateKey,
-    setShowPrivateKey: store.setShowPrivateKey,
-    copySuccess: store.copySuccess,
-    setCopySuccess: store.setCopySuccess,
-    mobileMenuOpen: store.mobileMenuOpen,
-    setMobileMenuOpen: store.setMobileMenuOpen,
-    contextMenu: store.contextMenu,
-    setContextMenu: store.setContextMenu,
-    messageContextMenu: store.messageContextMenu,
-    setMessageContextMenu: store.setMessageContextMenu,
-    showServerStats: store.showServerStats,
-    setShowServerStats: store.setShowServerStats,
+    isSettingsOpen,
+    setIsSettingsOpen,
+    isExportKeyOpen,
+    setIsExportKeyOpen,
+    showPrivateKey,
+    setShowPrivateKey,
+    copySuccess,
+    setCopySuccess,
+    mobileMenuOpen,
+    setMobileMenuOpen,
+    contextMenu,
+    setContextMenu,
+    messageContextMenu,
+    setMessageContextMenu,
+    showServerStats,
+    setShowServerStats,
   };
 };
 
 // Message input state selector - for chat input functionality
 export const useMessageInput = () => {
-  const store = useDashboardStore();
+  const messageInput = useDashboardStore(state => state.messageInput);
+  const setMessageInput = useDashboardStore(state => state.setMessageInput);
   return {
-    messageInput: store.messageInput,
-    setMessageInput: store.setMessageInput,
+    messageInput,
+    setMessageInput,
   };
 };
 
 // Auto-switch settings selector - for notification behavior
 export const useAutoSwitchSettings = () => {
-  const store = useDashboardStore();
+  const autoSwitchOnNewMessage = useDashboardStore(state => state.autoSwitchOnNewMessage);
+  const toggleAutoSwitch = useDashboardStore(state => state.toggleAutoSwitch);
   return {
-    autoSwitchOnNewMessage: store.autoSwitchOnNewMessage,
-    toggleAutoSwitch: store.toggleAutoSwitch,
+    autoSwitchOnNewMessage,
+    toggleAutoSwitch,
   };
 };
 
 // Channel management selectors - for channel operations
 export const useChannelManagement = () => {
-  const store = useDashboardStore();
+  const selectedChannel = useDashboardStore(state => state.selectedChannel);
+  const setSelectedChannel = useDashboardStore(state => state.setSelectedChannel);
+  const channelDialogOpen = useDashboardStore(state => state.channelDialogOpen);
+  const setChannelDialogOpen = useDashboardStore(state => state.setChannelDialogOpen);
+  const editChannelDialogOpen = useDashboardStore(state => state.editChannelDialogOpen);
+  const setEditChannelDialogOpen = useDashboardStore(state => state.setEditChannelDialogOpen);
+  const deleteChannelDialogOpen = useDashboardStore(state => state.deleteChannelDialogOpen);
+  const setDeleteChannelDialogOpen = useDashboardStore(state => state.setDeleteChannelDialogOpen);
+  const channelToDelete = useDashboardStore(state => state.channelToDelete);
+  const setChannelToDelete = useDashboardStore(state => state.setChannelToDelete);
+  const leaveChannelDialogOpen = useDashboardStore(state => state.leaveChannelDialogOpen);
+  const setLeaveChannelDialogOpen = useDashboardStore(state => state.setLeaveChannelDialogOpen);
+  const channelToLeave = useDashboardStore(state => state.channelToLeave);
+  const setChannelToLeave = useDashboardStore(state => state.setChannelToLeave);
+  const errorMessage = useDashboardStore(state => state.errorMessage);
+  const setErrorMessage = useDashboardStore(state => state.setErrorMessage);
+
   return {
-    selectedChannel: store.selectedChannel,
-    setSelectedChannel: store.setSelectedChannel,
-    channelDialogOpen: store.channelDialogOpen,
-    setChannelDialogOpen: store.setChannelDialogOpen,
-    editChannelDialogOpen: store.editChannelDialogOpen,
-    setEditChannelDialogOpen: store.setEditChannelDialogOpen,
-    deleteChannelDialogOpen: store.deleteChannelDialogOpen,
-    setDeleteChannelDialogOpen: store.setDeleteChannelDialogOpen,
-    channelToDelete: store.channelToDelete,
-    setChannelToDelete: store.setChannelToDelete,
-    leaveChannelDialogOpen: store.leaveChannelDialogOpen,
-    setLeaveChannelDialogOpen: store.setLeaveChannelDialogOpen,
-    channelToLeave: store.channelToLeave,
-    setChannelToLeave: store.setChannelToLeave,
-    errorMessage: store.errorMessage,
-    setErrorMessage: store.setErrorMessage,
+    selectedChannel,
+    setSelectedChannel,
+    channelDialogOpen,
+    setChannelDialogOpen,
+    editChannelDialogOpen,
+    setEditChannelDialogOpen,
+    deleteChannelDialogOpen,
+    setDeleteChannelDialogOpen,
+    channelToDelete,
+    setChannelToDelete,
+    leaveChannelDialogOpen,
+    setLeaveChannelDialogOpen,
+    channelToLeave,
+    setChannelToLeave,
+    errorMessage,
+    setErrorMessage,
   };
 };
 
@@ -106,18 +140,28 @@ export const useUnreadState = () => {
 
 // User metadata and channels selector - for user data
 export const useUserChannels = () => {
-  const store = useDashboardStore();
+  const localChannels = useDashboardStore(state => state.localChannels);
+  const setLocalChannels = useDashboardStore(state => state.setLocalChannels);
+  const userChannels = useDashboardStore(state => state.userChannels);
+  const setUserChannels = useDashboardStore(state => state.setUserChannels);
+  const isLoadingUserChannels = useDashboardStore(state => state.isLoadingUserChannels);
+  const setIsLoadingUserChannels = useDashboardStore(state => state.setIsLoadingUserChannels);
+  const enableUserSorting = useDashboardStore(state => state.enableUserSorting);
+  const setEnableUserSorting = useDashboardStore(state => state.setEnableUserSorting);
+  const userMetadataMap = useDashboardStore(state => state.userMetadataMap);
+  const setUserMetadataMap = useDashboardStore(state => state.setUserMetadataMap);
+
   return {
-    localChannels: store.localChannels,
-    setLocalChannels: store.setLocalChannels,
-    userChannels: store.userChannels,
-    setUserChannels: store.setUserChannels,
-    isLoadingUserChannels: store.isLoadingUserChannels,
-    setIsLoadingUserChannels: store.setIsLoadingUserChannels,
-    enableUserSorting: store.enableUserSorting,
-    setEnableUserSorting: store.setEnableUserSorting,
-    userMetadataMap: store.userMetadataMap,
-    setUserMetadataMap: store.setUserMetadataMap,
+    localChannels,
+    setLocalChannels,
+    userChannels,
+    setUserChannels,
+    isLoadingUserChannels,
+    setIsLoadingUserChannels,
+    enableUserSorting,
+    setEnableUserSorting,
+    userMetadataMap,
+    setUserMetadataMap,
   };
 };
 
