@@ -295,6 +295,7 @@ func createAutoRegisteredUser(app core.App, pubkeyHex string) (*core.Record, err
 	record.Set("pubkey", pubkeyHex)
 	record.Set("site_host", siteName)
 	record.Set("is_admin", false)
+	record.Set("private_message_policy", "anyone") // Default to allow messages from anyone
 
 	if err := app.Save(record); err != nil {
 		return nil, apis.NewInternalServerError("Failed to create auto-registered user", err)

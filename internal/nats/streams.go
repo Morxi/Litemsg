@@ -16,8 +16,8 @@ const (
 	channelStreamPrefix    = "CHAT_"
 	channelConsumerPrefix  = "chat_persister_"
 	legacyStreamName       = "CHAT_MESSAGES"
-	defaultChannelMaxAge   = 7 * 24 * time.Hour
-	defaultChannelMaxMsgs  = 1000
+	defaultChannelMaxAge   = 10 * time.Second  // 消息10秒后过期
+	defaultChannelMaxMsgs  = 100               // 每个主题保留100条消息
 	defaultChannelAckWait  = 30 * time.Second
 	defaultChannelMaxAck   = 1000
 	channelSubjectTemplate = "chat.%s"
@@ -60,35 +60,31 @@ func ensureStreamForChannelWithApp(js nats.JetStreamContext, channelID string, a
 		return err
 	}
 
-	// Default retention settings
+	// WorkQueue Policy settings - 消费即删除
 	maxAge := defaultChannelMaxAge
 	maxMsgs := int64(defaultChannelMaxMsgs)
 
-	// Fetch channel-specific retention settings from DB if app is provided
+	// WorkQueue 策略：固定使用默认配置
 	if app != nil {
-		record, err := app.FindRecordById("channels", channelID)
+		_, err := app.FindRecordById("channels", channelID)
 		if err == nil {
-			// Get max_age_days from channel
-			if maxAgeDays := record.GetInt("max_age_days"); maxAgeDays > 0 {
-				maxAge = time.Duration(maxAgeDays) * 24 * time.Hour
-				log.Printf("[Streams] Channel %s: Using retention time of %d days", channelID, maxAgeDays)
-			}
-			// Get max_msgs from channel
-			if maxMsgsFromDB := record.GetInt("max_msgs"); maxMsgsFromDB > 0 {
-				maxMsgs = int64(maxMsgsFromDB)
-				log.Printf("[Streams] Channel %s: Using max messages of %d", channelID, maxMsgs)
-			}
+			// 对于 WorkQueue，我们固定使用较短的保留时间
+			// 消息被消费后立即删除，未消费的消息10秒后过期
+			maxAge = defaultChannelMaxAge
+			maxMsgs = int64(defaultChannelMaxMsgs)
+			log.Printf("[Streams] Channel %s: Using WorkQueue Policy with %d max messages per subject, %v max age",
+				channelID, maxMsgs, maxAge)
 		}
 	}
 
 	_, err := js.AddStream(&nats.StreamConfig{
 		Name:              streamName,
 		Subjects:          []string{subject},
-		Retention:         nats.LimitsPolicy,
-		MaxMsgsPerSubject: maxMsgs,
-		Discard:           nats.DiscardOld,
+		Retention:         nats.WorkQueuePolicy, // 🚀 WorkQueue Policy - 消费即删除
+		MaxMsgsPerSubject: maxMsgs,               // 每个主题保留100条消息
+		Discard:           nats.DiscardOld,       // 丢弃旧消息
 		Storage:           nats.FileStorage,
-		MaxAge:            maxAge,
+		MaxAge:            maxAge,                // 10秒后过期
 	})
 	return err
 }
@@ -109,12 +105,13 @@ func ensureConsumerForChannel(js nats.JetStreamContext, channelID string) error 
 
 	_, err := js.AddConsumer(streamName, &nats.ConsumerConfig{
 		Durable:       consumerName,
-		AckPolicy:     nats.AckExplicitPolicy,
-		DeliverPolicy: nats.DeliverAllPolicy,
-		ReplayPolicy:  nats.ReplayInstantPolicy,
+		AckPolicy:     nats.AckExplicitPolicy,    // 显式确认
+		DeliverPolicy: nats.DeliverAllPolicy,     // 投递所有消息
+		ReplayPolicy:  nats.ReplayInstantPolicy,  // 立即重放
 		MaxAckPending: defaultChannelMaxAck,
 		AckWait:       defaultChannelAckWait,
 		FilterSubject: channelSubject(channelID),
+		MaxDeliver:    1, // 🚀 最多投递1次 - 消费即删除
 	})
 	return err
 }

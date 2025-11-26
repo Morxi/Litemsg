@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useRef, useMemo } from "react";
 import type { Message } from "@/components/dashboard/types";
 
 interface UseMessageLoaderProps {
@@ -16,6 +16,11 @@ interface UseMessageLoaderReturn {
     addMessages: (newMessages: Message[], prepend?: boolean) => void;
     resetMessages: (messages?: Message[]) => void;
     totalCount: number;
+    setTotalCount: (count: number) => void;
+    // 新增：获取虚拟数组（包含占位符）
+    virtualMessages: (Message | null)[];
+    // 新增：检查某个索引的消息是否已加载
+    isMessageLoaded: (index: number) => boolean;
 }
 
 export function useMessageLoader({
@@ -29,8 +34,48 @@ export function useMessageLoader({
     const [totalCount, setTotalCount] = useState(initialMessages.length);
 
     // 追踪已加载的页面
-    const loadedPagesRef = useRef<Set<number>>(new Set([0])); // 第0页是初始消息
-    const currentPageRef = useRef(0);
+    const loadedPagesRef = useRef<Set<number>>(new Set()); // 还没有加载任何历史页面
+    const currentPageRef = useRef(-1);
+    const messagesLengthRef = useRef(messages.length);
+
+    // 追踪已加载消息的范围（相对于总消息数）
+    const [loadedRange, setLoadedRange] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
+
+    // 创建虚拟数组（包含占位符）
+    const virtualMessages = useMemo(() => {
+        console.log(`[useMessageLoader] Creating virtualMessages: totalCount=${totalCount}, messages.length=${messages.length}, loadedRange=`, loadedRange);
+
+        if (totalCount === 0) {
+            console.log('[useMessageLoader] Total count is 0, returning empty array');
+            return [];
+        }
+
+        const result: (Message | null)[] = new Array(totalCount);
+        console.log(`[useMessageLoader] Created result array with length ${totalCount}`);
+
+        // 将已加载的消息填充到对应位置
+        messages.forEach((message, localIndex) => {
+            // 计算这个消息在总列表中的实际位置
+            const globalIndex = loadedRange.start + localIndex;
+            if (globalIndex >= 0 && globalIndex < totalCount) {
+                result[globalIndex] = message;
+                console.log(`[useMessageLoader] Mapped message at localIndex ${localIndex} to globalIndex ${globalIndex}`);
+            }
+        });
+
+        console.log(`[useMessageLoader] VirtualMessages created. Filled slots: ${result.filter(m => m !== null).length}, Total slots: ${result.length}`);
+        return result;
+    }, [totalCount, messages, loadedRange]);
+
+    // 检查某个索引的消息是否已加载
+    const isMessageLoaded = useCallback((index: number) => {
+        return index >= 0 && index < totalCount && virtualMessages[index] !== null;
+    }, [virtualMessages, totalCount]);
+
+    // 更新消息长度 ref
+    const updateMessagesLength = useCallback((newMessages: Message[]) => {
+        messagesLengthRef.current = newMessages.length;
+    }, []);
 
     // 加载更多历史消息
     const loadMore = useCallback(async () => {
@@ -86,6 +131,14 @@ export function useMessageLoader({
                         });
 
                         console.log(`[useMessageLoader] Merged and sorted ${sortedMessages.length} total messages`);
+                        updateMessagesLength(sortedMessages);
+
+                        // 更新加载范围
+                        setLoadedRange(prev => ({
+                            start: Math.max(0, prev.start - filteredNewMessages.length),
+                            end: prev.end
+                        }));
+
                         return sortedMessages;
                     }
                     return prevMessages;
@@ -93,7 +146,6 @@ export function useMessageLoader({
 
                 loadedPagesRef.current.add(nextPage);
                 currentPageRef.current = nextPage;
-                setTotalCount(prev => prev + newMessages.length);
             } else {
                 setHasMore(false);
             }
@@ -113,33 +165,78 @@ export function useMessageLoader({
             if (exists) {
                 return prevMessages;
             }
-            return [...prevMessages, newMessage];
+            const newMessages = [...prevMessages, newMessage];
+            updateMessagesLength(newMessages);
+            return newMessages;
         });
         setTotalCount(prev => prev + 1);
-    }, []);
+    }, [updateMessagesLength]);
 
     // 批量添加消息（用于初始化或批量操作）
     const addMessages = useCallback((newMessages: Message[], prepend = false) => {
         if (newMessages.length === 0) return;
 
         setMessages(prevMessages => {
-            if (prepend) {
-                return [...newMessages, ...prevMessages];
-            } else {
-                return [...prevMessages, ...newMessages];
-            }
+            const resultMessages = prepend ? [...newMessages, ...prevMessages] : [...prevMessages, ...newMessages];
+            updateMessagesLength(resultMessages);
+            return resultMessages;
         });
         setTotalCount(prev => prev + newMessages.length);
-    }, []);
+    }, [updateMessagesLength]);
 
     // 重置消息列表
     const resetMessages = useCallback((newMessages: Message[] = []) => {
         setMessages(newMessages);
+        updateMessagesLength(newMessages);
+
+        // 不要直接设置 totalCount，等待外部通过 setTotalCount 设置
+        // 这里先设置为消息数量，但会在 setTotalCountFromStore 中被更新
         setTotalCount(newMessages.length);
+
         setHasMore(true);
         setIsLoadingMore(false);
-        loadedPagesRef.current = new Set(newMessages.length > 0 ? [0] : []);
-        currentPageRef.current = 0;
+        loadedPagesRef.current = new Set(); // 还没有加载任何历史页面
+        currentPageRef.current = -1; // 从 -1 开始，这样第一次 loadMore 会加载 page 0
+
+        console.log(`[useMessageLoader] resetMessages called with ${newMessages.length} messages`);
+
+        // 初始加载范围：假设我们加载的是最新50条消息
+        if (newMessages.length > 0) {
+            // 我们不知道真正的总数，先假设就是我们有的消息数量
+            // 这会在 setTotalCountFromStore 中被修正
+            setLoadedRange({
+                start: 0,
+                end: newMessages.length - 1
+            });
+        } else {
+            setLoadedRange({ start: 0, end: 0 });
+        }
+    }, [updateMessagesLength]);
+
+    // 设置总消息数（从store同步）
+    const setTotalCountFromStore = useCallback((count: number) => {
+        console.log(`[useMessageLoader] setTotalCountFromStore called with: ${count}`);
+        setTotalCount(count);
+
+        // 更新 loadedRange，假设我们当前的消息是最新的
+        setLoadedRange(prev => {
+            const currentMessagesLength = messagesLengthRef.current;
+            const newStart = Math.max(0, count - currentMessagesLength);
+            const newEnd = count - 1;
+
+            console.log(`[useMessageLoader] Updating loadedRange from [${prev.start}, ${prev.end}] to [${newStart}, ${newEnd}]`);
+
+            return {
+                start: newStart,
+                end: newEnd
+            };
+        });
+
+        // 使用 ref 获取当前消息数量
+        const currentMessagesLength = messagesLengthRef.current;
+        const hasMore = currentMessagesLength < count;
+        setHasMore(hasMore);
+        console.log(`[useMessageLoader] setTotalCount: ${count}, current messages: ${currentMessagesLength}, hasMore: ${hasMore}`);
     }, []);
 
     return {
@@ -150,6 +247,9 @@ export function useMessageLoader({
         addNewMessage,
         addMessages,
         resetMessages,
-        totalCount
+        totalCount,
+        setTotalCount: setTotalCountFromStore,
+        virtualMessages,
+        isMessageLoaded
     };
 }

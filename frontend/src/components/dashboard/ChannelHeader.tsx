@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Activity, Database, Hash, Menu, Zap, User, Lock, Bookmark } from "lucide-react";
 import { memo } from "react";
+import { toast } from "sonner";
 import type { Channel } from "@/hooks/useNatsClient";
 
 interface ChannelHeaderProps {
@@ -20,6 +21,16 @@ function ChannelHeader({
     showServerStats,
     onToggleServerStats
 }: ChannelHeaderProps) {
+    // Handle click on persistent badge to show message count
+    const handlePersistBadgeClick = () => {
+        console.log('[ChannelHeader] Persist badge clicked!', selectedChannelInfo);
+        if (selectedChannelInfo?.persist_messages) {
+            const messageCount = selectedChannelInfo.message_count || 0;
+            console.log('[ChannelHeader] Showing toast for message count:', messageCount);
+            toast.info(`Channel "${selectedChannelInfo.name}" has ${messageCount.toLocaleString()} persisted messages`);
+        }
+    };
+
     // Determine channel icon based on type
     const ChannelIcon = (() => {
         if (!selectedChannelInfo && title === 'Saved Messages') return Bookmark;
@@ -52,10 +63,14 @@ function ChannelHeader({
                 {selectedChannelInfo && (
                     <>
                         {selectedChannelInfo.persist_messages ? (
-                            <span className="flex items-center gap-1 bg-blue-500/20 text-blue-300 px-2 py-1 rounded">
+                            <button
+                                onClick={handlePersistBadgeClick}
+                                className="flex items-center gap-1 bg-blue-500/20 text-blue-300 px-2 py-1 rounded hover:bg-blue-500/30 transition-colors cursor-pointer border-0"
+                                title={`Click to see total message count (${selectedChannelInfo.message_count || 0} messages)`}
+                            >
                                 <Database className="h-3 w-3" />
                                 Persistent
-                            </span>
+                            </button>
                         ) : (
                             <span className="flex items-center gap-1 bg-yellow-500/20 text-yellow-300 px-2 py-1 rounded">
                                 <Zap className="h-3 w-3" />

@@ -61,27 +61,23 @@ export default function ChatArea({
         return onLoadMoreMessages(selectedChannel, offset, limit);
     }, [onLoadMoreMessages, selectedChannel]);
 
-    // 确保初始消息按时间正序排列，同一秒内的消息按NATS序列号排序
-    const sortedInitialMessages = [...currentMessages].sort((a, b) => {
-        const aTime = new Date(a.timestamp).getTime();
-        const bTime = new Date(b.timestamp).getTime();
-
-        if (aTime === bTime) {
-            // 时间戳相同时，按NATS序列号排序
-            const aSeq = a.natsSequence || 0;
-            const bSeq = b.natsSequence || 0;
-            return aSeq - bSeq;
-        }
-
-        return aTime - bTime;
-    });
-
-    // 使用消息加载Hook
+    // 使用消息加载Hook，不设置初始消息，通过 useEffect 管理
     const messageLoader = useMessageLoader({
-        initialMessages: sortedInitialMessages,
+        initialMessages: [],
         onLoadMore: handleLoadMore,
         pageSize: 50
     });
+
+    // 同步selectedChannelInfo.message_count到messageLoader
+    useEffect(() => {
+        console.log(`[ChatArea] selectedChannelInfo changed:`, selectedChannelInfo);
+        if (selectedChannelInfo?.message_count !== undefined) {
+            console.log(`[ChatArea] Setting totalCount to ${selectedChannelInfo.message_count}`);
+            messageLoader.setTotalCount(selectedChannelInfo.message_count);
+        } else {
+            console.log(`[ChatArea] message_count is undefined in selectedChannelInfo`);
+        }
+    }, [selectedChannelInfo?.message_count, selectedChannelInfo]);
 
     // 当频道改变时重置消息
     useEffect(() => {
@@ -103,13 +99,18 @@ export default function ChatArea({
 
     // 监听currentMessages的变化，添加新消息到messageLoader
     useEffect(() => {
-        // 只有当messageLoader已经有消息时才处理新消息添加
-        if (messageLoader.messages.length > 0) {
+        // 如果messageLoader还没有消息，初始化它
+        if (messageLoader.messages.length === 0 && currentMessages.length > 0) {
+            console.log('[ChatArea] Initializing messageLoader with currentMessages');
+            messageLoader.resetMessages(currentMessages);
+        } else if (messageLoader.messages.length > 0) {
+            // 处理新消息添加
             const currentMessageIds = new Set(messageLoader.messages.map(msg => msg.id));
             const newMessages = currentMessages.filter(msg => !currentMessageIds.has(msg.id));
 
             // 批量添加新消息（应该按时间顺序添加）
             if (newMessages.length > 0) {
+                console.log(`[ChatArea] Adding ${newMessages.length} new messages to messageLoader`);
                 // 确保消息按时间戳排序，同一秒内的消息按NATS序列号排序
                 const sortedNewMessages = newMessages.sort((a, b) => {
                     const aTime = new Date(a.timestamp).getTime();
@@ -152,7 +153,8 @@ export default function ChatArea({
 
             {/* 虚拟消息列表 */}
             <VirtualMessageList
-                messages={messageLoader.messages.length > 0 ? messageLoader.messages : currentMessages}
+                messages={messageLoader.messages}
+                virtualMessages={messageLoader.virtualMessages}
                 uploadingFiles={uploadingFiles}
                 selectedChannel={selectedChannel}
                 userMetadataMap={userMetadataMap}
@@ -161,6 +163,7 @@ export default function ChatArea({
                 isLoadingMore={messageLoader.isLoadingMore}
                 hasMore={messageLoader.hasMore}
                 autoScroll={true}
+                totalCount={messageLoader.totalCount}
             />
 
             <MessageInput

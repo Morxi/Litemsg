@@ -3,11 +3,7 @@ import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from
 import { NavigationRoute, registerRoute } from 'workbox-routing'
 
 // Use web worker types
-self: ServiceWorkerGlobalScope;
-self = self || (typeof self === 'object' && self.constructor === ServiceWorkerGlobalScope ? self : new ServiceWorkerGlobalScope());
-if (!self) {
-    throw new Error('ServiceWorkerGlobalScope is not available');
-}
+declare const self: ServiceWorkerGlobalScope
 
 // Self-destruct old caches
 cleanupOutdatedCaches()
@@ -30,7 +26,7 @@ const navigationRoute = new NavigationRoute(handler, {
 registerRoute(navigationRoute)
 
 // Handle Push Notifications
-self.addEventListener('push', (event) => {
+self.addEventListener('push', (event: PushEvent) => {
     let data = {
         title: 'New Message',
         body: 'You have a new message!',
@@ -57,7 +53,7 @@ self.addEventListener('push', (event) => {
     )
 })
 
-self.addEventListener('notificationclick', (event) => {
+self.addEventListener('notificationclick', (event: NotificationEvent) => {
     event.notification.close()
 
     if (event.notification.data && event.notification.data.url) {
@@ -77,4 +73,3 @@ self.addEventListener('notificationclick', (event) => {
         )
     }
 })
-

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useCallback, useState, memo } from "react";
+import React, { memo, useCallback, useRef, useEffect } from "react";
 import { CheckCircle2, FileIcon, Hash, Loader2 } from "lucide-react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { ItemGroup } from "@/components/ui/item";
@@ -6,15 +6,16 @@ import { UserBadge } from "@/components/UserBadge";
 import AttachmentItem from "@/components/dashboard/AttachmentItem";
 import {
     collectAttachments,
+    formatTime,
     parseAttachmentPayload,
-    renderMessageContent,
-    formatTime
+    renderMessageContent
 } from "@/components/dashboard/utils";
 import { UserAvatar } from "@/components/UserAvatar";
 import type { Message } from "@/components/dashboard/types";
 
 interface VirtualMessageListProps {
     messages: Message[];
+    virtualMessages: (Message | null)[];
     uploadingFiles: string[];
     selectedChannel?: string | null;
     userMetadataMap: Map<string, { is_admin: boolean; avatar?: string | null; id?: string }>;
@@ -23,6 +24,7 @@ interface VirtualMessageListProps {
     isLoadingMore?: boolean;
     hasMore?: boolean;
     autoScroll?: boolean;
+    totalCount?: number; // 总消息数，用于正确设置滚动条
 }
 
 interface MessageItemProps {
@@ -31,7 +33,7 @@ interface MessageItemProps {
     onMessageContextMenu: (e: React.MouseEvent, message: Message) => void;
 }
 
-// 提取单条消息组件以优化性能
+// 保持完整的消息组件
 const MessageItem = memo(({ message, userMetadataMap, onMessageContextMenu }: MessageItemProps) => {
     const msgPubkey = message.pubkey;
     const userMeta = msgPubkey ? userMetadataMap.get(msgPubkey) : null;
@@ -121,7 +123,7 @@ const renderPlaceholder = (message: string) => (
 );
 
 function VirtualMessageList({
-    messages,
+    virtualMessages,
     uploadingFiles,
     selectedChannel,
     userMetadataMap,
@@ -129,105 +131,128 @@ function VirtualMessageList({
     onLoadMore,
     isLoadingMore = false,
     hasMore = false,
-    autoScroll = true
+    autoScroll = true,
+    totalCount
 }: VirtualMessageListProps) {
     const virtuosoRef = useRef<VirtuosoHandle>(null);
-    const [isAutoScrollEnabled, setIsAutoScrollEnabled] = useState(true);
-    const lastMessageCountRef = useRef(messages.length);
+    const lastScrollTopRef = useRef(0);
 
-    // 添加消息调试信息
-    useEffect(() => {
-        if (messages.length > 0) {
-            console.log(`[VirtualMessageList] Messages for ${selectedChannel}:`, {
-                totalCount: messages.length,
-                oldestTimestamp: messages[0]?.timestamp,
-                newestTimestamp: messages[messages.length - 1]?.timestamp,
-                oldestId: messages[0]?.id,
-                newestId: messages[messages.length - 1]?.id,
-                firstMessageContent: messages[0]?.content?.slice(0, 50),
-                lastMessageContent: messages[messages.length - 1]?.content?.slice(0, 50)
-            });
-        }
-    }, [messages, selectedChannel]);
-
-    // 自动滚动到底部的逻辑
-    useEffect(() => {
-        if (!selectedChannel) return;
-
-        const currentMessages = messages;
-        const previousCount = lastMessageCountRef.current;
-
-        // 新消息到达且启用了自动滚动
-        if (currentMessages && currentMessages.length > previousCount && isAutoScrollEnabled) {
-            // 延迟一点时间确保DOM更新
-            setTimeout(() => {
-                virtuosoRef.current?.scrollToIndex({
-                    index: "LAST",
-                    behavior: "auto",
-                    align: "end"
-                });
-            }, 100);
-        }
-
-        lastMessageCountRef.current = currentMessages.length;
-    }, [messages, selectedChannel, isAutoScrollEnabled]);
-
-    // 处理加载更多历史消息
-    const handleLoadMore = useCallback(async () => {
-        if (!onLoadMore || isLoadingMore || !hasMore) return;
+    // 处理滚动到顶部加载更多
+    const handleStartReached = useCallback(async () => {
+        if (isLoadingMore || !hasMore || !onLoadMore) return;
 
         try {
-            await onLoadMore();
-        } catch (error) {
-            console.error("Failed to load more messages:", error);
-        }
-    }, [onLoadMore, isLoadingMore, hasMore]);
+            console.log('[VirtualMessageList] Loading more messages...');
+            // 保存当前滚动位置
+            const currentScrollTop = virtuosoRef.current?.scrollTo?.() ?? 0;
+            lastScrollTopRef.current = currentScrollTop;
 
-    // 处理滚动事件，检测用户是否手动滚动
-    const handleScroll = useCallback((atBottom: boolean) => {
-        // 当用户滚动到底部时，启用自动滚动
-        if (atBottom) {
-            setIsAutoScrollEnabled(true);
+            await onLoadMore();
+
+            // 加载完成后，保持相对滚动位置
+            setTimeout(() => {
+                const newScrollHeight = virtuosoRef.current?.scrollContainer?.scrollHeight ?? 0;
+                const heightDiff = newScrollHeight - (currentScrollTop + (virtuosoRef.current?.scrollContainer?.clientHeight ?? 0));
+                virtuosoRef.current?.scrollTo({ top: heightDiff + 100 }); // 稍微向下偏移
+            }, 100);
+        } catch (error) {
+            console.error('Failed to load more messages:', error);
         }
-    }, []);
+    }, [isLoadingMore, hasMore, onLoadMore]);
+
+    // 滚动到底部的功能
+    const scrollToBottom = useCallback(() => {
+        const targetIndex = totalCount ? totalCount - 1 : virtualMessages.length - 1;
+        virtuosoRef.current?.scrollToIndex({ index: targetIndex, behavior: 'smooth' });
+    }, [virtualMessages.length, totalCount]);
+
+    // 初始滚动到底部（只执行一次）
+    const hasScrolledToBottomRef = useRef(false);
+    useEffect(() => {
+        if (virtualMessages.length > 0 && !hasScrolledToBottomRef.current && totalCount) {
+            hasScrolledToBottomRef.current = true;
+            // 等待组件完全挂载后滚动到最新消息
+            setTimeout(() => {
+                virtuosoRef.current?.scrollToIndex({ index: totalCount - 1, align: 'end' });
+            }, 300);
+        }
+    }, [virtualMessages.length, totalCount]);
 
     if (!selectedChannel) {
         return renderPlaceholder("Select a channel from the left to start chatting.");
     }
 
-    if (messages.length === 0 && !isLoadingMore) {
+    console.log(`[VirtualMessageList] Debug: virtualMessages.length=${virtualMessages.length}, totalCount=${totalCount}`);
+
+    // 如果没有消息且不在加载中，显示占位符
+    if (virtualMessages.length === 0 && !isLoadingMore) {
+        console.log('[VirtualMessageList] No messages and not loading, showing placeholder');
         return renderPlaceholder("No messages yet. Start the conversation!");
     }
 
+    // 如果虚拟消息数组为空但有总数，说明正在初始化
+    if (virtualMessages.length === 0 && totalCount > 0) {
+        console.log('[VirtualMessageList] Virtual array empty but totalCount > 0, showing loading');
+        return (
+            <div className="flex items-center justify-center h-full">
+                <div className="text-muted-foreground">Loading messages...</div>
+            </div>
+        );
+    }
+
+    
     return (
-        <div className="flex-1 flex flex-col h-full">
+        <div className="flex-1 flex flex-col h-full relative">
             {/* 顶部加载指示器 */}
-            {(hasMore || isLoadingMore) && <LoadingIndicator />}
+            {isLoadingMore && (
+                <div className="absolute top-0 left-0 right-0 z-10 bg-background/95 backdrop-blur-sm border-b">
+                    <LoadingIndicator />
+                </div>
+            )}
 
             {/* 虚拟列表 */}
-            <div className="flex-1 overflow-y-auto">
-                <Virtuoso
-                    ref={virtuosoRef}
-                    data={messages}
-                    endReached={handleLoadMore}
-                    atBottomStateChange={handleScroll}
-                    overscan={20} // 预渲染额外的项目
-                    itemContent={(_index, message) => (
+            <Virtuoso
+                ref={virtuosoRef}
+                data={virtualMessages}
+                overscan={20}
+                itemContent={(index, message) => {
+                    // 调试日志
+                    console.log(`[Virtuoso] Rendering item ${index}:`, message ? 'has message' : 'placeholder');
+
+                    // 如果是占位符，显示加载提示
+                    if (!message) {
+                        return (
+                            <div className="flex items-center justify-center p-4 border-b border-dashed border-muted/30 min-h-[80px]">
+                                <div className="text-muted-foreground text-sm animate-pulse">
+                                    Loading older messages...
+                                </div>
+                            </div>
+                        );
+                    }
+
+                    return (
                         <MessageItem
-                            message={message as Message}
+                            message={message}
                             userMetadataMap={userMetadataMap}
                             onMessageContextMenu={onMessageContextMenu}
                         />
-                    )}
-                    followOutput={autoScroll ? "auto" : false}
-                    initialTopMostItemIndex={messages.length > 0 ? messages.length - 1 : 0}
-                    style={{ height: '100%' }}
-                />
-            </div>
+                    );
+                }}
+                followOutput={autoScroll ? "auto" : false}
+                initialTopMostItemIndex={virtualMessages.length - 1}
+                startReached={handleStartReached}
+                components={{
+                    Header: () => (
+                        // 为顶部加载指示器预留空间
+                        isLoadingMore ? <div style={{ height: '60px' }} /> : null
+                    ),
+                }}
+                style={{ height: '100%' }}
+            />
 
             {/* 底部上传文件指示器 */}
             {uploadingFiles.length > 0 && (
-                <div className="space-y-2 p-4 border-t">
+                <div className="space-y-2 p-4 border-t bg-background">
                     {uploadingFiles.map((fileName) => (
                         <div key={fileName} className="flex items-center gap-2 text-muted-foreground text-sm">
                             <FileIcon className="h-4 w-4 animate-pulse" />
@@ -236,6 +261,16 @@ function VirtualMessageList({
                     ))}
                 </div>
             )}
+
+            {/* 滚动到底部按钮 */}
+            <div className="absolute bottom-20 right-4 z-10">
+                <button
+                    onClick={scrollToBottom}
+                    className="bg-primary text-primary-foreground px-3 py-1.5 rounded-full shadow-lg text-sm hover:bg-primary/90 transition-colors flex items-center gap-1"
+                >
+                    ↓ Latest
+                </button>
+            </div>
         </div>
     );
 }

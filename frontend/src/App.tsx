@@ -1,5 +1,6 @@
 import DashboardLayout from "@/components/DashboardLayout";
 import { ThemeProvider } from "@/components/theme-provider";
+import { Toaster } from "@/components/ui/sonner";
 import { CryptoAuthProvider } from "@/context/CryptoAuthContext";
 import ApiDocs from "@/pages/ApiDocs";
 import Dashboard from "@/pages/Dashboard";
@@ -22,6 +23,7 @@ function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </BrowserRouter>
+        <Toaster />
       </CryptoAuthProvider>
     </ThemeProvider>
   );

@@ -61,13 +61,6 @@ func RegisterMessageRoutes(se *core.ServeEvent, natsManager *nats.Manager) {
 // @Security ApiKeyAuth
 // @Router /api/channels/{channel}/messages/persisted [get]
 func GetPersistedChannelMessages(e *core.RequestEvent) error {
-	// Optional authentication - allow both authenticated and guest access
-	user, err := auth.VerifyRequest(e.App, e.Request)
-	if err != nil {
-		// If authentication fails, treat as guest user
-		user = nil
-	}
-
 	channelId := e.Request.PathValue("channel")
 	if channelId == "" {
 		return e.BadRequestError("Channel ID is required", nil)
@@ -79,8 +72,34 @@ func GetPersistedChannelMessages(e *core.RequestEvent) error {
 		return e.NotFoundError("Channel not found", err)
 	}
 
+	// Check if channel is private to determine if authentication is required
+	isPrivate := channel.GetBool("is_private")
+	var userRecord *core.Record
+
+	// Only require authentication for private channels
+	if isPrivate {
+		// Try to verify authentication
+		userRecord, err = auth.VerifyRequest(e.App, e.Request)
+		if err != nil {
+			// Not authenticated, deny access to private channel
+			return e.ForbiddenError("Authentication required for private channels", err)
+		}
+	} else {
+		// For public channels, try optional authentication but don't require it
+		// Only attempt authentication if auth headers are present
+		pubkeyHeader := e.Request.Header.Get("X-Pubkey")
+		signatureHeader := e.Request.Header.Get("X-Signature")
+		timestampHeader := e.Request.Header.Get("X-Timestamp")
+
+		if pubkeyHeader != "" && signatureHeader != "" && timestampHeader != "" {
+			userRecord, _ = auth.VerifyRequest(e.App, e.Request)
+			// If authentication fails, we'll continue with userRecord = nil (guest access)
+		}
+		// If no auth headers, userRecord remains nil for guest access
+	}
+
 	// Check if user has access to this channel
-	if err := checkChannelReadPermissions(e, channel, user); err != nil {
+	if err := checkChannelReadPermissions(e, channel, userRecord); err != nil {
 		return err
 	}
 
