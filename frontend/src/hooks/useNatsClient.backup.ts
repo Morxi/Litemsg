@@ -1,11 +1,23 @@
 import { generateUUID } from '@/lib/utils';
 import { logger } from '@/lib/logger';
 import { apiRequest } from '@/lib/api';
-import { createNatsProxyConnection, type ProxyNatsConnection } from '@/lib/nats-proxy-client';
-import type { Message } from '@/lib/nats-proxy-client';
+// No Saved Messages alias handling; always use real channel IDs
+import { connect, JSONCodec, type NatsConnection, type Subscription } from 'nats.ws';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-// Extended SavedMessage interface with additional properties
+export interface Message {
+    id: string;
+    channel: string;
+    nickname: string;
+    content: string;
+    timestamp: string;
+    pubkey?: string;
+    edited?: boolean;
+    is_mention?: boolean;
+    is_private?: boolean;
+    sender_type?: 'user' | 'bot' | 'system';
+}
+
 export interface SavedMessage {
     id: string;
     messageId: string;
@@ -24,10 +36,10 @@ export interface SavedMessage {
       size: number;
     }>;
     category?: string;
-    tags?: string[];
+    tags?: string[]; // Add tags property
     notes?: string;
     starred: boolean;
-    groupId?: string;
+    groupId?: string; // Add groupId property
     savedAt: string;
     created: string;
     updated: string;
@@ -89,10 +101,13 @@ interface NatsConfigResponse {
 
 const computeDefaultWsUrl = (): string => {
     if (typeof window !== "undefined") {
-        // Use the WebSocket proxy endpoint instead of direct NATS WebSocket
-        return `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/api/ws/proxy`;
+        const protocol = window.location.protocol === "https:" ? "wss" : "ws";
+        const host = window.location.hostname || "localhost";
+        const port = import.meta.env.VITE_NATS_WS_PORT ?? "8223";
+        const portSegment = port ? `:${port}` : "";
+        return `${protocol}://${host}${portSegment}`;
     }
-    return "ws://localhost/api/ws/proxy";
+    return "ws://localhost:8223";
 };
 
 const normalizeWsTarget = (value?: string | null): string | null => {
@@ -147,42 +162,45 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
     const [connected, setConnected] = useState(false);
     const [channels, setChannels] = useState<Channel[]>([]);
     const [messages, setMessages] = useState<Map<string, Message[]>>(new Map());
-    const ncRef = useRef<ProxyNatsConnection | null>(null);
-    const subscriptionsRef = useRef<Map<string, string>>(new Map());
+    const ncRef = useRef<NatsConnection | null>(null);
+    const subscriptionsRef = useRef<Map<string, Subscription>>(new Map());
+    const codecRef = useRef(JSONCodec<Message>());
+    const eventCodecRef = useRef(JSONCodec<ChannelEvent>());
 
     useEffect(() => {
         let disposed = false;
         let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+        const subs = subscriptionsRef.current;
 
         const startConnection = async () => {
+            const serverUrl = await resolveNatsWsUrl();
             if (disposed) {
                 return;
             }
 
             const connectToNats = async () => {
                 try {
-                    // Use our proxy connection instead of direct NATS connection
-                    const nc = await createNatsProxyConnection();
+                    const nc = await connect({
+                        servers: serverUrl,
+                        maxReconnectAttempts: -1,
+                    });
+
                     ncRef.current = nc;
                     setConnected(true);
-                    logger.log('Connected to NATS Proxy');
+                    logger.log('Connected to NATS WebSocket', serverUrl);
 
                     // Subscribe to system channel events for real-time updates
-                    try {
-                        await nc.subscribe('system.channels.>', (msg) => {
-                            logger.log(`[NATS] Channel event received:`, msg);
+                    const systemEventsSub = nc.subscribe('system.channels.>');
+                    (async () => {
+                        for await (const msg of systemEventsSub) {
+                            try {
+                                const event = eventCodecRef.current.decode(msg.data);
+                                logger.log(`[NATS] Channel event received:`, event);
 
-                            // Convert Message to ChannelEvent format
-                            const event: ChannelEvent = {
-                                type: 'updated',
-                                channel_id: msg.channel,
-                                createdAt: msg.timestamp
-                            };
-
-                            // Call the provided event handler
-                            if (onChannelEvent) {
-                                onChannelEvent(event);
-                            }
+                                // Call the provided event handler
+                                if (onChannelEvent) {
+                                    onChannelEvent(event);
+                                }
 
                                 // Handle channel creation event for local state
                                 if (event.type === 'created' && event.channel) {

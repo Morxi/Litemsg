@@ -12,6 +12,7 @@ import { UserBadge } from "@/components/UserBadge";
 import { CheckCircle2, FileIcon, Hash, Loader2, ArrowDown } from "lucide-react";
 import React, { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
+import { logger } from "@/lib/logger";
 
 interface VirtualMessageListProps {
     messages: Message[];
@@ -22,7 +23,6 @@ interface VirtualMessageListProps {
     onLoadMore?: () => Promise<void>;
     isLoadingMore?: boolean;
     hasMore?: boolean;
-    autoScroll?: boolean;
 }
 
 interface MessageItemProps {
@@ -129,18 +129,37 @@ function VirtualMessageList({
     onLoadMore,
     isLoadingMore = false,
     hasMore = false,
-    autoScroll = true
-}: VirtualMessageListProps) {
+  }: VirtualMessageListProps) {
     const virtuosoRef = useRef<VirtuosoHandle>(null);
     const [isAutoScrollEnabled, setIsAutoScrollEnabled] = useState(true);
     const [showGoToBottom, setShowGoToBottom] = useState(false);
     const [showLoadMore, setShowLoadMore] = useState(false);
     const lastMessageCountRef = useRef(messages.length);
+  const loadingMoreRef = useRef(false);
 
-    
-    // 自动滚动到底部的逻辑 - 只在实时新消息时滚动，不在加载历史消息时滚动
+  // 正确记录当前滚动位置的函数
+  const getCurrentScrollPosition = useCallback(() => {
+    const virtuoso = virtuosoRef.current;
+    if (!virtuoso) return 0;
+
+    // 使用 DOM 查询获取滚动容器
+    const scrollContainer = document.querySelector('[data-virtuoso-scroller="true"]') as HTMLElement;
+    if (scrollContainer && typeof scrollContainer.scrollTop === 'number') {
+      return scrollContainer.scrollTop;
+    }
+
+    // 备用方案：查询任何可滚动的容器
+    const anyScrollable = document.querySelector('[style*="overflow"]') as HTMLElement;
+    if (anyScrollable && 'scrollTop' in anyScrollable) {
+      return anyScrollable.scrollTop || 0;
+    }
+
+    return 0;
+  }, []);
+
+  // 自动滚动到底部的逻辑 - 只在实时新消息时滚动，不在加载历史消息时滚动
     useEffect(() => {
-        if (!selectedChannel) return;
+        if (!selectedChannel || loadingMoreRef.current) return;
 
         const currentMessages = messages;
         const previousCount = lastMessageCountRef.current;
@@ -162,16 +181,45 @@ function VirtualMessageList({
         lastMessageCountRef.current = currentMessages.length;
     }, [messages, selectedChannel, isAutoScrollEnabled, isLoadingMore]);
 
-    // 处理加载更多历史消息
+    // 处理加载更多历史消息，保持滚动位置
     const handleLoadMore = useCallback(async () => {
-        if (!onLoadMore || isLoadingMore || !hasMore) return;
+        if (!onLoadMore || isLoadingMore || !hasMore || loadingMoreRef.current) return;
 
         try {
+            loadingMoreRef.current = true;
+
+            // 记录当前滚动位置和容器高度
+            const currentScrollTop = getCurrentScrollPosition();
+            const scrollContainer = document.querySelector('[data-virtuoso-scroller="true"]') as HTMLElement;
+            const currentHeight = scrollContainer?.scrollHeight || 0;
+
+            logger.log(`[VirtualMessageList] Loading more - current position: ${currentScrollTop}, height: ${currentHeight}`);
+
             await onLoadMore();
+
+            // 等待 DOM 更新后计算高度差并恢复位置
+            setTimeout(() => {
+                const newScrollContainer = document.querySelector('[data-virtuoso-scroller="true"]') as HTMLElement;
+                const newHeight = newScrollContainer?.scrollHeight || 0;
+                const heightDiff = newHeight - currentHeight;
+
+                logger.log(`[VirtualMessageList] Height difference: ${heightDiff}, old: ${currentHeight}, new: ${newHeight}`);
+
+                if (heightDiff > 0) {
+                    // 恢复相对滚动位置，加上高度差
+                    const newScrollTop = currentScrollTop + heightDiff + 50; // 加一点偏移
+                    virtuosoRef.current?.scrollTo({ top: newScrollTop });
+
+                    logger.log(`[VirtualMessageList] Restored scroll position to: ${newScrollTop}`);
+                }
+                loadingMoreRef.current = false;
+            }, 50);
+
         } catch (error) {
             console.error("Failed to load more messages:", error);
+            loadingMoreRef.current = false;
         }
-    }, [onLoadMore, isLoadingMore, hasMore]);
+    }, [onLoadMore, isLoadingMore, hasMore, getCurrentScrollPosition]);
 
     // 处理滚动事件，检测用户是否手动滚动
     const handleScroll = useCallback((atBottom: boolean) => {
@@ -201,6 +249,8 @@ function VirtualMessageList({
 
     // 当有新消息且用户不在底部时，显示 "Go to bottom" 按钮
     useEffect(() => {
+        if (loadingMoreRef.current) return;
+
         const currentMessages = messages;
         const previousCount = lastMessageCountRef.current;
         const newMessageCount = currentMessages.length - previousCount;

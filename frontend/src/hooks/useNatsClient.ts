@@ -167,6 +167,26 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
     const codecRef = useRef(JSONCodec<Message>());
     const eventCodecRef = useRef(JSONCodec<ChannelEvent>());
 
+    // 使用 ref 存储回调的最新引用，避免闭包陷阱
+    const onChannelEventRef = useRef(onChannelEvent);
+    const onNewMessageRef = useRef(onNewMessage);
+    const onChannelRefreshNeededRef = useRef(onChannelRefreshNeeded);
+    const onChannelShouldSubscribeRef = useRef(onChannelShouldSubscribe);
+    const connectedRef = useRef(connected);
+
+    // 更新回调引用
+    useEffect(() => {
+        onChannelEventRef.current = onChannelEvent;
+        onNewMessageRef.current = onNewMessage;
+        onChannelRefreshNeededRef.current = onChannelRefreshNeeded;
+        onChannelShouldSubscribeRef.current = onChannelShouldSubscribe;
+    }, [onChannelEvent, onNewMessage, onChannelRefreshNeeded, onChannelShouldSubscribe]);
+
+    // 更新连接状态引用
+    useEffect(() => {
+        connectedRef.current = connected;
+    }, [connected]);
+
     useEffect(() => {
         let disposed = false;
         let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -197,9 +217,9 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                                 const event = eventCodecRef.current.decode(msg.data);
                                 logger.log(`[NATS] Channel event received:`, event);
 
-                                // Call the provided event handler
-                                if (onChannelEvent) {
-                                    onChannelEvent(event);
+                                // 使用最新的回调引用
+                                if (onChannelEventRef.current) {
+                                    onChannelEventRef.current(event);
                                 }
 
                                 // Handle channel creation event for local state
@@ -244,10 +264,10 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                                         logger.log(`[NATS] Added new channel from event:`, newChannel);
                                         const updatedChannels = [...prev, newChannel];
 
-                                        // Trigger auto-subscription to the new channel to start receiving messages immediately
-                                        if (connected && onChannelShouldSubscribe) {
+                                        // 触发自动订阅
+                                        if (connectedRef.current && onChannelShouldSubscribeRef.current) {
                                             logger.log(`[NATS] Triggering auto-subscription to new channel: ${newChannel.id}`);
-                                            onChannelShouldSubscribe(newChannel.id);
+                                            onChannelShouldSubscribeRef.current(newChannel.id);
                                         }
 
                                         return updatedChannels;
@@ -258,10 +278,10 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                                 if (event.type === 'member_added' && event.channel_id) {
                                     logger.log(`[NATS] User added to channel ${event.channel_id}`);
 
-                                    // Trigger immediate channel refresh to get the new DM
-                                    if (onChannelRefreshNeeded) {
+                                    // 触发频道刷新
+                                    if (onChannelRefreshNeededRef.current) {
                                         logger.log(`[NATS] Triggering channel refresh for new DM`);
-                                        onChannelRefreshNeeded();
+                                        onChannelRefreshNeededRef.current();
                                     }
                                 }
 
@@ -324,7 +344,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                 ncRef.current.close();
             }
         };
-    }, []);
+    }, []); // 保持空依赖数组，因为我们使用 ref 来获取最新的回调
 
   
     // Channel management function - allows external components to set channels
@@ -649,9 +669,9 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
                             return prev;
                         });
 
-                        // Call the new message callback if provided
-                        if (onNewMessage) {
-                            onNewMessage(channelId, message);
+                        // 使用最新的回调引用
+                        if (onNewMessageRef.current) {
+                            onNewMessageRef.current(channelId, message);
                         }
 
                         appendMessage(channelId, message);

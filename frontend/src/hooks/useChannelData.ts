@@ -44,6 +44,29 @@ export function useChannelData({
   const { localChannels } = useDashboardStore();
   const setChannelListRef = useRef<((channels: Channel[]) => void) | null>(null);
 
+  // 使用 ref 存储最新的状态值，避免回调闭包陷阱
+  const selectedChannelRef = useRef(selectedChannel);
+  const localChannelsRef = useRef(localChannels);
+  const autoSwitchRef = useRef(autoSwitchOnNewMessage);
+  const publicKeyRef = useRef(publicKey);
+
+  // 更新 ref 当状态变化时
+  useEffect(() => {
+    selectedChannelRef.current = selectedChannel;
+  }, [selectedChannel]);
+
+  useEffect(() => {
+    localChannelsRef.current = localChannels;
+  }, [localChannels]);
+
+  useEffect(() => {
+    autoSwitchRef.current = autoSwitchOnNewMessage;
+  }, [autoSwitchOnNewMessage]);
+
+  useEffect(() => {
+    publicKeyRef.current = publicKey;
+  }, [publicKey]);
+
   // Load channels - different logic for authenticated vs guest users
   const refreshAllChannelData = useCallback(async () => {
     try {
@@ -220,16 +243,22 @@ export function useChannelData({
     }
   }, [refreshAllChannelData]);
 
-  // Handle new messages and auto-switch to channel
+  // Handle new messages and auto-switch to channel - 使用 ref 获取最新状态
   const handleNewMessage = useCallback((channelId: string, message: NatsMessage) => {
+    // 使用 ref 获取最新状态，避免闭包陷阱
+    const currentSelectedChannel = selectedChannelRef.current;
+    const currentLocalChannels = localChannelsRef.current;
+    const currentAutoSwitch = autoSwitchRef.current;
+    const currentPublicKey = publicKeyRef.current;
+
     logger.log(`[useChannelData] New message in channel ${channelId} from ${message.nickname}:`, message.content);
-    logger.log(`[useChannelData] Auto-switch enabled: ${autoSwitchOnNewMessage}`);
+    logger.log(`[useChannelData] Current state - selected: ${currentSelectedChannel}, auto-switch: ${currentAutoSwitch}, pubkey: ${currentPublicKey}`);
 
     // Don't process messages from current user for unread counts
-    if (message.pubkey !== publicKey) {
+    if (message.pubkey !== currentPublicKey) {
       // Only increment unread count if not currently viewing this channel
       // OR if viewing the channel but page doesn't have focus
-      if (selectedChannel !== channelId || !document.hasFocus()) {
+      if (currentSelectedChannel !== channelId || !document.hasFocus()) {
         setUnreadCounts(prev => {
           const newCounts = new Map(prev);
           const currentCount = newCounts.get(channelId) || 0;
@@ -240,27 +269,30 @@ export function useChannelData({
     }
 
     // Check if auto-switch is enabled
-    if (!autoSwitchOnNewMessage) {
+    if (!currentAutoSwitch) {
       logger.log(`[useChannelData] Auto-switch is disabled, skipping auto-switch logic`);
       return;
     }
 
     // Don't switch if the message is from the current user
-    if (message.pubkey === publicKey) {
+    if (message.pubkey === currentPublicKey) {
       return;
     }
 
-    // Auto-switch logic: only switch if user is not currently in an active channel
-    // or if the message is a DM (higher priority)
-    const selectedIsSaved = selectedChannel ? (localChannels.find((ch) => ch.id === selectedChannel)?.type === 'owner') : false;
-    const shouldAutoSwitch = !selectedChannel || selectedIsSaved ||
-      (selectedChannel === channelId && !document.hasFocus()); // if same channel but user not focused
+    // Auto-switch logic using ref values
+    const selectedIsSaved = currentSelectedChannel ?
+      (currentLocalChannels.find((ch) => ch.id === currentSelectedChannel)?.type === 'owner') : false;
+
+    const shouldAutoSwitch = !currentSelectedChannel || selectedIsSaved ||
+      (currentSelectedChannel === channelId && !document.hasFocus());
 
     // Higher priority for private_message messages
-    const isDMChannel = localChannels.find((ch) => ch.id === channelId && ch.type === 'private_message');
+    const isDMChannel = currentLocalChannels.find((ch) =>
+      ch.id === channelId && ch.type === 'private_message'
+    );
     const isHighPriority = isDMChannel;
 
-    logger.log(`[useChannelData] Auto-switch conditions: shouldAutoSwitch=${shouldAutoSwitch}, isHighPriority=${isHighPriority}, selectedChannel=${selectedChannel}, channelId=${channelId}`);
+    logger.log(`[useChannelData] Auto-switch conditions - should: ${shouldAutoSwitch}, priority: ${isHighPriority}, selected: ${currentSelectedChannel}, channelId: ${channelId}`);
 
     if (shouldAutoSwitch && isHighPriority) {
       logger.log(`[useChannelData] Auto-switching to channel ${channelId} (conditions met)`);
@@ -275,7 +307,7 @@ export function useChannelData({
     } else {
       logger.log(`[useChannelData] Not auto-switching. shouldAutoSwitch=${shouldAutoSwitch}, isHighPriority=${isHighPriority}`);
     }
-  }, [selectedChannel, publicKey, localChannels, autoSwitchOnNewMessage, setSelectedChannel, setUnreadCounts]);
+  }, [setSelectedChannel, setUnreadCounts]); // 只依赖函数，不依赖状态
 
   // Initialize NATS client with event handlers
   const { connected, channels: natsChannels, messages, subscribeToChannel, publishMessage, setChannelList } = useNatsClient({

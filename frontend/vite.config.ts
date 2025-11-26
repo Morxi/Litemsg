@@ -13,9 +13,12 @@ export default defineConfig({
     VitePWA({
       strategies: 'injectManifest',
       srcDir: 'src',
-      filename: 'sw.js',
+      filename: 'sw.ts',
       registerType: 'autoUpdate',
       includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'mask-icon.svg'],
+      devOptions: {
+        enabled: true,
+      },
       manifest: {
         name: 'NiteChat',
         short_name: 'NiteChat',
@@ -61,8 +64,7 @@ export default defineConfig({
             '@radix-ui/react-slot',
             '@radix-ui/react-tabs',
             '@radix-ui/react-switch',
-            '@radix-ui/react-separator',
-            '@ant-design/x'
+            '@radix-ui/react-separator'
           ],
 
           // Utility chunks
@@ -95,7 +97,6 @@ export default defineConfig({
       '@radix-ui/react-tabs',
       '@radix-ui/react-switch',
       '@radix-ui/react-separator',
-      '@ant-design/x',
       'lucide-react'
     ]
   }

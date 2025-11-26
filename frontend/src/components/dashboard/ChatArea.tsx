@@ -5,7 +5,7 @@ import type { Channel } from "@/hooks/useNatsClient";
 import type { Message } from "@/components/dashboard/types";
 import type { ChangeEvent, DragEvent, FormEvent, MouseEvent, RefObject } from "react";
 import { useMessageLoader } from "@/hooks/useMessageLoader";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect } from "react";
 
 interface ChatAreaProps {
     isDragging: boolean;
@@ -107,7 +107,6 @@ export default function ChatArea({
                 onLoadMore={messageLoader.loadMore}
                 isLoadingMore={messageLoader.isLoadingMore}
                 hasMore={messageLoader.hasMore}
-                autoScroll={true}
             />
 
             <MessageInput
