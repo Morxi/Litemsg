@@ -156,9 +156,13 @@ func (o *Orchestrator) startConsumerForInstance(srv *Server) {
 	// Connect consumer to the NATS instance with system credentials
 	var credentialsFile string
 	if srv.IsNKeysAuthEnabled() {
-		if jwtFile, err := srv.GetSystemCredentials(); err == nil && jwtFile != "" {
-			// Use the JWT file - the consumer's Connect method will handle finding the seed file
-			credentialsFile = jwtFile
+		// Use the system seed file for consumer authentication
+		if seedFile, err := srv.GetSystemSeed(); err == nil && seedFile != "" {
+			// Pass the seed file directly for NKeys authentication
+			credentialsFile = seedFile
+			log.Printf("[Orchestrator] Using system seed file for consumer: %s", seedFile)
+		} else {
+			log.Printf("[Orchestrator] Failed to get system seed: %v", err)
 		}
 	}
 

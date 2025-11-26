@@ -80,7 +80,7 @@ func (mc *MessageConsumer) Connect(url string, credentialsFile string) error {
 				// This appears to be a traditional credential file with JWT
 				opts = append(opts, nats.UserCredentials(credentialsFile))
 				log.Printf("[Consumer] Using credentials file: %s", credentialsFile)
-			} else if strings.Contains(content, "eyJ") && len(strings.Split(content, ".")) == 3 {
+			} else if strings.HasPrefix(content, "eyJ") && len(strings.Split(content, ".")) == 3 {
 				// This appears to be a JWT-only file (without NKey format)
 				// We need a corresponding seed file for this to work
 				seedFile := strings.TrimSuffix(credentialsFile, ".jwt") + ".nk"

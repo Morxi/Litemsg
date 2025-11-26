@@ -96,7 +96,17 @@ func main() {
 		// 5. Auto-connect the API manager to the "default" instance if available
 		go func() {
 			for {
-				if err := natsManager.Connect("nats://127.0.0.1:4222"); err != nil {
+				// Use system seed file for authentication
+				var credentialsFile string
+				if servers := orchestrator.GetServers(); len(servers) > 0 {
+					defaultServer := servers[0]
+					if seedFile, err := defaultServer.GetSystemSeed(); err == nil && seedFile != "" {
+						credentialsFile = seedFile
+						log.Printf("API Manager: Using system seed file: %s", seedFile)
+					}
+				}
+
+				if err := natsManager.Connect("nats://127.0.0.1:4222", credentialsFile); err != nil {
 					log.Printf("API Manager: Connection failed (%v), retrying in 2s...", err)
 					time.Sleep(2 * time.Second)
 					continue
@@ -112,10 +122,10 @@ func main() {
 
 			// Store managers in app context for route access
 			app.Store().Set("natsManager", natsManager)
-				
+
 				// Start Notification Consumer
 				if notifManager != nil {
-					if err := notifManager.StartConsumer("nats://127.0.0.1:4222"); err != nil {
+					if err := notifManager.StartConsumer("nats://127.0.0.1:4222", credentialsFile); err != nil {
 						log.Printf("Failed to start notification consumer: %v", err)
 					}
 				}
