@@ -1,5 +1,5 @@
-import { useState, useCallback, useRef, useMemo } from "react";
 import type { Message } from "@/components/dashboard/types";
+import { useCallback, useRef, useState } from "react";
 
 interface UseMessageLoaderProps {
     initialMessages: Message[];
@@ -16,146 +16,152 @@ interface UseMessageLoaderReturn {
     addMessages: (newMessages: Message[], prepend?: boolean) => void;
     resetMessages: (messages?: Message[]) => void;
     totalCount: number;
-    setTotalCount: (count: number) => void;
-    // 新增：获取虚拟数组（包含占位符）
-    virtualMessages: (Message | null)[];
-    // 新增：检查某个索引的消息是否已加载
-    isMessageLoaded: (index: number) => boolean;
 }
 
 export function useMessageLoader({
     initialMessages = [],
     onLoadMore,
-    pageSize = 50
+    pageSize = 30 // 减小默认页面大小，提高懒加载效果
 }: UseMessageLoaderProps): UseMessageLoaderReturn {
-    const [messages, setMessages] = useState<Message[]>(initialMessages);
+    const hasInitialLocalMessages = initialMessages.length > pageSize;
+    const [messages, setMessages] = useState<Message[]>(() => {
+        // 初始时只显示最新的pageSize条消息，而不是所有消息
+        return hasInitialLocalMessages
+            ? initialMessages.slice(-pageSize)
+            : initialMessages;
+    });
     const [isLoadingMore, setIsLoadingMore] = useState(false);
-    const [hasMore, setHasMore] = useState(true);
+    const [hasMore, setHasMore] = useState(() => {
+        // 如果有本地消息或者有服务器加载函数，就认为可能有更多消息
+        return hasInitialLocalMessages || !!onLoadMore;
+    });
     const [totalCount, setTotalCount] = useState(initialMessages.length);
 
-    // 追踪已加载的页面
-    const loadedPagesRef = useRef<Set<number>>(new Set()); // 还没有加载任何历史页面
-    const currentPageRef = useRef(-1);
-    const messagesLengthRef = useRef(messages.length);
+    // 追踪已加载的页面和剩余消息
+    const loadedPagesRef = useRef<Set<number>>(new Set([0])); // 第0页是初始消息
+    const currentPageRef = useRef(0);
+    const remainingMessagesRef = useRef<Message[]>(
+        hasInitialLocalMessages
+            ? initialMessages.slice(0, -pageSize)
+            : []
+    );
 
-    // 追踪已加载消息的范围（相对于总消息数）
-    const [loadedRange, setLoadedRange] = useState<{ start: number; end: number }>({ start: 0, end: 0 });
-
-    // 创建虚拟数组（包含占位符）
-    const virtualMessages = useMemo(() => {
-        console.log(`[useMessageLoader] Creating virtualMessages: totalCount=${totalCount}, messages.length=${messages.length}, loadedRange=`, loadedRange);
-
-        if (totalCount === 0) {
-            console.log('[useMessageLoader] Total count is 0, returning empty array');
-            return [];
-        }
-
-        const result: (Message | null)[] = new Array(totalCount);
-        console.log(`[useMessageLoader] Created result array with length ${totalCount}`);
-
-        // 将已加载的消息填充到对应位置
-        messages.forEach((message, localIndex) => {
-            // 计算这个消息在总列表中的实际位置
-            const globalIndex = loadedRange.start + localIndex;
-            if (globalIndex >= 0 && globalIndex < totalCount) {
-                result[globalIndex] = message;
-                console.log(`[useMessageLoader] Mapped message at localIndex ${localIndex} to globalIndex ${globalIndex}`);
-            }
-        });
-
-        console.log(`[useMessageLoader] VirtualMessages created. Filled slots: ${result.filter(m => m !== null).length}, Total slots: ${result.length}`);
-        return result;
-    }, [totalCount, messages, loadedRange]);
-
-    // 检查某个索引的消息是否已加载
-    const isMessageLoaded = useCallback((index: number) => {
-        return index >= 0 && index < totalCount && virtualMessages[index] !== null;
-    }, [virtualMessages, totalCount]);
-
-    // 更新消息长度 ref
-    const updateMessagesLength = useCallback((newMessages: Message[]) => {
-        messagesLengthRef.current = newMessages.length;
-    }, []);
-
-    // 加载更多历史消息
+    
+    // 加载更多历史消息 - 修复无限加载问题
     const loadMore = useCallback(async () => {
-        if (!onLoadMore || isLoadingMore || !hasMore) return;
-
-        const nextPage = currentPageRef.current + 1;
-
-        // 避免重复加载同一页
-        if (loadedPagesRef.current.has(nextPage)) {
-            setHasMore(false);
-            return;
-        }
+        if (isLoadingMore || !hasMore) return;
 
         setIsLoadingMore(true);
 
         try {
-            const offset = nextPage * pageSize;
-            console.log(`[useMessageLoader] Loading page ${nextPage} (offset: ${offset}, limit: ${pageSize})`);
+            // 首先检查是否有本地存储的早期消息
+            if (remainingMessagesRef.current.length > 0) {
+                const messagesToLoad = remainingMessagesRef.current.slice(-pageSize);
+                remainingMessagesRef.current = remainingMessagesRef.current.slice(0, -pageSize);
 
-            const newMessages = await onLoadMore(offset, pageSize);
+                console.log(`[useMessageLoader] Loading ${messagesToLoad.length} messages from local cache`);
+                console.log(`[useMessageLoader] Remaining local messages: ${remainingMessagesRef.current.length}`);
 
-            console.log(`[useMessageLoader] Received ${newMessages.length} new messages`);
-
-            if (newMessages.length === 0 || newMessages.length < pageSize) {
-                setHasMore(false);
-            }
-
-            if (newMessages.length > 0) {
-                // 过滤掉可能已经存在的消息（避免重复）
                 setMessages(prevMessages => {
-                    const existingIds = new Set(prevMessages.map(msg => msg.id));
-                    const filteredNewMessages = newMessages.filter(msg => !existingIds.has(msg.id));
+                    const allMessages = [...messagesToLoad, ...prevMessages];
+                    return allMessages.sort((a, b) => {
+                        const aTime = new Date(a.timestamp).getTime();
+                        const bTime = new Date(b.timestamp).getTime();
 
-                    console.log(`[useMessageLoader] Added ${filteredNewMessages.length} unique messages (filtered ${newMessages.length - filteredNewMessages.length} duplicates)`);
+                        if (aTime === bTime) {
+                            const aSeq = a.natsSequence || 0;
+                            const bSeq = b.natsSequence || 0;
+                            return aSeq - bSeq;
+                        }
 
-                    if (filteredNewMessages.length > 0) {
-                        // 合并历史消息（新加载的）和现有消息
-                        const allMessages = [...filteredNewMessages, ...prevMessages];
-
-                        // 对所有消息重新排序，确保顺序正确
-                        const sortedMessages = allMessages.sort((a, b) => {
-                            const aTime = new Date(a.timestamp).getTime();
-                            const bTime = new Date(b.timestamp).getTime();
-
-                            if (aTime === bTime) {
-                                // 时间戳相同时，按NATS序列号排序
-                                const aSeq = a.natsSequence || 0;
-                                const bSeq = b.natsSequence || 0;
-                                return aSeq - bSeq;
-                            }
-
-                            return aTime - bTime;
-                        });
-
-                        console.log(`[useMessageLoader] Merged and sorted ${sortedMessages.length} total messages`);
-                        updateMessagesLength(sortedMessages);
-
-                        // 更新加载范围
-                        setLoadedRange(prev => ({
-                            start: Math.max(0, prev.start - filteredNewMessages.length),
-                            end: prev.end
-                        }));
-
-                        return sortedMessages;
-                    }
-                    return prevMessages;
+                        return aTime - bTime;
+                    });
                 });
 
-                loadedPagesRef.current.add(nextPage);
-                currentPageRef.current = nextPage;
+                // 只有当本地消息和服务器加载都完成时才设置hasMore为false
+                if (remainingMessagesRef.current.length === 0) {
+                    if (onLoadMore) {
+                        // 本地消息用完了，但还可以从服务器加载，保持hasMore为true
+                        console.log(`[useMessageLoader] Local cache exhausted, can still load from server`);
+                        // setHasMore(true); // 保持当前状态
+                    } else {
+                        // 没有服务器加载函数，真的没有更多消息了
+                        console.log(`[useMessageLoader] No more messages available`);
+                        setHasMore(false);
+                    }
+                }
+            } else if (onLoadMore) {
+                // 从服务器加载更多历史消息
+                const nextPage = currentPageRef.current + 1;
+
+                // 检查是否已经加载过这个页面，如果是则尝试下一页
+                if (loadedPagesRef.current.has(nextPage)) {
+                    console.log(`[useMessageLoader] Page ${nextPage} already loaded, trying next page`);
+                    currentPageRef.current = nextPage; // 跳过已加载的页面
+                    // 不要return，继续尝试下一页
+                }
+
+                const offset = nextPage * pageSize;
+                console.log(`[useMessageLoader] Loading page ${nextPage} from server (offset: ${offset}, limit: ${pageSize})`);
+
+                const newMessages = await onLoadMore(offset, pageSize);
+
+                console.log(`[useMessageLoader] Received ${newMessages.length} new messages from server`);
+
+                if (newMessages.length === 0) {
+                    // 服务器真的没有更多消息了
+                    console.log(`[useMessageLoader] Server returned no messages, setting hasMore to false`);
+                    setHasMore(false);
+                } else if (newMessages.length > 0) {
+                    // 过滤掉可能已经存在的消息（避免重复）
+                    setMessages(prevMessages => {
+                        const existingIds = new Set(prevMessages.map(msg => msg.id));
+                        const filteredNewMessages = newMessages.filter(msg => !existingIds.has(msg.id));
+
+                        console.log(`[useMessageLoader] Added ${filteredNewMessages.length} unique messages from server`);
+
+                        if (filteredNewMessages.length > 0) {
+                            const allMessages = [...filteredNewMessages, ...prevMessages];
+                            const sortedMessages = allMessages.sort((a, b) => {
+                                const aTime = new Date(a.timestamp).getTime();
+                                const bTime = new Date(b.timestamp).getTime();
+
+                                if (aTime === bTime) {
+                                    const aSeq = a.natsSequence || 0;
+                                    const bSeq = b.natsSequence || 0;
+                                    return aSeq - bSeq;
+                                }
+
+                                return aTime - bTime;
+                            });
+
+                            return sortedMessages;
+                        }
+                        return prevMessages;
+                    });
+
+                    loadedPagesRef.current.add(nextPage);
+                    currentPageRef.current = nextPage;
+                    setTotalCount(prev => prev + newMessages.length);
+
+                    // 只有当返回的消息少于页面大小时才认为可能没有更多消息了
+                    // 但不要立即设置为false，让下次尝试来确认
+                    if (newMessages.length < pageSize) {
+                        console.log(`[useMessageLoader] Server returned fewer messages than page size, may be near end`);
+                        // 不要立即设置false，让下次加载来确认
+                    }
+                }
             } else {
+                console.log(`[useMessageLoader] No local messages and no server loader, setting hasMore to false`);
                 setHasMore(false);
             }
         } catch (error) {
             console.error("Failed to load more messages:", error);
-            setHasMore(false);
+            // 不要因为一次错误就设置hasMore为false，可能只是网络问题
         } finally {
             setIsLoadingMore(false);
         }
-    }, [onLoadMore, isLoadingMore, hasMore, pageSize]);
+    }, [isLoadingMore, hasMore, onLoadMore, pageSize]);
 
     // 添加新消息（实时消息，添加到底部）
     const addNewMessage = useCallback((newMessage: Message) => {
@@ -165,79 +171,48 @@ export function useMessageLoader({
             if (exists) {
                 return prevMessages;
             }
-            const newMessages = [...prevMessages, newMessage];
-            updateMessagesLength(newMessages);
-            return newMessages;
+            return [...prevMessages, newMessage];
         });
         setTotalCount(prev => prev + 1);
-    }, [updateMessagesLength]);
+    }, []);
 
     // 批量添加消息（用于初始化或批量操作）
     const addMessages = useCallback((newMessages: Message[], prepend = false) => {
         if (newMessages.length === 0) return;
 
         setMessages(prevMessages => {
-            const resultMessages = prepend ? [...newMessages, ...prevMessages] : [...prevMessages, ...newMessages];
-            updateMessagesLength(resultMessages);
-            return resultMessages;
+            if (prepend) {
+                return [...newMessages, ...prevMessages];
+            } else {
+                return [...prevMessages, ...newMessages];
+            }
         });
         setTotalCount(prev => prev + newMessages.length);
-    }, [updateMessagesLength]);
+    }, []);
 
     // 重置消息列表
     const resetMessages = useCallback((newMessages: Message[] = []) => {
-        setMessages(newMessages);
-        updateMessagesLength(newMessages);
+        const hasNewLocalMessages = newMessages.length > pageSize;
+        // 优化重置逻辑：初始只显示最新的pageSize条消息
+        const displayMessages = hasNewLocalMessages
+            ? newMessages.slice(-pageSize)
+            : newMessages;
 
-        // 不要直接设置 totalCount，等待外部通过 setTotalCount 设置
-        // 这里先设置为消息数量，但会在 setTotalCountFromStore 中被更新
+        
+        setMessages(displayMessages);
         setTotalCount(newMessages.length);
-
-        setHasMore(true);
+        // 更准确的hasMore判断
+        setHasMore(hasNewLocalMessages || !!onLoadMore);
         setIsLoadingMore(false);
-        loadedPagesRef.current = new Set(); // 还没有加载任何历史页面
-        currentPageRef.current = -1; // 从 -1 开始，这样第一次 loadMore 会加载 page 0
 
-        console.log(`[useMessageLoader] resetMessages called with ${newMessages.length} messages`);
+        // 重新初始化引用
+        loadedPagesRef.current = new Set(newMessages.length > 0 ? [0] : []);
+        currentPageRef.current = 0;
+        remainingMessagesRef.current = hasNewLocalMessages
+            ? newMessages.slice(0, -pageSize)
+            : [];
 
-        // 初始加载范围：假设我们加载的是最新50条消息
-        if (newMessages.length > 0) {
-            // 我们不知道真正的总数，先假设就是我们有的消息数量
-            // 这会在 setTotalCountFromStore 中被修正
-            setLoadedRange({
-                start: 0,
-                end: newMessages.length - 1
-            });
-        } else {
-            setLoadedRange({ start: 0, end: 0 });
-        }
-    }, [updateMessagesLength]);
-
-    // 设置总消息数（从store同步）
-    const setTotalCountFromStore = useCallback((count: number) => {
-        console.log(`[useMessageLoader] setTotalCountFromStore called with: ${count}`);
-        setTotalCount(count);
-
-        // 更新 loadedRange，假设我们当前的消息是最新的
-        setLoadedRange(prev => {
-            const currentMessagesLength = messagesLengthRef.current;
-            const newStart = Math.max(0, count - currentMessagesLength);
-            const newEnd = count - 1;
-
-            console.log(`[useMessageLoader] Updating loadedRange from [${prev.start}, ${prev.end}] to [${newStart}, ${newEnd}]`);
-
-            return {
-                start: newStart,
-                end: newEnd
-            };
-        });
-
-        // 使用 ref 获取当前消息数量
-        const currentMessagesLength = messagesLengthRef.current;
-        const hasMore = currentMessagesLength < count;
-        setHasMore(hasMore);
-        console.log(`[useMessageLoader] setTotalCount: ${count}, current messages: ${currentMessagesLength}, hasMore: ${hasMore}`);
-    }, []);
+            }, [pageSize, onLoadMore]);
 
     return {
         messages,
@@ -247,9 +222,6 @@ export function useMessageLoader({
         addNewMessage,
         addMessages,
         resetMessages,
-        totalCount,
-        setTotalCount: setTotalCountFromStore,
-        virtualMessages,
-        isMessageLoaded
+        totalCount
     };
 }

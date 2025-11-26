@@ -5,7 +5,7 @@ import type { Channel } from "@/hooks/useNatsClient";
 import type { Message } from "@/components/dashboard/types";
 import type { ChangeEvent, DragEvent, FormEvent, MouseEvent, RefObject } from "react";
 import { useMessageLoader } from "@/hooks/useMessageLoader";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 
 interface ChatAreaProps {
     isDragging: boolean;
@@ -61,74 +61,20 @@ export default function ChatArea({
         return onLoadMoreMessages(selectedChannel, offset, limit);
     }, [onLoadMoreMessages, selectedChannel]);
 
-    // 使用消息加载Hook，不设置初始消息，通过 useEffect 管理
+    
+    // 使用消息加载Hook
     const messageLoader = useMessageLoader({
-        initialMessages: [],
+        initialMessages: currentMessages,
         onLoadMore: handleLoadMore,
-        pageSize: 50
+        pageSize: 100 // 每次加载100条消息
     });
-
-    // 同步selectedChannelInfo.message_count到messageLoader
-    useEffect(() => {
-        console.log(`[ChatArea] selectedChannelInfo changed:`, selectedChannelInfo);
-        if (selectedChannelInfo?.message_count !== undefined) {
-            console.log(`[ChatArea] Setting totalCount to ${selectedChannelInfo.message_count}`);
-            messageLoader.setTotalCount(selectedChannelInfo.message_count);
-        } else {
-            console.log(`[ChatArea] message_count is undefined in selectedChannelInfo`);
-        }
-    }, [selectedChannelInfo?.message_count, selectedChannelInfo]);
 
     // 当频道改变时重置消息
     useEffect(() => {
-        const sortedMessages = [...currentMessages].sort((a, b) => {
-            const aTime = new Date(a.timestamp).getTime();
-            const bTime = new Date(b.timestamp).getTime();
-
-            if (aTime === bTime) {
-                // 时间戳相同时，按NATS序列号排序
-                const aSeq = a.natsSequence || 0;
-                const bSeq = b.natsSequence || 0;
-                return aSeq - bSeq;
-            }
-
-            return aTime - bTime;
-        });
-        messageLoader.resetMessages(sortedMessages);
-    }, [selectedChannel]);
-
-    // 监听currentMessages的变化，添加新消息到messageLoader
-    useEffect(() => {
-        // 如果messageLoader还没有消息，初始化它
-        if (messageLoader.messages.length === 0 && currentMessages.length > 0) {
-            console.log('[ChatArea] Initializing messageLoader with currentMessages');
+        if (selectedChannel) {
             messageLoader.resetMessages(currentMessages);
-        } else if (messageLoader.messages.length > 0) {
-            // 处理新消息添加
-            const currentMessageIds = new Set(messageLoader.messages.map(msg => msg.id));
-            const newMessages = currentMessages.filter(msg => !currentMessageIds.has(msg.id));
-
-            // 批量添加新消息（应该按时间顺序添加）
-            if (newMessages.length > 0) {
-                console.log(`[ChatArea] Adding ${newMessages.length} new messages to messageLoader`);
-                // 确保消息按时间戳排序，同一秒内的消息按NATS序列号排序
-                const sortedNewMessages = newMessages.sort((a, b) => {
-                    const aTime = new Date(a.timestamp).getTime();
-                    const bTime = new Date(b.timestamp).getTime();
-
-                    if (aTime === bTime) {
-                        // 时间戳相同时，按NATS序列号排序
-                        const aSeq = a.natsSequence || 0;
-                        const bSeq = b.natsSequence || 0;
-                        return aSeq - bSeq;
-                    }
-
-                    return aTime - bTime;
-                });
-                messageLoader.addMessages(sortedNewMessages, false);
-            }
         }
-    }, [currentMessages]);
+    }, [selectedChannel, currentMessages]);
 
     const canUpload = isAuthenticated || selectedChannelInfo?.allow_guest_uploads;
 
@@ -151,10 +97,9 @@ export default function ChatArea({
                 </div>
             )}
 
-            {/* 虚拟消息列表 */}
+            {/* 虚拟消息列表 - 优先使用懒加载的消息 */}
             <VirtualMessageList
                 messages={messageLoader.messages}
-                virtualMessages={messageLoader.virtualMessages}
                 uploadingFiles={uploadingFiles}
                 selectedChannel={selectedChannel}
                 userMetadataMap={userMetadataMap}
@@ -163,7 +108,6 @@ export default function ChatArea({
                 isLoadingMore={messageLoader.isLoadingMore}
                 hasMore={messageLoader.hasMore}
                 autoScroll={true}
-                totalCount={messageLoader.totalCount}
             />
 
             <MessageInput
