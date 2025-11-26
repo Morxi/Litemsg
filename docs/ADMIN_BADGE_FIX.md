@@ -71,7 +71,7 @@ return e.JSON(http.StatusOK, map[string]interface{}{
 ```
 
 ### 4. 前端类型定义更新
-**文件：** `frontend/src/hooks/useNatsClient.ts`
+**文件：** `frontend/src/hooks/useWebSocketClient.ts`
 
 **更新 Message 接口：**
 ```typescript
@@ -135,7 +135,7 @@ Consumer 消费消息
 1. ✅ `internal/bootstrap/schema.go` - 数据库Schema（添加字段）
 2. ✅ `internal/nats/consumer.go` - 消息持久化（保存 pubkey）
 3. ✅ `internal/api/routes.go` - API响应（返回 pubkey）
-4. ✅ `frontend/src/hooks/useNatsClient.ts` - 前端类型定义
+4. ✅ `frontend/src/hooks/useWebSocketClient.ts` - 前端类型定义
 5. ✅ `frontend/src/pages/Dashboard.tsx` - 移除类型断言
 
 ### 不受影响

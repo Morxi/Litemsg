@@ -4,25 +4,13 @@ package api
 
 import (
 	"github.com/morxi/NiteChat/internal/api/routes"
-	"github.com/morxi/NiteChat/internal/federation"
 	"github.com/morxi/NiteChat/internal/nats"
 	"github.com/morxi/NiteChat/internal/notifications"
-	"github.com/morxi/NiteChat/internal/websocket"
 	"github.com/pocketbase/pocketbase/core"
 )
 
 // RegisterRoutes registers all API routes
-func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator routes.OrchestratorInterface, notifManager *notifications.Manager, federationManager *federation.FederationManager) {
-	// Initialize WebSocket manager with user topic management (TTL: 1 hour)
-	wsManager, err := websocket.NewManagerWithTopicManager("nats://localhost:4222", 3600)
-	if err != nil {
-		se.App.Logger().Error("Failed to create WebSocket manager with topic management", "error", err)
-		return
-	}
-	wsManager.Start()
-
-	// Register WebSocket proxy routes
-	routes.RegisterWebSocketProxyRoutes(se, wsManager)
+func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator routes.OrchestratorInterface, notifManager *notifications.Manager) {
 
 	// TODO: Re-enable Code WebSocket when coder/websocket integration is complete
 	// codeManager := websocket.NewCodeManager("nats://localhost:4222")
@@ -68,9 +56,6 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 	// Register Notification routes
 	routes.RegisterNotificationRoutes(se, notifManager)
 
-	// Register Federation routes
-	routes.RegisterFederationRoutes(se, federationManager)
-
 	// Register User Permission routes
 	routes.RegisterUserPermissionRoutes(se)
 
@@ -85,14 +70,6 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 
 	// Register System Notifications routes
 	routes.RegisterSystemNotificationRoutes(se)
-
-	// Register User Topic routes
-	if wsManager != nil {
-		routes.RegisterUserTopicRoutes(se, wsManager)
-	}
-
-	// Register Conversation Message routes with WebSocket Manager and NATS Manager
-	routes.RegisterConversationMessageRoutes(se, wsManager, natsManager)
 
 	// Register file upload hook
 	registerFileUploadHook(se, natsManager)

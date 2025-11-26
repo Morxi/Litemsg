@@ -115,7 +115,7 @@ for await (const msg of sub) {
 nc.publish('chat.general', jc.encode(message));
 ```
 
-#### 4. 自定义 Hook: `useNatsClient`
+#### 4. 自定义 Hook: `useWebSocketClient`
 
 提供以下功能：
 - `connected` - 连接状态
@@ -177,7 +177,7 @@ NiteChat/
 ├── frontend/
 │   ├── src/
 │   │   ├── hooks/
-│   │   │   └── useNatsClient.ts  # NATS 客户端 Hook
+│   │   │   └── useWebSocketClient.ts  # NATS 客户端 Hook
 │   │   ├── pages/
 │   │   │   └── Dashboard.tsx     # 主聊天界面
 │   │   └── components/

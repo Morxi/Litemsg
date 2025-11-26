@@ -8,15 +8,15 @@
 
 在 `Dashboard` 组件中，`handleCreateChannel`、`handleUpdateChannel` 和 `handleDeleteChannel` 函数调用了 API 进行频道操作，但没有在操作成功后刷新频道列表。
 
-`useNatsClient` hook 虽然有 `fetchChannels` 函数用于刷新频道列表，但该函数没有被导出，导致 Dashboard 组件无法调用它来更新界面。
+`useWebSocketClient` hook 虽然有 `fetchChannels` 函数用于刷新频道列表，但该函数没有被导出，导致 Dashboard 组件无法调用它来更新界面。
 
 ## 解决方案
 
 ### 1. 导出刷新函数
 
-**文件**: `frontend/src/hooks/useNatsClient.ts`
+**文件**: `frontend/src/hooks/useWebSocketClient.ts`
 
-在 `useNatsClient` hook 的返回值中添加 `refreshChannels` 函数：
+在 `useWebSocketClient` hook 的返回值中添加 `refreshChannels` 函数：
 
 ```typescript
 return {
@@ -41,7 +41,7 @@ return {
 #### 引入 `refreshChannels` 函数
 
 ```typescript
-const { connected, channels, messages, subscribeToChannel, publishMessage, refreshChannels } = useNatsClient();
+const { connected, channels, messages, subscribeToChannel, publishMessage, refreshChannels } = useWebSocketClient();
 ```
 
 #### 修改 `handleCreateChannel`
@@ -190,7 +190,7 @@ const handleDeleteChannel = async () => {
 
 ## 相关文件
 
-- `frontend/src/hooks/useNatsClient.ts` - 导出刷新函数
+- `frontend/src/hooks/useWebSocketClient.ts` - 导出刷新函数
 - `frontend/src/pages/Dashboard.tsx` - 调用刷新函数
 - `frontend/src/lib/api.ts` - API 调用（无需修改）
 

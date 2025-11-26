@@ -10,7 +10,7 @@
 | `auth-status.md` | ✅ 当前 | 描述的状态流与 `frontend/src/context/CryptoAuthContext.tsx` 现状一致。 |
 | `AUTH_SYSTEM.md` | ✅ 当前 | 注册流程仍由后端生成 Ed25519 密钥对，描述与 `internal/auth/register.go` 保持一致。 |
 | `CHANNEL_MANAGEMENT.md` | ❌ 过时 | 仍指向 `/api/messages` 旧端点，并引用 `chat_messages` 表；现已拆分为 `/api/channel-messages` 等。 |
-| `CHANNEL_REFRESH_FIX.md` | ❌ 过时 | 文档描述的 `refreshChannels` 暴露 API 并未在 `useNatsClient.ts` 中实现。 |
+| `CHANNEL_REFRESH_FIX.md` | ❌ 过时 | 文档描述的 `refreshChannels` 暴露 API 并未在 `useWebSocketClient.ts` 中实现。 |
 | `CHAT_FEATURES.md` | ❌ 过时 | 架构描述停留在早期版本（直连 `chat.*` 主题、`POST /api/messages`），与现有联邦/持久化逻辑不符。 |
 | `CHAT_SETUP.md` | ❌ 过时 | 安装/端点章节仍引用旧入口与 API (`go run cmd/main.go serve`, `POST /api/messages`)。 |
 | `DEVELOPMENT.md` | ❌ 过时 | `go run cmd/main.go serve`/结构描述不再准确，实际入口在 `cmd/main.go` 且无需 `serve` 参数。 |

@@ -20,7 +20,7 @@
    - 编辑消息响应包含这些字段
 
 ### 前端修复（2个文件）
-4. ✅ **类型定义** (`frontend/src/hooks/useNatsClient.ts`)
+4. ✅ **类型定义** (`frontend/src/hooks/useWebSocketClient.ts`)
    - `Message` 接口添加 `pubkey?: string` 和 `signature?: string`
 
 5. ✅ **组件更新** (`frontend/src/pages/Dashboard.tsx`)

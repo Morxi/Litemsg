@@ -97,7 +97,7 @@ LiteMsg/
 ├── frontend/
 │   ├── src/
 │   │   ├── components/dashboard/  # 仪表板组件
-│   │   ├── hooks/useNatsClient.ts # NATS Hook
+│   │   ├── hooks/useWebSocketClient.ts # NATS Hook
 │   │   └── lib/api.ts        # API 调用
 │   ├── vite.config.ts       # Vite 配置
 │   └── proxy.config.ts      # 代理配置 ⭐
@@ -112,7 +112,7 @@ LiteMsg/
 |------|------|
 | `frontend/proxy.config.ts` | 开发代理配置 |
 | `frontend/vite.config.ts` | Vite 构建配置 |
-| `frontend/src/hooks/useNatsClient.ts` | NATS 客户端 |
+| `frontend/src/hooks/useWebSocketClient.ts` | NATS 客户端 |
 | `frontend/src/lib/api.ts` | API 调用封装 |
 | `internal/api/routes.go` | API 路由注册 |
 | `internal/nats/client.go` | NATS 客户端 |

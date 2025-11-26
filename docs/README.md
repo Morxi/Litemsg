@@ -51,13 +51,13 @@ go build -o bin/LiteMsg cmd/main.go
 LiteMsg uses the modern [coder/websocket](https://github.com/coder/websocket) library for high-performance WebSocket connections:
 
 - **Backend WebSocket Manager**: Located in `internal/websocket/manager.go`
-- **WebSocket Proxy**: Routes WebSocket connections through `/api/ws/proxy`
+- **WebSocket Proxy**: Routes WebSocket connections through `/api/ws-trans`
 - **NATS Integration**: WebSocket proxy forwards messages to/from NATS messaging system
 - **Frontend Client**: Uses custom NATS proxy client in `frontend/src/lib/nats-proxy-client.ts`
 
 ### WebSocket Endpoints
 
-- `ws://localhost:8090/api/ws/proxy` - Main WebSocket proxy for real-time messaging
+- `ws://localhost:8090/api/ws-trans` - Main WebSocket proxy for real-time messaging
 - `ws://localhost:8090/api/ws/code` - Code collaboration WebSocket (future feature)
 
 ### Testing WebSocket Functionality
@@ -66,10 +66,10 @@ The application includes built-in WebSocket monitoring:
 
 ```bash
 # Check WebSocket proxy status
-curl http://localhost:8090/api/ws/proxy/status
+curl http://localhost:8090/api/ws-trans/status
 
 # Check WebSocket health
-curl http://localhost:8090/api/ws/proxy/health
+curl http://localhost:8090/api/ws-trans/health
 ```
 
 ## Project Structure

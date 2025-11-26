@@ -958,34 +958,7 @@ func EnsureCollections(app core.App) error {
 		log.Println("Created collection: user_channel_permissions")
 	}
 
-	// 13. federated_sites (for managing federated server connections)
-	federatedSiteCollection, err := app.FindCollectionByNameOrId("federated_sites")
-	if err != nil {
-		federatedSiteCollection = core.NewBaseCollection("federated_sites")
-		federatedSiteCollection.Fields.Add(
-			&core.TextField{Name: "name", Required: true}, // Site name (e.g., "litmsg.local")
-			&core.TextField{Name: "description"},
-			&core.BoolField{Name: "enabled"},                            // Whether federation is enabled for this site
-			&core.BoolField{Name: "auto_connect"},                       // Whether to auto-connect on startup
-			&core.TextField{Name: "connection_urls"},                    // JSON array of connection URLs
-			&core.NumberField{Name: "connect_timeout"},                  // Connection timeout in seconds
-			&core.NumberField{Name: "max_reconnects"},                   // Maximum reconnection attempts
-			&core.AutodateField{Name: "last_connected", OnUpdate: true}, // Last successful connection time
-			&core.AutodateField{Name: "created", OnCreate: true},
-			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
-		)
-
-		// Add unique index for site name
-		federatedSiteCollection.Indexes = []string{
-			"CREATE UNIQUE INDEX idx_federated_sites_name ON federated_sites (name)",
-		}
-
-		if err := app.Save(federatedSiteCollection); err != nil {
-			return err
-		}
-		log.Println("Created collection: federated_sites")
-	}
-
+	
 	// Create default instance if empty
 	total, err := app.CountRecords("nats_instances")
 	if err == nil && total == 0 {

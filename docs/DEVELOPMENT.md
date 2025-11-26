@@ -75,7 +75,7 @@ LiteMsg/
 ├── frontend/                   # React 前端
 │   ├── src/
 │   │   ├── hooks/
-│   │   │   ├── useNatsClient.ts    # NATS 客户端 Hook
+│   │   │   ├── useWebSocketClient.ts    # NATS 客户端 Hook
 │   │   │   ├── useSavedMessages.ts # 保存消息
 │   │   │   └── useUserSession.ts   # 用户会话
 │   │   ├── components/

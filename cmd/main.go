@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"log"
 	"os"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"github.com/morxi/NiteChat/internal/api"
 	"github.com/morxi/NiteChat/internal/auth"
 	"github.com/morxi/NiteChat/internal/bootstrap"
-	"github.com/morxi/NiteChat/internal/federation"
 	"github.com/morxi/NiteChat/internal/nats"
 	"github.com/morxi/NiteChat/internal/notifications"
 	"github.com/pocketbase/pocketbase"
@@ -49,9 +47,6 @@ func main() {
 	// Global NATS Manager for the API
 	natsManager := nats.NewManager(app)
 
-	// Initialize Federation Manager
-	federationManager := federation.NewFederationManager(app)
-
 	app.OnServe().BindFunc(func(se *core.ServeEvent) error {
 		// 1. Ensure Database Schema
 		if err := bootstrap.EnsureCollections(app); err != nil {
@@ -64,48 +59,12 @@ func main() {
 			log.Printf("Warning: Failed to initialize notification manager: %v", err)
 		}
 
-		// 2. Get site name and initialize federation
-		siteName := "litmsg.local" // Default fallback
-		if siteConfig, err := app.FindFirstRecordByData("app_config", "key", "site_name"); err == nil && siteConfig != nil {
-			siteName = siteConfig.GetString("value")
-		}
-		federationManager.SetCurrentSite(siteName)
-		log.Printf("Site name set to: %s", siteName)
-
-		// 3. Start NATS Instances from DB
+		// 2. Start NATS Instances from DB
 		if err := orchestrator.StartAll(); err != nil {
 			log.Printf("Warning: Failed to start some NATS instances: %v", err)
 		}
 
-		// 4. Auto-connect to federated sites
-		go func() {
-			// Wait a bit for NATS to be ready
-			time.Sleep(3 * time.Second)
-
-			log.Println("Checking for federated sites to connect...")
-			federatedSites, err := app.FindRecordsByFilter("federated_sites", "enabled = true && auto_connect = true", "", 0, 0)
-			if err != nil {
-				log.Printf("Error loading federated sites: %v", err)
-				return
-			}
-
-			log.Printf("Found %d federated sites to auto-connect", len(federatedSites))
-			for _, siteRecord := range federatedSites {
-				remoteSiteName := siteRecord.GetString("name")
-				if remoteSiteName == siteName {
-					continue // Skip self
-				}
-
-				log.Printf("Attempting to auto-connect to federated site: %s", remoteSiteName)
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				if err := federationManager.ConnectToFederatedSite(ctx, remoteSiteName); err != nil {
-					log.Printf("Failed to connect to federated site %s: %v", remoteSiteName, err)
-				}
-				cancel()
-			}
-		}()
-
-		// 5. Watch for changes in nats_instances and nats_streams to reload
+		// 3. Watch for changes in nats_instances and nats_streams to reload
 		reloadFunc := func(e *core.RecordEvent) error {
 			if err := e.Next(); err != nil {
 				return err
@@ -160,7 +119,7 @@ func main() {
 		}()
 
 		// Register API routes
-		api.RegisterRoutes(se, natsManager, orchestrator, notifManager, federationManager)
+		api.RegisterRoutes(se, natsManager, orchestrator, notifManager)
 
 		// Serve static files (fallback for SPA)
 		// Only handle requests that don't start with /api/ or /_/
@@ -176,9 +135,7 @@ func main() {
 	})
 
 	app.OnTerminate().BindFunc(func(e *core.TerminateEvent) error {
-		// Shutdown federation first
-		federationManager.Shutdown()
-		// Then shutdown NATS
+		// Shutdown NATS
 		orchestrator.StopAll()
 		return e.Next()
 	})
