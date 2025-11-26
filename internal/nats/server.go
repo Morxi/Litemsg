@@ -10,52 +10,41 @@ import (
 )
 
 type ServerConfig struct {
-	Host                        string
-	Port                        int
-	HTTPPort                    int
-	WSPort                      int
-	EnableJetStream             bool
-	StoreDir                    string
-	EnableNKeysAuth             bool
-	OperatorKeyFile             string
-	SystemAccountKeyFile        string
-	SystemUserKeyFile           string
-	AccountsJwtDir              string
-	NkeysDir                    string
-	AllowOperatorAccountUpdate  bool
-	AutoResolveNKeys            bool
-	GenerateDefaultKeys         bool
-	NkeysAuthTimeout            int
-	AllowAnonymous              bool
-	AuthJwtFile                 string
-	EnableAuthz                 bool
-	DefaultUserPermissions      string
-	EnableNKeysLogging          bool
-	LogAuthFailures             bool
-	LogAuthSuccess              bool
+	Host                       string
+	Port                       int
+	HTTPPort                   int
+	WSPort                     int
+	NoLog                      bool
+	EnableJetStream            bool
+	StoreDir                   string
+	AccountsJwtDir             string
+	EnableNKeysLogging         bool
+	EnableNKeysAuth            bool
+	NkeysDir                   string
+	OperatorKeyFile            string
+	SystemAccountKeyFile       string
+	SystemUserKeyFile          string
+	GenerateDefaultKeys        bool
+	AllowOperatorAccountUpdate bool
+	AutoResolveNKeys           bool
+	NkeysAuthTimeout           int
+	AllowAnonymous             bool
+	AuthJwtFile                string
+	EnableAuthz                bool
+	DefaultUserPermissions     string
+	LogAuthFailures            bool
+	LogAuthSuccess             bool
 }
 
+// Server wraps a NATS server with additional configuration
 type Server struct {
-	ns      *server.Server
+	ns        *server.Server
 	nkeysAuth *NKeysAuth
+	cfg       ServerConfig // Store config for URL access
 }
 
-func NewServer(cfg ServerConfig) (*Server, error) {
-	var nkeysAuth *NKeysAuth
-
-	// Setup NKeys authentication if enabled
-	if cfg.EnableNKeysAuth {
-		var err error
-		nkeysAuth, err = NewNKeysAuth(cfg)
-		if err != nil {
-			return nil, fmt.Errorf("failed to initialize NKeys authentication: %w", err)
-		}
-
-		if cfg.EnableNKeysLogging {
-			log.Printf("[NATSServer] NKeys authentication enabled")
-		}
-	}
-
+// NewServer creates a new NATS server instance
+func NewServer(cfg ServerConfig, nkeysAuth *NKeysAuth) (*Server, error) {
 	opts := &server.Options{
 		Host:      cfg.Host,
 		Port:      cfg.Port,
@@ -63,7 +52,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		NoLog:     false,
 		NoSigs:    true, // Embedded server should not handle signals
 		JetStream: cfg.EnableJetStream,
-		Debug:     false, // Keep debug enabled for now
+		Debug:     true,  // Keep debug enabled for now
 		Trace:     false, // Enable trace to see protocol details if needed
 		StoreDir:  cfg.StoreDir,
 		Websocket: server.WebsocketOpts{
@@ -71,11 +60,63 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 			Port:             cfg.WSPort,
 			HandshakeTimeout: 10 * time.Second,
 			NoTLS:            true,
+			// Temporarily disable JWT cookie to get basic WebSocket connection working
+			// JWTCookie: "nats_jwt",
 		},
 	}
 
-	if cfg.EnableNKeysLogging && nkeysAuth != nil {
-		log.Printf("[NATSServer] NKeys authentication configured")
+	// Configure NKeys authentication settings
+	if cfg.EnableNKeysAuth && nkeysAuth != nil {
+		if cfg.EnableNKeysLogging {
+			log.Printf("[NATSServer] Configuring NKeys authentication")
+		}
+
+		// Generate system JWT and configure account-based authentication
+		if nkeysAuth.systemAccountKP != nil && nkeysAuth.systemUserKP != nil {
+			systemAccountPubKey, err := nkeysAuth.systemAccountKP.PublicKey()
+			if err != nil {
+				log.Printf("[NATSServer] Failed to get system account public key: %v", err)
+			} else {
+				systemUserPubKey, err := nkeysAuth.systemUserKP.PublicKey()
+				if err != nil {
+					log.Printf("[NATSServer] Failed to get system user public key: %v", err)
+				} else {
+					// Generate system account JWT configuration
+					accountJwt, err := nkeysAuth.generateSystemAccountJWT()
+					if err != nil {
+						log.Printf("[NATSServer] Failed to generate system account JWT: %v", err)
+					} else {
+						// Set the authorization using the system account JWT
+						opts.Authorization = accountJwt
+
+						// Configure system user NKey
+						opts.Nkeys = []*server.NkeyUser{
+							{
+								Nkey: systemUserPubKey,
+								Permissions: &server.Permissions{
+									Publish:   &server.SubjectPermission{Allow: []string{">"}},
+									Subscribe: &server.SubjectPermission{Allow: []string{">"}},
+								},
+							},
+						}
+
+						if cfg.EnableNKeysLogging {
+							log.Printf("[NATSServer] Configured system account: %s", systemAccountPubKey)
+							log.Printf("[NATSServer] Configured system user: %s", systemUserPubKey)
+						}
+					}
+				}
+			}
+		}
+
+		// Note: Anonymous connections are automatically disabled when Nkeys or Users are configured
+		if cfg.EnableNKeysLogging {
+			log.Printf("[NATSServer] NKeys authentication configured, anonymous connections disabled")
+		}
+	} else {
+		if cfg.EnableNKeysLogging {
+			log.Printf("[NATSServer] NKeys authentication disabled")
+		}
 	}
 
 	ns, err := server.NewServer(opts)
@@ -93,6 +134,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	return &Server{
 		ns:        ns,
 		nkeysAuth: nkeysAuth,
+		cfg:       cfg,
 	}, nil
 }
 
@@ -103,47 +145,68 @@ func (s *Server) Start() error {
 
 	go s.ns.Start()
 
-	// Wait for accept loop to be ready
-	if !s.ns.ReadyForConnections(5 * time.Second) {
-		// Try to get any startup error from the server if possible,
-		// or just return generic failure.
-		return fmt.Errorf("nats server failed to start (check logs for port conflicts or storage issues)")
-	}
-
 	return nil
 }
 
-func (s *Server) Shutdown() {
+func (s *Server) Stop() error {
 	if s.ns != nil {
 		s.ns.Shutdown()
 	}
-	if s.nkeysAuth != nil {
-		s.nkeysAuth.Cleanup()
-	}
-}
-
-func (s *Server) ClientURL() string {
-	return s.ns.ClientURL()
-}
-
-func (s *Server) EnableJetStream(cfg ServerConfig) error {
 	return nil
 }
 
-// GetNKeysAuth returns the NKeys authentication manager
-func (s *Server) GetNKeysAuth() *NKeysAuth {
-	return s.nkeysAuth
+func (s *Server) Shutdown() error {
+	return s.Stop()
 }
 
-// IsNKeysAuthEnabled returns whether NKeys authentication is enabled
+func (s *Server) ClientURL() string {
+	if s.ns == nil {
+		return ""
+	}
+	return fmt.Sprintf("nats://%s:%d", "127.0.0.1", s.cfg.Port)
+}
+
+func (s *Server) WebSocketURL() string {
+	if s.ns == nil {
+		return ""
+	}
+	return fmt.Sprintf("ws://%s:%d", "127.0.0.1", s.cfg.WSPort)
+}
+
 func (s *Server) IsNKeysAuthEnabled() bool {
 	return s.nkeysAuth != nil && s.nkeysAuth.IsEnabled()
 }
 
-// GetSystemCredentials returns system credentials for internal connections
+func (s *Server) GetNKeysAuth() *NKeysAuth {
+	return s.nkeysAuth
+}
+
 func (s *Server) GetSystemCredentials() (string, error) {
-	if s.nkeysAuth != nil {
-		return s.nkeysAuth.GetSystemCredentials()
+	if !s.IsNKeysAuthEnabled() || s.nkeysAuth == nil {
+		log.Printf("[NATSServer] GetSystemCredentials: NKeys auth disabled or nil")
+		return "", nil // No credentials needed if auth is disabled
 	}
-	return "", nil
+	log.Printf("[NATSServer] GetSystemCredentials: Calling nkeysAuth.GetSystemCredentials()")
+	jwtFile, err := s.nkeysAuth.GetSystemCredentials()
+	if err != nil {
+		log.Printf("[NATSServer] GetSystemCredentials: Error: %v", err)
+		return "", err
+	}
+	log.Printf("[NATSServer] GetSystemCredentials: Generated JWT file: %s", jwtFile)
+	return jwtFile, nil
+}
+
+// GetSystemSeed returns the system user NKey seed file path
+func (s *Server) GetSystemSeed() (string, error) {
+	if !s.IsNKeysAuthEnabled() || s.nkeysAuth == nil {
+		log.Printf("[NATSServer] GetSystemSeed: NKeys auth disabled or nil")
+		return "", nil // No credentials needed if auth is disabled
+	}
+	seedFile, err := s.nkeysAuth.GetSystemSeed()
+	if err != nil {
+		log.Printf("[NATSServer] GetSystemSeed: Error: %v", err)
+		return "", err
+	}
+	log.Printf("[NATSServer] GetSystemSeed: Generated seed file: %s", seedFile)
+	return seedFile, nil
 }

@@ -47,6 +47,12 @@ export default function NatsInitializer() {
       } catch (e) {
         logger.warn('[NatsInitializer] Could not attach PocketBase auth change handler:', e);
       }
+
+      // Expose manager for dev debugging
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (globalThis as any).natsManager = manager;
+      } catch {}
     })();
 
     return () => {

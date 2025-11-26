@@ -1,7 +1,7 @@
 import { createUser } from "@nats-io/nkeys";
 import { connect, JSONCodec, type NatsConnection, type Subscription } from "nats.ws";
 import PocketBase from 'pocketbase';
-
+import type { ConnectionOptions } from 'nats.ws';
 export interface NatsAuthResponse {
     jwt: string;
     expires_at: number;
@@ -144,6 +144,7 @@ export class NatsClient {
     private subscriptions: Map<string, Subscription> = new Map();
     private enableNkeysAuth: boolean = true;
     private jwtRefreshTimer: NodeJS.Timeout | null = null;
+    private closedListeners: Set<(err?: unknown) => void> = new Set();
     private currentAuthData: {
         jwt: string;
         userKp: any;
@@ -245,9 +246,10 @@ export class NatsClient {
             const serverUrl = await this.resolveNatsWsUrl();
             console.log(`[NatsClient] Connecting to NATS at: ${serverUrl}`);
 
-            let connectionOptions: any = {
+            let connectionOptions: ConnectionOptions = {
                 servers: serverUrl,
                 maxReconnectAttempts: -1,
+                debug: true,
             };
 
             // Use NKeys authentication if enabled and PocketBase auth data is available
@@ -289,9 +291,30 @@ export class NatsClient {
                         this.scheduleJwtRefresh(refreshInMs);
                     }
 
-                    // Use the key pair with the JWT for authentication
+                    // Set JWT as a secure cookie for WebSocket authentication
+                    const jwt = authResponse.jwt;
+                    document.cookie = `nats_jwt=${jwt}; path=/; secure; samesite=strict; max-age=7200`; // 2 hours expiry
+
+                    console.log('[NatsClient] Set JWT cookie for WebSocket authentication');
+
+                    // Use custom WebSocket factory to ensure cookie is sent with the request
                     connectionOptions = {
                         ...connectionOptions,
+                        wsFactory: (url: string, options: any) => {
+                            // Browser will automatically send cookies with the WebSocket request
+                            const protocol = url.startsWith('wss://') ? 'wss' : 'ws';
+                            const wsUrl = url.replace(/^https?:/, protocol + ':');
+
+                            console.log('[NatsClient] Creating WebSocket with cookie authentication to:', wsUrl);
+                            const socket = new WebSocket(wsUrl);
+
+                            return Promise.resolve({
+                                socket,
+                                encrypted: protocol === 'wss'
+                            });
+                        },
+                        // Note: NATS will ignore the authenticator if JWT is found in cookie
+                        // But we keep it as fallback for protocol-level auth
                         authenticator: {
                             jwt: () => this.currentAuthData?.jwt || '',
                             nkey: () => this.currentAuthData?.userKp.getSeed() || userSeed,
@@ -339,6 +362,10 @@ export class NatsClient {
 
         this.nc.closed().then((err) => {
             console.log('[NatsClient] NATS connection closed:', err);
+            // Notify registered listeners
+            for (const cb of this.closedListeners) {
+                try { cb(err); } catch (e) { console.error('[NatsClient] closed listener error:', e); }
+            }
         });
 
         // Note: disconnected() and reconnected() events are not available in nats.ws
@@ -346,6 +373,16 @@ export class NatsClient {
 
         // Subscribe to system channel events for real-time updates
         this.setupSystemEventSubscription();
+    }
+
+    /**
+     * Subscribe to connection closed event (used by manager)
+     */
+    addClosedListener(cb: (err?: unknown) => void): () => void {
+        this.closedListeners.add(cb);
+        return () => {
+            this.closedListeners.delete(cb);
+        };
     }
 
     /**

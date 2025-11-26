@@ -16,6 +16,8 @@ class NatsClientManager {
     private refCount = 0;
     private readonly MAX_RECONNECT_ATTEMPTS = 5;
     private readonly RECONNECT_DELAY = 2000;
+    private connectionListeners: Set<(connected: boolean) => void> = new Set();
+    private detachClosedListener: (() => void) | null = null;
 
     private constructor() {}
 
@@ -41,6 +43,12 @@ class NatsClientManager {
 
         console.log('[NatsClientManager] Creating new client and connection');
         this.config = config;
+        // Clear previous closed listener if any
+        if (this.detachClosedListener) {
+            try { this.detachClosedListener(); } catch {}
+            this.detachClosedListener = null;
+        }
+
         this.client = new NatsClient(config.pocketbase, config.enableNkeysAuth ?? true);
 
         if (!this.connectionPromise) {
@@ -113,6 +121,15 @@ class NatsClientManager {
             // Use the snapshot for safe logging only
             const connected = typeof client.isConnected === 'function' ? client.isConnected() : false;
             console.log(`[NatsClientManager] connect() success: snapshotClient=${!!client}, client.isConnected=${connected}`);
+
+            // Attach close listener for this client to propagate disconnect events
+            if (typeof client.addClosedListener === 'function') {
+                this.detachClosedListener = client.addClosedListener(() => {
+                    this.notifyConnectionChange(false);
+                });
+            }
+
+            this.notifyConnectionChange(true);
         } catch (error) {
             logger.error('[NatsClientManager] Failed to connect to NATS:', error);
             this.connectionPromise = null;
@@ -127,14 +144,23 @@ class NatsClientManager {
         if (!this.client) {
             throw new Error('NATS client not initialized');
         }
+        const client = this.client; // snapshot to avoid races
 
         let attempts = 0;
         while (attempts < this.MAX_RECONNECT_ATTEMPTS) {
             attempts++;
             try {
                 logger.log(`[NatsClientManager] Reconnection attempt ${attempts}/${this.MAX_RECONNECT_ATTEMPTS}`);
-                await this.client.connect();
+                await client.connect();
                 logger.log('[NatsClientManager] Reconnected to NATS successfully');
+                if (typeof client.addClosedListener === 'function') {
+                    // Re-attach close listener to snapshot
+                    if (this.detachClosedListener) { try { this.detachClosedListener(); } catch {} }
+                    this.detachClosedListener = client.addClosedListener(() => {
+                        this.notifyConnectionChange(false);
+                    });
+                }
+                this.notifyConnectionChange(true);
                 return;
             } catch (error) {
                 logger.error(`[NatsClientManager] Reconnection attempt ${attempts} failed:`, error);
@@ -160,9 +186,14 @@ class NatsClientManager {
                 logger.error('[NatsClientManager] Error during disconnect:', error);
             } finally {
                 console.log(`[NatsClientManager] disconnect() setting client to null`);
+                if (this.detachClosedListener) {
+                    try { this.detachClosedListener(); } catch {}
+                    this.detachClosedListener = null;
+                }
                 this.client = null;
                 this.config = null;
                 this.connectionPromise = null;
+                this.notifyConnectionChange(false);
             }
         }
     }
@@ -187,6 +218,8 @@ class NatsClientManager {
             this.connectionPromise = null;
 
             if (this.config && this.refCount > 0) {
+                // Detach previous closed listener
+                if (this.detachClosedListener) { try { this.detachClosedListener(); } catch {} }
                 this.client = new NatsClient(this.config.pocketbase, this.config.enableNkeysAuth ?? true);
                 this.connectionPromise = this.connect();
                 await this.connectionPromise;
@@ -197,6 +230,22 @@ class NatsClientManager {
             await this.reconnectPromise;
         } finally {
             this.reconnectPromise = null;
+        }
+    }
+
+    /**
+     * Subscribe to connection changes
+     */
+    addConnectionListener(cb: (connected: boolean) => void): () => void {
+        this.connectionListeners.add(cb);
+        return () => {
+            this.connectionListeners.delete(cb);
+        };
+    }
+
+    private notifyConnectionChange(connected: boolean): void {
+        for (const cb of this.connectionListeners) {
+            try { cb(connected); } catch (e) { logger.error('[NatsClientManager] connection listener error:', e); }
         }
     }
 

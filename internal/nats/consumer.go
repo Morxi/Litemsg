@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/ioutil"
 	"log"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,7 +38,7 @@ func NewMessageConsumer(app core.App) *MessageConsumer {
 }
 
 // Connect connects to NATS server and initializes JetStream
-func (mc *MessageConsumer) Connect(url string) error {
+func (mc *MessageConsumer) Connect(url string, credentialsFile string) error {
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
 
@@ -43,7 +46,8 @@ func (mc *MessageConsumer) Connect(url string) error {
 		mc.nc.Close()
 	}
 
-	nc, err := nats.Connect(url,
+	// Build connection options
+	opts := []nats.Option{
 		nats.ReconnectWait(2*time.Second),
 		nats.MaxReconnects(-1),
 		nats.DisconnectErrHandler(func(nc *nats.Conn, err error) {
@@ -54,7 +58,50 @@ func (mc *MessageConsumer) Connect(url string) error {
 		nats.ReconnectHandler(func(nc *nats.Conn) {
 			log.Printf("[Consumer] Reconnected to %s", nc.ConnectedUrl())
 		}),
-	)
+	}
+
+	// Try to use NKeys authentication if available
+	if credentialsFile != "" {
+		// Check if it's an NKeys seed file (single line content) or JWT file
+		if seedData, err := ioutil.ReadFile(credentialsFile); err == nil {
+			content := strings.TrimSpace(string(seedData))
+			if content != "" && !strings.Contains(content, "-----BEGIN") {
+				// This appears to be a seed file (single line, not a credential file)
+				opt, err := nats.NkeyOptionFromSeed(credentialsFile)
+				if err != nil {
+					log.Printf("[Consumer] Failed to create NKeys option from seed file %s: %v", credentialsFile, err)
+					// For seed files, don't fall back to user credentials as it won't work
+					return fmt.Errorf("failed to create NKeys option: %w", err)
+				} else {
+					opts = append(opts, opt)
+					log.Printf("[Consumer] Using NKeys authentication from seed file: %s", credentialsFile)
+				}
+			} else if strings.Contains(content, "-----BEGIN NATS USER JWT-----") {
+				// This appears to be a traditional credential file with JWT
+				opts = append(opts, nats.UserCredentials(credentialsFile))
+				log.Printf("[Consumer] Using credentials file: %s", credentialsFile)
+			} else if strings.Contains(content, "eyJ") && len(strings.Split(content, ".")) == 3 {
+				// This appears to be a JWT-only file (without NKey format)
+				// We need a corresponding seed file for this to work
+				seedFile := strings.TrimSuffix(credentialsFile, ".jwt") + ".nk"
+				if _, err := os.Stat(seedFile); err == nil {
+					opts = append(opts, nats.UserCredentials(credentialsFile, seedFile))
+					log.Printf("[Consumer] Using JWT and seed files: JWT=%s, Seed=%s", credentialsFile, seedFile)
+				} else {
+					log.Printf("[Consumer] JWT file found but no corresponding seed file at %s", seedFile)
+					return fmt.Errorf("JWT file found but no corresponding seed file")
+				}
+			} else {
+				log.Printf("[Consumer] Unknown credentials file format for %s", credentialsFile)
+				return fmt.Errorf("unknown credentials file format")
+			}
+		} else {
+			log.Printf("[Consumer] Failed to read credentials file %s: %v", credentialsFile, err)
+			return fmt.Errorf("failed to read credentials file: %w", err)
+		}
+	}
+
+	nc, err := nats.Connect(url, opts...)
 	if err != nil {
 		return fmt.Errorf("failed to connect to NATS: %w", err)
 	}

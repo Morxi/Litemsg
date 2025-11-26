@@ -51,7 +51,7 @@ export const useGlobalNatsClient = (options: UseGlobalNatsClientOptions = {}) =>
         onChannelShouldSubscribeRef.current = onChannelShouldSubscribe;
     }, [onChannelEvent, onNewMessage, onChannelRefreshNeeded, onChannelShouldSubscribe]);
 
-    // Consume global manager only; do not initialize here (singleton is initialized at app root)
+    // Consume global manager; prefer event-based status updates with fallback init
     useEffect(() => {
         const manager = NatsClientManager.getInstance();
         managerRef.current = manager;
@@ -79,17 +79,19 @@ export const useGlobalNatsClient = (options: UseGlobalNatsClientOptions = {}) =>
             logger.error('[useGlobalNatsClient] Error adding reference:', err);
         });
 
-        // Set up connection monitoring
-        const checkConnection = () => {
-            const ok = manager.isConnected();
-            console.log(`[useGlobalNatsClient] Connection check: isConnected=${ok}, manager=${!!manager}`);
+        // Use event-based updates
+        setConnected(manager.isConnected());
+        const off = manager.addConnectionListener((ok) => {
+            console.log(`[useGlobalNatsClient] Connection event: isConnected=${ok}`);
             setConnected(ok);
-        };
-        const interval = setInterval(checkConnection, 1000);
-        checkConnection();
+            if (ok) {
+                // Flush pending subscriptions when connected
+                flushPendingSubscriptions();
+            }
+        });
 
         return () => {
-            clearInterval(interval);
+            off && off();
             if (managerRef.current) {
                 managerRef.current.removeRef().catch(error => {
                     logger.error('[useGlobalNatsClient] Error removing reference:', error);
@@ -171,11 +173,36 @@ export const useGlobalNatsClient = (options: UseGlobalNatsClientOptions = {}) =>
         return () => clearInterval(interval);
     }, []);
 
+    // Pending subscriptions queue
+    const pendingSubscriptionsRef = useRef<Set<string>>(new Set());
+
+    const flushPendingSubscriptions = useCallback(async () => {
+        const client = managerRef.current?.getClient();
+        if (!client || !connected) return;
+
+        const toProcess = Array.from(pendingSubscriptionsRef.current);
+        pendingSubscriptionsRef.current.clear();
+        for (const channelId of toProcess) {
+            try {
+                await client.subscribeToChannel(channelId, (chId, message) => {
+                    if (onNewMessageRef.current) onNewMessageRef.current(chId, message);
+                    appendMessage(chId, message);
+                });
+                logger.log(`[useGlobalNatsClient] Flushed pending subscription for channel: ${channelId}`);
+                await fetchChannelHistory(channelId);
+            } catch (err) {
+                logger.error(`[useGlobalNatsClient] Failed to flush pending subscription ${channelId}:`, err);
+            }
+        }
+    }, [appendMessage, connected, fetchChannelHistory]);
+
     // Subscribe to a channel
     const subscribeToChannel = useCallback(async (channelId: string) => {
         const client = managerRef.current?.getClient();
         if (!client || !connected) {
-            logger.error('[useGlobalNatsClient] Not connected to NATS');
+            // queue it for later
+            pendingSubscriptionsRef.current.add(channelId);
+            logger.warn(`[useGlobalNatsClient] Not connected, queued subscription for channel: ${channelId}`);
             throw new Error('Not connected to NATS');
         }
 

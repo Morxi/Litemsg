@@ -182,7 +182,12 @@ export default function ChannelExplorerPage({
       setIsCreating(true);
       setErrorMessage('');
       const dm = await createDM(user.id);
+      // Notify creation for any external handlers
       onDMCreated?.(dm);
+      // Refresh channel lists so the DM appears in the sidebar
+      onChannelJoined?.(dm.id);
+      // Switch to the newly created DM immediately
+      onChannelSelected?.(dm.id);
       setSearchTerm('');
       setSearchResults([]);
     } catch (err) {

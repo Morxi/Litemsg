@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nats-io/jwt/v2"
 	"github.com/nats-io/nkeys"
 )
 
@@ -37,7 +38,7 @@ func NewNKeysAuth(config ServerConfig) (*NKeysAuth, error) {
 		}
 
 		if na.config.EnableNKeysLogging {
-			log.Printf("[NKeysAuth] NKeys authentication setup completed")
+			log.Printf("[NKeysAuth] NKeys authentication setup completed2 ")
 		}
 	}
 
@@ -240,19 +241,105 @@ func (na *NKeysAuth) GetSystemCredentials() (string, error) {
 		return "", nil // No credentials needed if auth is disabled
 	}
 
-	// Create user credentials file
+	// Get required keys
 	userSeed, err := na.systemUserKP.Seed()
 	if err != nil {
 		return "", fmt.Errorf("failed to get system user seed: %w", err)
 	}
 
-	// Write credentials to a temporary file or use in-memory credentials
-	credFile := filepath.Join(na.config.NkeysDir, "sys.creds")
-	if err := ioutil.WriteFile(credFile, []byte(fmt.Sprintf("-----BEGIN NATS USER JWT-----\n%s\n\n-----BEGIN USER NKEY SEED-----\n%s\n-----END USER NKEY SEED-----\n", "", userSeed)), 0600); err != nil {
-		return "", fmt.Errorf("failed to write credentials file: %w", err)
+	if na.systemAccountKP == nil {
+		return "", fmt.Errorf("system account key pair not available")
 	}
 
-	return credFile, nil
+	// Generate a user JWT for the system user
+	userPubKey, err := na.systemUserKP.PublicKey()
+	if err != nil {
+		return "", fmt.Errorf("failed to get system user public key: %w", err)
+	}
+
+	// Create a basic user claim with full permissions
+	userClaim := jwt.NewUserClaims(userPubKey)
+	userClaim.IssuerAccount, _ = na.systemAccountKP.PublicKey()
+	userClaim.Name = "System User"
+	userClaim.Pub.Allow = []string{">"} // Full publish and subscribe permissions
+	userClaim.Sub.Allow = []string{">"}
+
+	// Sign the user JWT
+	userJWT, err := userClaim.Encode(na.systemAccountKP)
+	if err != nil {
+		return "", fmt.Errorf("failed to encode system user JWT: %w", err)
+	}
+
+	// Write JWT and seed to separate files for better flexibility
+	jwtFile := filepath.Join(na.config.NkeysDir, "sys.jwt")
+	seedFile := filepath.Join(na.config.NkeysDir, "sys.nk")
+
+	// Write JWT file
+	if err := ioutil.WriteFile(jwtFile, []byte(userJWT), 0600); err != nil {
+		return "", fmt.Errorf("failed to write JWT file: %w", err)
+	}
+
+	// Write seed file (just the NKey seed)
+	if err := ioutil.WriteFile(seedFile, []byte(userSeed), 0600); err != nil {
+		return "", fmt.Errorf("failed to write seed file: %w", err)
+	}
+
+	// Return the JWT file path for use with nats.UserCredentials()
+	// The client code can use the separate JWT and seed files as needed
+	return jwtFile, nil
+}
+
+// GetSystemSeed returns the system user NKey seed file path
+func (na *NKeysAuth) GetSystemSeed() (string, error) {
+	if !na.config.EnableNKeysAuth || na.systemUserKP == nil {
+		return "", nil
+	}
+
+	userSeed, err := na.systemUserKP.Seed()
+	if err != nil {
+		return "", fmt.Errorf("failed to get system user seed: %w", err)
+	}
+
+	seedFile := filepath.Join(na.config.NkeysDir, "sys.nk")
+	if err := ioutil.WriteFile(seedFile, []byte(userSeed), 0600); err != nil {
+		return "", fmt.Errorf("failed to write seed file: %w", err)
+	}
+
+	return seedFile, nil
+}
+
+// generateSystemAccountJWT generates a system account JWT
+func (na *NKeysAuth) generateSystemAccountJWT() (string, error) {
+	if na.systemAccountKP == nil {
+		return "", fmt.Errorf("system account key pair not available")
+	}
+
+	// Get system account public key
+	systemAccountPubKey, err := na.systemAccountKP.PublicKey()
+	if err != nil {
+		return "", fmt.Errorf("failed to get system account public key: %w", err)
+	}
+
+	// Create an account claim
+	accountClaim := jwt.NewAccountClaims(systemAccountPubKey)
+	accountClaim.Name = "System Account"
+
+	// Set signing key for users
+	if na.systemUserKP != nil {
+		systemUserPubKey, err := na.systemUserKP.PublicKey()
+		if err != nil {
+			return "", fmt.Errorf("failed to get system user public key: %w", err)
+		}
+		accountClaim.SigningKeys.Add(systemUserPubKey)
+	}
+
+	// Sign the account JWT with operator key (if available)
+	if na.operatorKP != nil {
+		return accountClaim.Encode(na.operatorKP)
+	} else {
+		// If no operator key, sign with system account key itself
+		return accountClaim.Encode(na.systemAccountKP)
+	}
 }
 
 // IsEnabled returns whether NKeys authentication is enabled

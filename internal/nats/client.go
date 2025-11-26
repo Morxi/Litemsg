@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/ioutil"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,7 +75,7 @@ func NewManager(app core.App) *Manager {
 	}
 }
 
-func (nm *Manager) Connect(url string) error {
+func (nm *Manager) Connect(url string, credentialsFile string) error {
 	nm.mu.Lock()
 	defer nm.mu.Unlock()
 
@@ -82,7 +84,37 @@ func (nm *Manager) Connect(url string) error {
 		nm.js = nil
 	}
 
-	nc, err := nats.Connect(url)
+	// Build connection options
+	opts := []nats.Option{}
+
+	// Try to use NKeys authentication if available
+	if credentialsFile != "" {
+		// Check if it's an NKeys seed file (single line content)
+		if seedData, err := ioutil.ReadFile(credentialsFile); err == nil {
+			content := strings.TrimSpace(string(seedData))
+			if content != "" && !strings.Contains(content, "-----BEGIN") {
+				// This appears to be a seed file (single line, not a credential file)
+				opt, err := nats.NkeyOptionFromSeed(credentialsFile)
+				if err != nil {
+					log.Printf("[Manager] Failed to create NKeys option from seed file %s: %v", credentialsFile, err)
+					// For seed files, don't fall back to user credentials as it won't work
+					return err
+				} else {
+					opts = append(opts, opt)
+					log.Printf("[Manager] Using NKeys authentication from seed file: %s", credentialsFile)
+				}
+			} else {
+				// Traditional credential file with JWT
+				opts = append(opts, nats.UserCredentials(credentialsFile))
+				log.Printf("[Manager] Using credentials file: %s", credentialsFile)
+			}
+		} else {
+			log.Printf("[Manager] Failed to read credentials file %s: %v", credentialsFile, err)
+			return err
+		}
+	}
+
+	nc, err := nats.Connect(url, opts...)
 	if err != nil {
 		return err
 	}

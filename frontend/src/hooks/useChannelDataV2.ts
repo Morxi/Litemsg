@@ -2,7 +2,7 @@ import { useEffect, useCallback, useRef } from "react";
 import { type ChannelEvent, type Message as NatsMessage, type Channel } from "@/lib/natsClient";
 import { useUserMetadata } from "@/hooks/useUserMetadata";
 import { logger } from "@/lib/logger";
-import { getUserChannels, getPublicChannels, type UserChannel, type PublicChannel } from "@/lib/api";
+import { getUserChannels, getPublicChannels, getConversations, type UserChannel, type PublicChannel, type Conversation } from "@/lib/api";
 import { useChannelStore } from "@/store/stores";
 
 /**
@@ -135,6 +135,39 @@ export function useChannelDataV2({
       logger.log('[ChannelDataV2] User channels response:', userResponse);
       const userChannelsData = userResponse?.channels || [];
       logger.log('[ChannelDataV2] User channels data:', userChannelsData);
+
+      // 1.1 追加会话列表（私聊/群聊）到用户频道（后端可能未在用户频道接口返回会话时的兜底）
+      try {
+        const convResp = await getConversations();
+        const convs: Conversation[] = convResp.conversations || [];
+        if (convs.length > 0) {
+          const mapped: UserChannel[] = convs.map((c) => ({
+            id: c.id,
+            name: c.target_user?.nickname || c.name || '',
+            description: c.description || '',
+            type: c.type,
+            is_private: true,
+            persist_messages: true,
+            allow_guest_messages: false,
+            allow_guest_uploads: false,
+            max_members: c.max_members || 2,
+            sort_order: 0,
+            role: c.user_role || 'member',
+            member_id: '',
+            message_count: 0,
+            created: c.created,
+            updated: c.updated,
+            ...(c.target_user ? { target_user: c.target_user } : {} as any),
+          } as unknown as UserChannel));
+          const existingIds = new Set(userChannelsData.map(u => u.id));
+          const merged = [...userChannelsData, ...mapped.filter(m => !existingIds.has(m.id))];
+          // Replace userChannelsData reference for subsequent steps
+          (userChannelsData as UserChannel[]).splice(0, userChannelsData.length, ...merged);
+          logger.log(`[ChannelDataV2] Appended ${mapped.length} conversations to user channels`);
+        }
+      } catch (e) {
+        logger.warn('[ChannelDataV2] getConversations failed or unavailable, skipping:', e);
+      }
 
       // 过滤活跃频道（用户已加入或私聊）
       const activeUserChannels = userChannelsData.filter(uc => {
