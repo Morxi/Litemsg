@@ -6,11 +6,13 @@ import ApiDocs from "@/pages/ApiDocs";
 import Dashboard from "@/pages/Dashboard";
 import NatsSettings from "@/pages/NatsSettings";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import NatsInitializer from "@/components/NatsInitializer";
 
 function App() {
   return (
     <ThemeProvider defaultTheme="zinc" storageKey="vite-ui-theme">
       <CryptoAuthProvider>
+        <NatsInitializer />
         <BrowserRouter>
           <Routes>
             <Route element={<DashboardLayout />}>

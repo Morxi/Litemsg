@@ -162,12 +162,17 @@ export class NatsClient {
     private async requestNatsJwt(userPublicKey: string, permissions?: string): Promise<NatsAuthResponse> {
         try {
             // Use Ed25519 signature authentication like our other API calls
-            const { signMessage: actualSign } = await import('./crypto');
-            const { getPrivateKey } = await import('./crypto');
+            const { signMessage: actualSign, getPublicKey, getPrivateKey } = await import('./crypto');
 
             const privateKey = getPrivateKey();
             if (!privateKey) {
                 throw new Error('No private key available for NATS authentication');
+            }
+
+            // Get the user's Ed25519 public key (hex) for signature verification
+            const userEd25519PublicKey = getPublicKey();
+            if (!userEd25519PublicKey) {
+                throw new Error('No public key available for NATS authentication');
             }
 
             const requestBody = JSON.stringify({
@@ -184,7 +189,7 @@ export class NatsClient {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'X-Pubkey': userPublicKey,
+                    'X-Pubkey': userEd25519PublicKey, // Use the user's Ed25519 public key (hex) for signature verification
                     'X-Signature': signature,
                     'X-Timestamp': timestamp,
                 },
@@ -320,6 +325,8 @@ export class NatsClient {
 
         } catch (error) {
             console.error('[NatsClient] Failed to connect to NATS:', error);
+            // Sanity: ensure nc is nulled on failure
+            this.nc = null;
             throw error;
         }
     }

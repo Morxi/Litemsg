@@ -11,6 +11,7 @@ type OrchestratorInterface interface {
 	GetConsumerStatus() map[string]interface{}
 	EnsureChannelConsumer(id string) error
 	RemoveChannel(id string) error
+	GetSystemAccountKey() (string, error)
 }
 
 func RegisterNatsRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator OrchestratorInterface) {

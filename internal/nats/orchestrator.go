@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"sync"
 	"time"
 
@@ -219,4 +220,30 @@ func (o *Orchestrator) RemoveChannel(channelID string) error {
 		return fmt.Errorf("consumer not initialized")
 	}
 	return o.consumer.RemoveChannel(channelID)
+}
+
+func (o *Orchestrator) GetSystemAccountKey() (string, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	// Find the default NATS instance (or first available)
+	for _, srv := range o.servers {
+		if srv != nil && srv.IsNKeysAuthEnabled() {
+			nkeysAuth := srv.GetNKeysAuth()
+			if nkeysAuth != nil {
+				// Get the system account key pair
+				stats := nkeysAuth.GetAuthStats()
+				if seedFile, ok := stats["system_account_key_file"].(string); ok && seedFile != "" {
+					// Read the seed from file
+					if keyData, err := os.ReadFile(seedFile); err == nil {
+						return string(keyData), nil
+					} else {
+						log.Printf("[Orchestrator] Failed to read system account key file %s: %v", seedFile, err)
+					}
+				}
+			}
+		}
+	}
+
+	return "", fmt.Errorf("no NATS instance with system account key found")
 }

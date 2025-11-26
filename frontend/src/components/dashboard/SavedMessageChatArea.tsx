@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { useNatsClient, type SavedMessage } from '@/hooks/useNatsClient';
+import { useGlobalNatsClient, type SavedMessage } from '@/hooks/useGlobalNatsClient';
 import { logger } from '@/lib/logger';
 import { apiRequest } from '@/lib/api';
 import { pb } from '@/lib/pocketbase';
@@ -33,7 +33,7 @@ export default function SavedMessageChatArea({
     return null;
   }
 
-  const { subscribeToSavedMessages, unsubscribeFromSavedMessages, saveMessageToChannel } = useNatsClient({ pocketbase: pb });
+  const { subscribeToSavedMessages, unsubscribeFromSavedMessages, saveMessageToChannel } = useGlobalNatsClient({ pocketbase: pb });
   const [messages, setMessages] = useState<SavedMessage[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [messageInput, setMessageInput] = useState('');

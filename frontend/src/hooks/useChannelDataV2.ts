@@ -104,7 +104,17 @@ export function useChannelDataV2({
         logger.log('[ChannelDataV2] Loading public channels for guest user');
 
         const publicChannels = await getPublicChannels();
+
+        // 更新 Store（传递的函数）
         setPublicChannels(publicChannels);
+
+        // 更新 Channel Store 的本地频道数据
+        const channelStore = useChannelStore.getState();
+        channelStore.setUserChannels([]); // 清空用户频道
+        channelStore.setPublicChannels(publicChannels);
+
+        // 触发频道合并，这会更新 localChannels
+        channelStore.mergeChannels();
 
         logger.log(`[ChannelDataV2] Loaded ${publicChannels.length} public channels`);
       } catch (error) {
@@ -122,13 +132,17 @@ export function useChannelDataV2({
 
       // 1. 加载用户频道
       const userResponse = await getUserChannels(publicKey);
-      const userChannelsData = userResponse.channels;
+      logger.log('[ChannelDataV2] User channels response:', userResponse);
+      const userChannelsData = userResponse?.channels || [];
+      logger.log('[ChannelDataV2] User channels data:', userChannelsData);
 
       // 过滤活跃频道（用户已加入或私聊）
       const activeUserChannels = userChannelsData.filter(uc => {
-        return uc.role !== '' && uc.member_id !== '' ||
-               uc.type === 'conversation' ||
-               uc.type === 'private_message';
+        // 检查用户是否已加入频道（有角色和成员ID）
+        const hasMembership = uc.role && uc.role !== '' && uc.member_id && uc.member_id !== '';
+        // 检查是否为对话类型
+        const isConversation = uc.type === 'conversation' || uc.type === 'private_message';
+        return hasMembership || isConversation;
       });
 
       logger.log(`[ChannelDataV2] Loaded ${activeUserChannels.length} user channels`);
@@ -137,9 +151,20 @@ export function useChannelDataV2({
       const publicChannels = await getPublicChannels();
       logger.log(`[ChannelDataV2] Loaded ${publicChannels.length} public channels`);
 
-      // 3. 更新 Store（Channel Store 会自动合并去重）
+      // 3. 更新 Store
       setUserChannels(activeUserChannels);
       setPublicChannels(publicChannels);
+
+      // 4. 更新 Channel Store 的本地频道数据（这是缺失的关键步骤）
+      const channelStore = useChannelStore.getState();
+
+      // 由于没有 setLocalChannels 函数，我们需要通过合并的方式来更新
+      // 设置频道数据到 Channel Store，这会触发 localChannels 的更新
+      channelStore.setUserChannels(activeUserChannels);
+      channelStore.setPublicChannels(publicChannels);
+
+      // 触发频道合并，这会更新 localChannels
+      channelStore.mergeChannels();
 
       // 4. 预取用户元数据 - 注释掉因为 UserChannel 类型没有 last_message_sender 字段
       // const uniqueUserIds = new Set<string>();

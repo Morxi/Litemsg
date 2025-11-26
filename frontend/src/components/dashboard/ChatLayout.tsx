@@ -125,7 +125,8 @@ interface ChatLayoutProps {
     messageInput: string;
     onMessageInputChange: (value: string) => void;
     messagePlaceholder: string;
-    connected: boolean;
+    connected: boolean;     // NATS连接状态（用于显示）
+    canSend: boolean;       // 是否可以发送消息
     nickname: string | null;
     // 虚拟列表相关props
     onLoadMoreMessages: (channelId: string, offset: number, limit: number) => Promise<any[]>;

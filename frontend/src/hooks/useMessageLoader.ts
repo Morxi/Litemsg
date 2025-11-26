@@ -23,28 +23,15 @@ export function useMessageLoader({
     onLoadMore,
     pageSize = 30 // 减小默认页面大小，提高懒加载效果
 }: UseMessageLoaderProps): UseMessageLoaderReturn {
-    const hasInitialLocalMessages = initialMessages.length > pageSize;
-    const [messages, setMessages] = useState<Message[]>(() => {
-        // 初始时只显示最新的pageSize条消息，而不是所有消息
-        return hasInitialLocalMessages
-            ? initialMessages.slice(-pageSize)
-            : initialMessages;
-    });
+    // 显示所有初始消息，不再截断
+    const [messages, setMessages] = useState<Message[]>(initialMessages);
     const [isLoadingMore, setIsLoadingMore] = useState(false);
-    const [hasMore, setHasMore] = useState(() => {
-        // 如果有本地消息或者有服务器加载函数，就认为可能有更多消息
-        return hasInitialLocalMessages || !!onLoadMore;
-    });
+    const [hasMore, setHasMore] = useState(!!onLoadMore); // 只有当有服务器加载函数时才认为可能有更多消息
     const [totalCount, setTotalCount] = useState(initialMessages.length);
 
-    // 追踪已加载的页面和剩余消息
+    // 追踪已加载的页面
     const loadedPagesRef = useRef<Set<number>>(new Set([0])); // 第0页是初始消息
     const currentPageRef = useRef(0);
-    const remainingMessagesRef = useRef<Message[]>(
-        hasInitialLocalMessages
-            ? initialMessages.slice(0, -pageSize)
-            : []
-    );
 
     
     // 加载更多历史消息 - 修复无限加载问题
@@ -54,43 +41,7 @@ export function useMessageLoader({
         setIsLoadingMore(true);
 
         try {
-            // 首先检查是否有本地存储的早期消息
-            if (remainingMessagesRef.current.length > 0) {
-                const messagesToLoad = remainingMessagesRef.current.slice(-pageSize);
-                remainingMessagesRef.current = remainingMessagesRef.current.slice(0, -pageSize);
-
-                console.log(`[useMessageLoader] Loading ${messagesToLoad.length} messages from local cache`);
-                console.log(`[useMessageLoader] Remaining local messages: ${remainingMessagesRef.current.length}`);
-
-                setMessages(prevMessages => {
-                    const allMessages = [...messagesToLoad, ...prevMessages];
-                    return allMessages.sort((a, b) => {
-                        const aTime = new Date(a.timestamp).getTime();
-                        const bTime = new Date(b.timestamp).getTime();
-
-                        if (aTime === bTime) {
-                            const aSeq = a.natsSequence || 0;
-                            const bSeq = b.natsSequence || 0;
-                            return aSeq - bSeq;
-                        }
-
-                        return aTime - bTime;
-                    });
-                });
-
-                // 只有当本地消息和服务器加载都完成时才设置hasMore为false
-                if (remainingMessagesRef.current.length === 0) {
-                    if (onLoadMore) {
-                        // 本地消息用完了，但还可以从服务器加载，保持hasMore为true
-                        console.log(`[useMessageLoader] Local cache exhausted, can still load from server`);
-                        // setHasMore(true); // 保持当前状态
-                    } else {
-                        // 没有服务器加载函数，真的没有更多消息了
-                        console.log(`[useMessageLoader] No more messages available`);
-                        setHasMore(false);
-                    }
-                }
-            } else if (onLoadMore) {
+            if (onLoadMore) {
                 // 从服务器加载更多历史消息
                 const nextPage = currentPageRef.current + 1;
 
@@ -192,27 +143,15 @@ export function useMessageLoader({
 
     // 重置消息列表
     const resetMessages = useCallback((newMessages: Message[] = []) => {
-        const hasNewLocalMessages = newMessages.length > pageSize;
-        // 优化重置逻辑：初始只显示最新的pageSize条消息
-        const displayMessages = hasNewLocalMessages
-            ? newMessages.slice(-pageSize)
-            : newMessages;
-
-        
-        setMessages(displayMessages);
+        setMessages(newMessages); // 显示所有消息，不再截断
         setTotalCount(newMessages.length);
-        // 更准确的hasMore判断
-        setHasMore(hasNewLocalMessages || !!onLoadMore);
+        setHasMore(!!onLoadMore); // 只有当有服务器加载函数时才认为可能有更多消息
         setIsLoadingMore(false);
 
         // 重新初始化引用
         loadedPagesRef.current = new Set(newMessages.length > 0 ? [0] : []);
         currentPageRef.current = 0;
-        remainingMessagesRef.current = hasNewLocalMessages
-            ? newMessages.slice(0, -pageSize)
-            : [];
-
-            }, [pageSize, onLoadMore]);
+    }, [onLoadMore]);
 
     return {
         messages,

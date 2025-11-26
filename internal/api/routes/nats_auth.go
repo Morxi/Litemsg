@@ -1,11 +1,12 @@
 package routes
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -30,39 +31,42 @@ type NatsAuthResponse struct {
 }
 
 // RegisterNatsAuthRoutes registers NATS authentication routes
-func RegisterNatsAuthRoutes(se *core.ServeEvent) {
+func RegisterNatsAuthRoutes(se *core.ServeEvent, orchestrator OrchestratorInterface) {
 	// Register POST /api/nats-auth route
-	se.Router.POST("/api/nats-auth", handleNatsAuth)
+	se.Router.POST("/api/nats-auth", func(e *core.RequestEvent) error {
+		return handleNatsAuth(e, orchestrator)
+	})
 
 	// Add health check route for NATS auth
-	se.Router.GET("/api/nats-auth/status", handleNatsAuthStatus)
+	se.Router.GET("/api/nats-auth/status", func(e *core.RequestEvent) error {
+		return handleNatsAuthStatus(e, orchestrator)
+	})
 
 	log.Println("[NATSAuth] Registered NATS authentication routes")
 }
 
 // handleNatsAuth handles POST /api/nats-auth - generates NATS JWT for authenticated users
-func handleNatsAuth(e *core.RequestEvent) error {
-	// 1. Verify signature using our Ed25519 authentication system
-	pubkeyHex, err := auth.VerifyRequestSignatureOnly(e.Request)
+func handleNatsAuth(e *core.RequestEvent, orchestrator OrchestratorInterface) error {
+	log.Printf("[NATSAuth] Processing NATS authentication request")
+
+	// Read request body for debugging first
+	bodyBytes, err := io.ReadAll(e.Request.Body)
 	if err != nil {
-		log.Printf("[NATSAuth] Signature verification failed: %v", err)
-		return e.JSON(http.StatusUnauthorized, NatsAuthResponse{
-			Error: "Authentication failed - Invalid signature",
+		log.Printf("[NATSAuth] Failed to read request body: %v", err)
+		return e.JSON(http.StatusBadRequest, NatsAuthResponse{
+			Error: "Failed to read request body",
 		})
 	}
 
-	// 2. Find user record by public key
-	record, err := e.App.FindFirstRecordByData("chat_users", "pubkey", pubkeyHex)
-	if err != nil {
-		log.Printf("[NATSAuth] User not found for pubkey: %s", pubkeyHex)
-		return e.JSON(http.StatusNotFound, NatsAuthResponse{
-			Error: "User not found",
-		})
-	}
+	// Restore the body so it can be parsed again
+	e.Request.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
 
-	// 3. Parse request body
+	log.Printf("[NATSAuth] Request body: %s", string(bodyBytes))
+
+	// Parse request body first to get the user public key
 	var req NatsAuthRequest
-	if err := json.NewDecoder(e.Request.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(bytes.NewBuffer(bodyBytes)).Decode(&req); err != nil {
+		log.Printf("[NATSAuth] Failed to decode request body: %v", err)
 		return e.JSON(http.StatusBadRequest, NatsAuthResponse{
 			Error: "Invalid request body",
 		})
@@ -70,32 +74,53 @@ func handleNatsAuth(e *core.RequestEvent) error {
 
 	// Validate user public key
 	if req.UserPublicKey == "" {
+		log.Printf("[NATSAuth] Missing user_public_key in request")
 		return e.JSON(http.StatusBadRequest, NatsAuthResponse{
 			Error: "User public key is required",
 		})
 	}
 
-	// Validate that the provided public key matches the authenticated one
-	if req.UserPublicKey != pubkeyHex {
-		log.Printf("[NATSAuth] Public key mismatch: request=%s, auth=%s", req.UserPublicKey, pubkeyHex)
+	log.Printf("[NATSAuth] User public key from request: %s", req.UserPublicKey)
+
+	// 1. Verify signature using our Ed25519 authentication system
+	pubkeyHex, err := auth.VerifyRequestSignatureOnly(e.Request)
+	if err != nil {
+		log.Printf("[NATSAuth] Signature verification failed: %v", err)
+		log.Printf("[NATSAuth] Headers - X-Pubkey: %s, X-Signature: %s, X-Timestamp: %s",
+			e.Request.Header.Get("X-Pubkey"),
+			e.Request.Header.Get("X-Signature")[:16]+"...",
+			e.Request.Header.Get("X-Timestamp"))
 		return e.JSON(http.StatusUnauthorized, NatsAuthResponse{
-			Error: "Public key does not match authenticated user",
+			Error: "Authentication failed - Invalid signature",
 		})
 	}
 
-	// Validate public key format
-	if !strings.HasPrefix(req.UserPublicKey, "U") {
-		return e.JSON(http.StatusBadRequest, NatsAuthResponse{
-			Error: "Invalid user public key format (should start with 'U')",
+	log.Printf("[NATSAuth] Verified authenticated pubkey: %s", pubkeyHex)
+
+	// 2. Find user record by public key
+	record, err := e.App.FindFirstRecordByData("chat_users", "pubkey", pubkeyHex)
+	if err != nil {
+		log.Printf("[NATSAuth] User not found for authenticated pubkey: %s", pubkeyHex)
+		return e.JSON(http.StatusNotFound, NatsAuthResponse{
+			Error: "User not found",
 		})
 	}
 
-	// 3. Get Account signing key from environment
-	accountSeed := os.Getenv("NATS_ACCOUNT_SIGNING_KEY")
-	if accountSeed == "" {
-		log.Println("[NATSAuth] Warning: NATS_ACCOUNT_SIGNING_KEY not set")
+	log.Printf("[NATSAuth] Found user: %s (ID: %s)", record.GetString("nickname"), record.Id)
+
+	// The frontend generates a temporary NATS key pair, so req.UserPublicKey will be different
+	// from the user's main Ed25519 pubkey. We should NOT validate they match.
+	// Instead, we verify that the signature authentication succeeded (which proves the user
+	// controls their main Ed25519 key) and then generate a NATS JWT for the requested temporary key.
+	log.Printf("[NATSAuth] Generating NATS JWT for temporary key: %s (authenticated by: %s)",
+		req.UserPublicKey, pubkeyHex)
+
+	// 3. Get Account signing key from orchestrator
+	accountSeed, err := orchestrator.GetSystemAccountKey()
+	if err != nil {
+		log.Printf("[NATSAuth] Failed to get system account key: %v", err)
 		return e.JSON(http.StatusInternalServerError, NatsAuthResponse{
-			Error: "NATS Account signing key not configured",
+			Error: "NATS Account signing key not available",
 		})
 	}
 
@@ -125,7 +150,7 @@ func handleNatsAuth(e *core.RequestEvent) error {
 }
 
 // handleNatsAuthStatus handles GET /api/nats-auth/status - returns auth status and user permissions
-func handleNatsAuthStatus(e *core.RequestEvent) error {
+func handleNatsAuthStatus(e *core.RequestEvent, orchestrator OrchestratorInterface) error {
 	record, err := auth.GetAuthenticatedUser(e)
 	if err != nil {
 		return e.JSON(http.StatusUnauthorized, map[string]interface{}{
@@ -136,13 +161,16 @@ func handleNatsAuthStatus(e *core.RequestEvent) error {
 	// Get user permissions based on role
 	permissions := getUserPermissions(record)
 
+	// Check if NATS is configured by trying to get system account key
+	_, natsConfiguredErr := orchestrator.GetSystemAccountKey()
+
 	return e.JSON(http.StatusOK, map[string]interface{}{
 		"authenticated": true,
 		"user_id":       record.Id,
 		"nickname":      record.GetString("nickname"),
 		"role":          record.GetString("role"),
 		"permissions":   permissions,
-		"nats_configured": os.Getenv("NATS_ACCOUNT_SIGNING_KEY") != "",
+		"nats_configured": natsConfiguredErr == nil,
 	})
 }
 

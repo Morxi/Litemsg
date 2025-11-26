@@ -75,7 +75,7 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 	routes.RegisterSystemNotificationRoutes(se)
 
 	// Register NATS Authentication routes
-	routes.RegisterNatsAuthRoutes(se)
+	routes.RegisterNatsAuthRoutes(se, orchestrator)
 
 	// Register file upload hook
 	registerFileUploadHook(se, natsManager)

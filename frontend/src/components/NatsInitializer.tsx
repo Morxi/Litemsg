@@ -1,0 +1,63 @@
+import { useEffect } from 'react';
+import { pb } from '@/lib/pocketbase';
+import NatsClientManager from '@/lib/natsClientManager';
+import { logger } from '@/lib/logger';
+
+/**
+ * Initializes the global NATS connection once at app startup.
+ * Holds a reference for the entire app lifetime so components can safely
+ * consume the shared singleton without racing initialization.
+ */
+export default function NatsInitializer() {
+  useEffect(() => {
+    const manager = NatsClientManager.getInstance();
+    let cancelled = false;
+    let detachAuthHandler: (() => void) | null = null;
+
+    (async () => {
+      try {
+        await manager.initialize({ pocketbase: pb, enableNkeysAuth: true });
+        if (!cancelled) logger.log('[NatsInitializer] NATS initialized');
+        logger.log('[NatsInitializer] After init, isConnected=', manager.isConnected());
+      } catch (err) {
+        if (!cancelled) {
+          logger.error('[NatsInitializer] Failed to initialize NATS:', err);
+        }
+      }
+
+      // Attach PocketBase auth change handler to force reconnect when auth changes
+      try {
+        const handler = async () => {
+          try {
+            logger.log('[NatsInitializer] PocketBase auth changed -> force NATS reconnect');
+            await manager.forceReconnect();
+            logger.log('[NatsInitializer] After forceReconnect, isConnected=', manager.isConnected());
+          } catch (e) {
+            logger.error('[NatsInitializer] Force reconnect failed:', e);
+          }
+        };
+        // onChange(cb, fireImmediately?) returns unsubscribe function in PB SDK
+        const unsubscribe = pb.authStore.onChange(handler, true);
+        if (typeof unsubscribe === 'function') {
+          detachAuthHandler = unsubscribe;
+        } else {
+          // Fallback: keep no-op detach
+          detachAuthHandler = null;
+        }
+      } catch (e) {
+        logger.warn('[NatsInitializer] Could not attach PocketBase auth change handler:', e);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      try { detachAuthHandler && detachAuthHandler(); } catch {}
+      // Release our app-level ref on unmount (unlikely in production)
+      manager.removeRef().catch(err => {
+        logger.error('[NatsInitializer] Error releasing reference:', err);
+      });
+    };
+  }, []);
+
+  return null;
+}
