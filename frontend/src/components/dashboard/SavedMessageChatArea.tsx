@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { useNatsClient, type SavedMessage } from '@/hooks/useNatsClient';
 import { logger } from '@/lib/logger';
 import { apiRequest } from '@/lib/api';
+import { pb } from '@/lib/pocketbase';
 import { UserAvatar } from '@/components/UserAvatar';
 import { UserBadge } from '@/components/UserBadge';
 import {
@@ -32,7 +33,7 @@ export default function SavedMessageChatArea({
     return null;
   }
 
-  const { subscribeToSavedMessages, unsubscribeFromSavedMessages, saveMessageToChannel } = useNatsClient();
+  const { subscribeToSavedMessages, unsubscribeFromSavedMessages, saveMessageToChannel } = useNatsClient({ pocketbase: pb });
   const [messages, setMessages] = useState<SavedMessage[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [messageInput, setMessageInput] = useState('');

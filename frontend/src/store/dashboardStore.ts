@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 import type { BotConfig, Message } from "@/components/dashboard/types";
-import type { Channel } from "@/hooks/useNatsClient";
+import type { Channel } from "@/lib/natsClient";
 import type { UserChannel } from "@/lib/api";
 
 type ContextMenuState = { x: number; y: number; channel: Channel } | null;

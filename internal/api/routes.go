@@ -17,6 +17,9 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 	// codeManager.Start()
 	// routes.RegisterCodeWebSocketRoutes(se, codeManager)
 
+	// Register custom authentication routes (must be registered first)
+	routes.RegisterCustomAuthRoutes(se)
+
 	// Register Swagger UI route
 	routes.RegisterSwaggerRoute(se)
 
@@ -70,6 +73,9 @@ func RegisterRoutes(se *core.ServeEvent, natsManager *nats.Manager, orchestrator
 
 	// Register System Notifications routes
 	routes.RegisterSystemNotificationRoutes(se)
+
+	// Register NATS Authentication routes
+	routes.RegisterNatsAuthRoutes(se)
 
 	// Register file upload hook
 	registerFileUploadHook(se, natsManager)

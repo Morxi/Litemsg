@@ -59,6 +59,11 @@ func main() {
 			log.Printf("Warning: Failed to initialize notification manager: %v", err)
 		}
 
+		// Initialize NATS Hook Manager for real-time data changes
+		hookManager := nats.NewHookManager(app, natsManager)
+		hookManager.RegisterHooks()
+		log.Println("[Main] NATS Hook Manager initialized")
+
 		// 2. Start NATS Instances from DB
 		if err := orchestrator.StartAll(); err != nil {
 			log.Printf("Warning: Failed to start some NATS instances: %v", err)

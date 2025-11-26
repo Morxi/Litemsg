@@ -1,5 +1,5 @@
 import { useEffect, useCallback, useRef } from "react";
-import { type ChannelEvent, type Message as NatsMessage, type Channel } from "@/hooks/useNatsClient";
+import { type ChannelEvent, type Message as NatsMessage, type Channel } from "@/lib/natsClient";
 import { useUserMetadata } from "@/hooks/useUserMetadata";
 import { logger } from "@/lib/logger";
 import { getUserChannels, getPublicChannels, type UserChannel, type PublicChannel } from "@/lib/api";

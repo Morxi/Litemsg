@@ -78,16 +78,33 @@ func (o *Orchestrator) Reload() error {
 
 func (o *Orchestrator) startInstance(record *core.Record) error {
 	cfg := ServerConfig{
-		Host:            record.GetString("host"),
-		Port:            int(record.GetInt("port")),
-		HTTPPort:        int(record.GetInt("http_port")),
-		WSPort:          int(record.GetInt("ws_port")),
-		EnableJetStream: record.GetBool("enable_jetstream"),
-		StoreDir:        record.GetString("store_dir"),
+		Host:                        record.GetString("host"),
+		Port:                        int(record.GetInt("port")),
+		HTTPPort:                    int(record.GetInt("http_port")),
+		WSPort:                      int(record.GetInt("ws_port")),
+		EnableJetStream:             record.GetBool("enable_jetstream"),
+		StoreDir:                    record.GetString("store_dir"),
+		EnableNKeysAuth:             record.GetBool("enable_nkeys_auth"),
+		OperatorKeyFile:             record.GetString("operator_key_file"),
+		SystemAccountKeyFile:        record.GetString("system_account_key_file"),
+		SystemUserKeyFile:           record.GetString("system_user_key_file"),
+		AccountsJwtDir:              record.GetString("accounts_jwt_dir"),
+		NkeysDir:                    record.GetString("nkeys_dir"),
+		AllowOperatorAccountUpdate:  record.GetBool("allow_operator_account_update"),
+		AutoResolveNKeys:            record.GetBool("auto_resolve_nkeys"),
+		GenerateDefaultKeys:         record.GetBool("generate_default_keys"),
+		NkeysAuthTimeout:            int(record.GetInt("nkeys_auth_timeout")),
+		AllowAnonymous:              record.GetBool("allow_anonymous"),
+		AuthJwtFile:                 record.GetString("auth_jwt_file"),
+		EnableAuthz:                 record.GetBool("enable_authz"),
+		DefaultUserPermissions:      record.GetString("default_user_permissions"),
+		EnableNKeysLogging:          record.GetBool("enable_nkeys_logging"),
+		LogAuthFailures:             record.GetBool("log_auth_failures"),
+		LogAuthSuccess:              record.GetBool("log_auth_success"),
 	}
 
-	log.Printf("[Orchestrator] Config: Host=%s, Port=%d, JS=%v, Store=%s",
-		cfg.Host, cfg.Port, cfg.EnableJetStream, cfg.StoreDir)
+	log.Printf("[Orchestrator] Config: Host=%s, Port=%d, JS=%v, Store=%s, NKeys=%v",
+		cfg.Host, cfg.Port, cfg.EnableJetStream, cfg.StoreDir, cfg.EnableNKeysAuth)
 
 	srv, err := NewServer(cfg)
 	if err != nil {

@@ -103,13 +103,7 @@ func Register(e *core.RequestEvent) error {
 	record.Set("site_host", siteName)
 	record.Set("is_admin", false)
 	record.Set("private_message_policy", "anyone")
-	record.Set("private_message_policy", "anyone")
 
-	// Also handle existing-key registration default
-
-	// Set sane defaults for DM privacy to satisfy required schema
-	// If the field exists and is required by schema, default to 'anyone'
-	record.Set("private_message_policy", "anyone")
 
 	if err := e.App.Save(record); err != nil {
 		// Check for uniqueness constraint violations
@@ -189,6 +183,7 @@ func RegisterExistingUser(e *core.RequestEvent) error {
 			"public_key":         user.GetString("pubkey"),
 			"is_admin":           user.GetBool("is_admin"),
 			"was_created":        false,
+			
 		})
 	}
 
@@ -204,7 +199,8 @@ func RegisterExistingUser(e *core.RequestEvent) error {
 	record.Set("pubkey", pubkeyHex)
 	record.Set("site_host", siteName)
 	record.Set("is_admin", false)
-
+	record.Set("private_message_policy", "anyone")
+	
 	if err := e.App.Save(record); err != nil {
 		// Check for uniqueness constraint violations
 		errMsg := err.Error()
@@ -304,6 +300,7 @@ func UpdateNickname(e *core.RequestEvent) error {
 		"nickname": req.Nickname,
 	})
 }
+
 
 // UpdateAvatar allows users to update their avatar URL or clear it
 func UpdateAvatar(e *core.RequestEvent) error {

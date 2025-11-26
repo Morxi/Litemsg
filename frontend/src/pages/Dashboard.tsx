@@ -1,10 +1,11 @@
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { useLocation } from "react-router-dom";
 
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { logger } from "@/lib/logger";
 import { useDashboardStore } from "@/store/dashboardStore";
 import { getPrivateKey } from "@/lib/crypto";
+import { pb } from "@/lib/pocketbase";
 import { LayoutDashboard, Server } from "lucide-react";
 import type { Channel } from "@/hooks/useNatsClient";
 
@@ -13,9 +14,11 @@ import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import ChatLayout from "@/components/dashboard/ChatLayout";
 import FileUploadManager from "@/components/dashboard/FileUploadManager";
 import ContextMenuManager from "@/components/dashboard/ContextMenuManager";
-import { useChannelData } from "@/hooks/useChannelData";
+import { useChannelDataV2 } from "@/hooks/useChannelDataV2";
 import { useChannelActions } from "@/hooks/useChannelActions";
 import { useNatsVirtualLoader } from "@/hooks/useNatsVirtualLoader";
+import { useNatsClient } from "@/hooks/useNatsClient";
+import { useChannelStore } from "@/store/stores/channelStore";
 
 import type { Message as DashboardMessage } from "@/components/dashboard/types";
 
@@ -101,17 +104,10 @@ export default function Dashboard() {
         setUnreadCounts,
         setLastReadTimestamp,
         userMetadataMap,
-        setUserMetadataMap,
         mobileMenuOpen,
         setMobileMenuOpen,
         localChannels,
-        setLocalChannels,
-        userChannels,
-        setUserChannels,
-        isLoadingUserChannels,
-        setIsLoadingUserChannels,
         enableUserSorting,
-        setEnableUserSorting,
         memberDialogOpen,
         setMemberDialogOpen,
         manageMemberChannel,
@@ -125,28 +121,98 @@ export default function Dashboard() {
                 // Extract auth state
                 const { isAuthenticated, isGuest, nickname, userId, publicKey, avatar, isAdmin, hasLocalKeys } = authState;
 
-                // Initialize channel data hook
-                const channelData = useChannelData({
+                // Channel store selectors
+                const setPublicChannels = useChannelStore(state => state.setPublicChannels);
+                const setUserChannels = useChannelStore(state => state.setUserChannels);
+                const setLoadingState = useChannelStore(state => state.setLoadingState);
+                const prefetchUserMetadata = useChannelStore(state => state.prefetchUserMetadata);
+                const localChannelsFromStore = useChannelStore(state => state.localChannels);
+
+                // Initialize channel data V2 hook
+                const channelData = useChannelDataV2({
                     isAuthenticated,
                     publicKey,
-                    selectedChannel,
+                    currentChannel: selectedChannel,
                     autoSwitchOnNewMessage,
-                    setSelectedChannel,
-                    setUnreadCounts,
-                    setLastReadTimestamp,
-                    setUserMetadataMap,
-                    setLocalChannels,
+                    onChannelSelect: setSelectedChannel,
+                    onUnreadUpdate: (channelId, count) => {
+                        setUnreadCounts(prev => {
+                            const newCounts = new Map(prev);
+                            const currentCount = newCounts.get(channelId) || 0;
+                            newCounts.set(channelId, currentCount + count);
+                            return newCounts;
+                        });
+                    },
+                    setPublicChannels,
                     setUserChannels,
-                    setEnableUserSorting,
-                    setIsLoadingUserChannels,
-                    localChannels
+                    setLoadingState,
+                    prefetchUserMetadata,
+                });
+
+                // Initialize NATS client
+                const { connected, messages, subscribeToChannel, publishMessage } = useNatsClient({
+                    pocketbase: pb,
+                    onChannelEvent: (event) => channelData.handleChannelEvent(event),
+                    onNewMessage: (channelId: string, message: any) => {
+                    logger.log(`[Dashboard] New message in ${channelId}:`, message);
+                    // Convert to the expected Message format if needed
+                    channelData.handleNewMessage(message);
+                },
+                    onChannelRefreshNeeded: () => channelData.refreshChannelData(),
+                    onChannelShouldSubscribe: (channelId: string) => {
+                        subscribeToChannel(channelId).catch(err => {
+                            logger.error(`[Dashboard] Failed to auto-subscribe to channel ${channelId}:`, err);
+                        });
+                    }
                 });
 
                 // Define selectedChannelInfo before using it
-                const selectedChannelInfo = selectedChannel ? localChannels.find(c => c.id === selectedChannel) ?? null : null;
+                const selectedChannelInfo = selectedChannel ? localChannelsFromStore.find(c => c.id === selectedChannel) ?? null : null;
 
                 // Initialize virtual message loader
-                const virtualLoader = useNatsVirtualLoader({ channels: localChannels });
+                const virtualLoader = useNatsVirtualLoader({ channels: localChannelsFromStore });
+
+                // Effects for channel subscription and unread management
+                useEffect(() => {
+                    if (selectedChannel && connected) {
+                        // Skip subscription for special system channels
+                        if (selectedChannel !== 'saved-messages') {
+                            subscribeToChannel(selectedChannel);
+                        }
+
+                        // Mark channel as read when selected
+                        setUnreadCounts(prev => {
+                            const next = new Map(prev);
+                            next.set(selectedChannel, 0);
+                            return next;
+                        });
+                        // Store the current timestamp as last read
+                        setLastReadTimestamp(prev => {
+                            const next = new Map(prev);
+                            next.set(selectedChannel, new Date().toISOString());
+                            return next;
+                        });
+                    }
+                }, [selectedChannel, connected, subscribeToChannel, setLastReadTimestamp, setUnreadCounts]);
+
+                // Additional effect to handle clearing unread counts when already in a channel
+                useEffect(() => {
+                    if (selectedChannel) {
+                        // Clear unread count for the selected channel immediately
+                        setUnreadCounts(prev => {
+                            const next = new Map(prev);
+                            next.set(selectedChannel, 0);
+                            return next;
+                        });
+
+                        // Update last read timestamp even if not connected yet
+                        setLastReadTimestamp(prev => {
+                            const next = new Map(prev);
+                            next.set(selectedChannel, new Date().toISOString());
+                            return next;
+                        });
+                    }
+                }, [selectedChannel, setLastReadTimestamp, setUnreadCounts]);
 
                 // Initialize channel actions hook
                 const channelActions = useChannelActions({
@@ -155,9 +221,9 @@ export default function Dashboard() {
                     nickname,
                     selectedChannel,
                     selectedChannelInfo,
-                    publishMessage: channelData.publishMessage,
+                    publishMessage,
                     setSelectedChannel,
-                    refreshAllChannelData: channelData.refreshAllChannelData,
+                    refreshAllChannelData: channelData.refreshChannelData,
                     setErrorMessage,
                     setMessageInput
                 });
@@ -337,7 +403,7 @@ export default function Dashboard() {
 
                 // File upload handler
                 const uploadFiles = async (files: File[]) => {
-                    const channelInfo = selectedChannel ? localChannels.find(c => c.id === selectedChannel) : null;
+                    const channelInfo = selectedChannel ? localChannelsFromStore.find(c => c.id === selectedChannel) : null;
                     const canUpload = isAuthenticated || channelInfo?.allow_guest_uploads;
                     if (!selectedChannel || !nickname || !canUpload) return;
 
@@ -399,10 +465,10 @@ export default function Dashboard() {
                 }, [setUserChannels]);
 
                 // Computed values
-                const currentMessages = selectedChannel ? channelData.messages.get(selectedChannel) || [] : [];
-                const totalMessages = Array.from(channelData.messages.values()).reduce((sum, msgs) => sum + msgs.length, 0);
+                const currentMessages = selectedChannel ? messages.get(selectedChannel) || [] : [];
+                const totalMessages = Array.from(messages.values()).reduce((sum, msgs) => sum + msgs.length, 0);
                 const activeUsers = new Set(
-                    Array.from(channelData.messages.values()).flat().map(msg => msg.nickname)
+                    Array.from(messages.values()).flat().map(msg => msg.nickname)
                 ).size;
                 const isSavedMessages = selectedChannelInfo?.type === 'owner' || selectedChannel === "saved-messages";
                 const isDiscover = selectedChannel === "discover";
@@ -440,7 +506,7 @@ export default function Dashboard() {
                     isAdmin,
                     userId,
                     hasLocalKeys,
-                    connected: channelData.connected,
+                    connected,
                     selectedChannel,
                     selectedChannelInfo: selectedChannelInfo as Channel | null,
                     isPushSupported,
@@ -599,17 +665,17 @@ export default function Dashboard() {
                                                     }
                                                 );
                                             },
-                                            channels: channelData.channels,
+                                            channels: localChannelsFromStore,
                                             selectedChannel,
                                             onSelectChannel: setSelectedChannel,
-                                            onChannelJoined: channelData.refreshAllChannelData,
+                                            onChannelJoined: channelData.refreshChannelData,
                                             onContextMenu: onChannelContextMenu,
                                             unreadCounts,
                                             isSubscribedTo,
                                             sidebarFooterProps,
                                             enableUserSorting,
-                                            userChannels,
-                                            isLoadingUserChannels,
+                                            userChannels: useChannelStore(state => state.userChannels),
+                                            isLoadingUserChannels: channelData.isLoading,
                                             onChannelsReorder: handleChannelsReorder,
                                             isAuthenticated
                                         }}
@@ -640,7 +706,7 @@ export default function Dashboard() {
                                             messageInput,
                                             onMessageInputChange: setMessageInput,
                                             messagePlaceholder,
-                                            connected: channelData.connected,
+                                            connected,
                                             nickname,
                                             onLoadMoreMessages: virtualLoader.loadMoreMessages
                                         }}
@@ -650,7 +716,7 @@ export default function Dashboard() {
                                             totalMessages,
                                             currentChannelMessages: currentMessages.length,
                                             activeUsers,
-                                            connected: channelData.connected
+                                            connected
                                         }}
                                         contextMenus={null} // Handled by ContextMenuManager
                                     />

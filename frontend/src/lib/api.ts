@@ -3,7 +3,7 @@
 import { logger } from './logger';
 import { getPrivateKey, getPublicKey, signMessage } from './crypto';
 import { pb } from './pocketbase';
-import type { Channel } from '@/hooks/useNatsClient';
+import type { Channel } from '@/lib/natsClient';
 
 const API_BASE = '/api';
 

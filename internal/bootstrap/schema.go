@@ -54,6 +54,23 @@ func EnsureCollections(app core.App) error {
 			&core.BoolField{Name: "enable_jetstream"},
 			&core.TextField{Name: "store_dir"},
 			&core.BoolField{Name: "enabled"},
+			&core.BoolField{Name: "enable_nkeys_auth"},                    // Enable NKeys authentication
+			&core.TextField{Name: "operator_key_file"},                    // Operator NKey file path
+			&core.TextField{Name: "system_account_key_file"},             // System account NKey file path
+			&core.TextField{Name: "system_user_key_file"},                 // System user NKey file path
+			&core.TextField{Name: "accounts_jwt_dir"},                     // Account JWT directory
+			&core.TextField{Name: "nkeys_dir"},                           // NKeys directory
+			&core.BoolField{Name: "allow_operator_account_update"},       // Allow operator account updates
+			&core.BoolField{Name: "auto_resolve_nkeys"},                   // Auto-resolve NKeys from JWTs
+			&core.BoolField{Name: "generate_default_keys"},                // Generate default keys if missing
+			&core.NumberField{Name: "nkeys_auth_timeout"},                 // NKeys auth timeout in seconds
+			&core.BoolField{Name: "allow_anonymous"},                      // Allow anonymous access
+			&core.TextField{Name: "auth_jwt_file"},                        // Authorization JWT file
+			&core.BoolField{Name: "enable_authz"},                         // Enable authorization
+			&core.TextField{Name: "default_user_permissions"},             // Default user permissions
+			&core.BoolField{Name: "enable_nkeys_logging"},                 // Enable NKeys auth logging
+			&core.BoolField{Name: "log_auth_failures"},                    // Log authentication failures
+			&core.BoolField{Name: "log_auth_success"},                     // Log successful authentications
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
@@ -972,6 +989,25 @@ func EnsureCollections(app core.App) error {
 		storeDir := getDefaultConfig("NATS_STORE_DIR", "pb_data/nats_stream")
 		enabled, _ := strconv.ParseBool(getDefaultConfig("NATS_ENABLED", "true"))
 
+		// NKeys configuration
+		enableNKeysAuth, _ := strconv.ParseBool(getDefaultConfig("NATS_ENABLE_NKEYS_AUTH", "false"))
+		operatorKeyFile := getDefaultConfig("NATS_OPERATOR_KEY_FILE", "")
+		systemAccountKeyFile := getDefaultConfig("NATS_SYSTEM_ACCOUNT_KEY_FILE", "")
+		systemUserKeyFile := getDefaultConfig("NATS_SYSTEM_USER_KEY_FILE", "")
+		accountsJwtDir := getDefaultConfig("NATS_ACCOUNTS_JWT_DIR", "pb_data/nats/accounts")
+		nkeysDir := getDefaultConfig("NATS_NKEYS_DIR", "pb_data/nats/keys")
+		allowOperatorAccountUpdate, _ := strconv.ParseBool(getDefaultConfig("NATS_ALLOW_OPERATOR_ACCOUNT_UPDATE", "false"))
+		autoResolveNKeys, _ := strconv.ParseBool(getDefaultConfig("NATS_AUTO_RESOLVE_NKEYS", "true"))
+		generateDefaultKeys, _ := strconv.ParseBool(getDefaultConfig("NATS_GENERATE_DEFAULT_KEYS", "true"))
+		nkeysAuthTimeout, _ := strconv.Atoi(getDefaultConfig("NATS_NKEYS_AUTH_TIMEOUT", "5"))
+		allowAnonymous, _ := strconv.ParseBool(getDefaultConfig("NATS_ALLOW_ANONYMOUS", "false"))
+		authJwtFile := getDefaultConfig("NATS_AUTH_JWT_FILE", "")
+		enableAuthz, _ := strconv.ParseBool(getDefaultConfig("NATS_ENABLE_AUTHZ", "false"))
+		defaultUserPermissions := getDefaultConfig("NATS_DEFAULT_USER_PERMISSIONS", "publish,subscribe")
+		enableNKeysLogging, _ := strconv.ParseBool(getDefaultConfig("NATS_ENABLE_NKEYS_LOGGING", "true"))
+		logAuthFailures, _ := strconv.ParseBool(getDefaultConfig("NATS_LOG_AUTH_FAILURES", "true"))
+		logAuthSuccess, _ := strconv.ParseBool(getDefaultConfig("NATS_LOG_AUTH_SUCCESS", "true"))
+
 		record := core.NewRecord(instanceCollection)
 		record.Set("name", instanceName)
 		record.Set("host", host)
@@ -981,6 +1017,25 @@ func EnsureCollections(app core.App) error {
 		record.Set("enable_jetstream", enableJetstream)
 		record.Set("store_dir", storeDir)
 		record.Set("enabled", enabled)
+
+		// Set NKeys configuration
+		record.Set("enable_nkeys_auth", enableNKeysAuth)
+		record.Set("operator_key_file", operatorKeyFile)
+		record.Set("system_account_key_file", systemAccountKeyFile)
+		record.Set("system_user_key_file", systemUserKeyFile)
+		record.Set("accounts_jwt_dir", accountsJwtDir)
+		record.Set("nkeys_dir", nkeysDir)
+		record.Set("allow_operator_account_update", allowOperatorAccountUpdate)
+		record.Set("auto_resolve_nkeys", autoResolveNKeys)
+		record.Set("generate_default_keys", generateDefaultKeys)
+		record.Set("nkeys_auth_timeout", nkeysAuthTimeout)
+		record.Set("allow_anonymous", allowAnonymous)
+		record.Set("auth_jwt_file", authJwtFile)
+		record.Set("enable_authz", enableAuthz)
+		record.Set("default_user_permissions", defaultUserPermissions)
+		record.Set("enable_nkeys_logging", enableNKeysLogging)
+		record.Set("log_auth_failures", logAuthFailures)
+		record.Set("log_auth_success", logAuthSuccess)
 
 		if err := app.Save(record); err != nil {
 			log.Printf("Failed to create default nats instance: %v", err)

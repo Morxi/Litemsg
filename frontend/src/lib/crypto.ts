@@ -24,13 +24,13 @@ export async function generateKeyPair(): Promise<{ publicKey: string; privateKey
  */
 export async function signMessage(message: string, privateKeyHex: string): Promise<string> {
   const privateKeyFull = hexToBytes(privateKeyHex);
-  
+
   // Ed25519 private key from Go is 64 bytes, but @noble/ed25519 needs only the first 32 bytes (seed)
   const privateKeySeed = privateKeyFull.slice(0, 32);
-  
+
   const messageBytes = new TextEncoder().encode(message);
   const signature = await ed25519.signAsync(messageBytes, privateKeySeed);
-  
+
   return bytesToHex(signature);
 }
 

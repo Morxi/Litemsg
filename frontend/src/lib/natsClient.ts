@@ -1,0 +1,841 @@
+import { createUser } from "@nats-io/nkeys";
+import { connect, JSONCodec, type NatsConnection, type Subscription } from "nats.ws";
+import PocketBase from 'pocketbase';
+
+export interface NatsAuthResponse {
+    jwt: string;
+    expires_at: number;
+    permissions: string[];
+    error?: string;
+}
+
+export interface NatsAuthRequest {
+    user_public_key: string;
+    permissions?: string;
+}
+
+export interface Message {
+    id: string;
+    channel: string;
+    nickname: string;
+    content: string;
+    timestamp: string;
+    pubkey?: string;
+    edited?: boolean;
+    is_mention?: boolean;
+    is_private?: boolean;
+    sender_type?: 'user' | 'bot' | 'system';
+}
+
+export interface SavedMessage {
+    id: string;
+    messageId: string;
+    channelId: string;
+    channelName: string;
+    senderNickname: string;
+    senderPubkey?: string;
+    content: string;
+    messageType: 'text' | 'image' | 'file' | 'system';
+    originalTimestamp: string;
+    attachments?: Array<{
+        id: string;
+        type: string;
+        url: string;
+        filename: string;
+        size: number;
+    }>;
+    category?: string;
+    tags?: string[];
+    notes?: string;
+    starred: boolean;
+    groupId?: string;
+    savedAt: string;
+    created: string;
+    updated: string;
+}
+
+export interface ChannelEvent {
+    type: 'created' | 'updated' | 'deleted' | 'member_added' | 'member_removed';
+    channel_id: string;
+    channel?: {
+        id: string;
+        name: string;
+        description: string;
+        type?: string;
+        is_private?: boolean;
+        persist_messages?: boolean;
+        allow_guest_messages?: boolean;
+        allow_guest_uploads?: boolean;
+        max_members?: number;
+        createdAt: string;
+    };
+    user_id?: string;
+    createdAt: string;
+    createdBy?: string;
+}
+
+export interface Channel {
+    id: string;
+    name: string;
+    description: string;
+    createdAt: string;
+    created: string;
+    updated: string;
+    persist_messages: boolean;
+    allow_guest_messages: boolean;
+    allow_guest_uploads: boolean;
+    is_private: boolean;
+    type: 'public' | 'private_message' | 'owner' | 'group' | 'conversation' | 'dm';
+    max_members: number;
+    role?: 'owner' | 'admin' | 'member';
+    sort_order: number;
+    message_count: number;
+    isLeft?: boolean;
+    require_auth_to_send?: boolean;
+    allowed_senders?: 'all' | 'members' | 'admins' | 'owners';
+    target_user?: {
+        id: string;
+        nickname: string;
+        avatar?: string;
+    } | undefined;
+    conversation_type?: 'private_message' | 'group';
+}
+
+interface NatsConfigResponse {
+    nats_ws_url?: string;
+    nats_ws_domain?: string;
+}
+
+const HISTORY_LIMIT = 50;
+
+const computeDefaultWsUrl = (): string => {
+    if (typeof window !== "undefined") {
+        const protocol = window.location.protocol === "https:" ? "wss" : "ws";
+        const host = window.location.hostname || "localhost";
+        const port = import.meta.env.VITE_NATS_WS_PORT ?? "8223";
+        const portSegment = port ? `:${port}` : "";
+        return `${protocol}://${host}${portSegment}`;
+    }
+    return "ws://localhost:8223";
+};
+
+const normalizeWsTarget = (value?: string | null): string | null => {
+    if (!value) return null;
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (/^wss?:\/\//i.test(trimmed)) {
+        return trimmed;
+    }
+    const protocol = typeof window !== "undefined" && window.location.protocol === "https:" ? "wss" : "ws";
+    if (trimmed.startsWith("//")) {
+        return `${protocol}:${trimmed}`;
+    }
+    return `${protocol}://${trimmed}`;
+};
+
+export class NatsClient {
+    private nc: NatsConnection | null = null;
+    private pb: PocketBase;
+    private messageCodec = JSONCodec<Message>();
+    private eventCodec = JSONCodec<ChannelEvent>();
+    private reconnectAttempts = 0;
+    private maxReconnectAttempts = 5;
+    private reconnectDelay = 1000;
+    private subscriptions: Map<string, Subscription> = new Map();
+    private enableNkeysAuth: boolean = true;
+    private jwtRefreshTimer: NodeJS.Timeout | null = null;
+    private currentAuthData: {
+        jwt: string;
+        userKp: any;
+        expiresAt: number;
+    } | null = null;
+
+    constructor(pocketbase: PocketBase, enableNkeysAuth: boolean = true) {
+        this.pb = pocketbase;
+        this.enableNkeysAuth = enableNkeysAuth;
+    }
+
+    
+    /**
+     * Request NATS JWT using Ed25519 signature authentication
+     */
+    private async requestNatsJwt(userPublicKey: string, permissions?: string): Promise<NatsAuthResponse> {
+        try {
+            // Use Ed25519 signature authentication like our other API calls
+            const { signMessage: actualSign } = await import('./crypto');
+            const { getPrivateKey } = await import('./crypto');
+
+            const privateKey = getPrivateKey();
+            if (!privateKey) {
+                throw new Error('No private key available for NATS authentication');
+            }
+
+            const requestBody = JSON.stringify({
+                user_public_key: userPublicKey,
+                permissions: permissions,
+            } as NatsAuthRequest);
+            const timestamp = Math.floor(Date.now() / 1000).toString(); // Use seconds like other API calls
+
+            // Create signature message using the format: METHOD|PATH|BODY|TIMESTAMP
+            const natsAuthMessage = `POST|/api/nats-auth|${requestBody}|${timestamp}`;
+            const signature = await actualSign(natsAuthMessage, privateKey);
+
+            const response = await fetch('/api/nats-auth', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Pubkey': userPublicKey,
+                    'X-Signature': signature,
+                    'X-Timestamp': timestamp,
+                },
+                body: requestBody,
+            });
+
+            if (!response.ok) {
+                const error = await response.json();
+                throw new Error(error.error || 'Failed to get NATS JWT');
+            }
+
+            return await response.json();
+        } catch (error) {
+            console.error('[NatsClient] Failed to request NATS JWT:', error);
+            throw error;
+        }
+    }
+
+    /**
+     * Resolve NATS WebSocket URL from configuration
+     */
+    private async resolveNatsWsUrl(): Promise<string> {
+        const explicitUrl = import.meta.env.VITE_NATS_WS_URL;
+        if (explicitUrl) {
+            return explicitUrl;
+        }
+
+        try {
+            const response = await fetch("/api/config");
+            if (response.ok) {
+                const data: NatsConfigResponse = await response.json();
+                const direct = normalizeWsTarget(data.nats_ws_url);
+                if (direct) {
+                    return direct;
+                }
+                const domainBased = normalizeWsTarget(data.nats_ws_domain);
+                if (domainBased) {
+                    return domainBased;
+                }
+            }
+        } catch (error) {
+            console.warn("Failed to load NATS config from PocketBase:", error);
+        }
+
+        return computeDefaultWsUrl();
+    }
+
+    /**
+     * Connect to NATS with enhanced authentication logic
+     */
+    async connect(): Promise<void> {
+        try {
+            const serverUrl = await this.resolveNatsWsUrl();
+            console.log(`[NatsClient] Connecting to NATS at: ${serverUrl}`);
+
+            let connectionOptions: any = {
+                servers: serverUrl,
+                maxReconnectAttempts: -1,
+            };
+
+            // Use NKeys authentication if enabled and PocketBase auth data is available
+            if (this.enableNkeysAuth && this.pb && (this.pb.authStore.isValid || this.pb.authStore.token)) {
+                console.log('[NatsClient] Setting up NKeys authentication');
+
+                // Generate temporary user key pair
+                const userKp = createUser();
+                const userPublicKey = userKp.getPublicKey();
+                const userSeed = userKp.getSeed();
+
+                console.log('[NatsClient] Generated user key pair, public key:', userPublicKey);
+
+                try {
+                    // Request JWT from PocketBase backend
+                    const authResponse = await this.requestNatsJwt(userPublicKey, 'pub:chat.>,sub:chat.>,sub:user.>,sub:system.>');
+
+                    if (authResponse.error) {
+                        throw new Error(`NATS auth failed: ${authResponse.error}`);
+                    }
+
+                    if (!authResponse.jwt) {
+                        throw new Error('NATS auth failed: No JWT received from backend');
+                    }
+
+                    console.log('[NatsClient] Got NATS JWT, expires at:', new Date(authResponse.expires_at * 1000));
+                    console.log('[NatsClient] Permissions:', authResponse.permissions);
+
+                    // Store authentication data for refresh
+                    this.currentAuthData = {
+                        jwt: authResponse.jwt,
+                        userKp: userKp,
+                        expiresAt: authResponse.expires_at * 1000, // Convert to milliseconds
+                    };
+
+                    // Setup JWT refresh timer (refresh 30 minutes before expiry)
+                    const refreshInMs = this.currentAuthData.expiresAt - Date.now() - (30 * 60 * 1000);
+                    if (refreshInMs > 0) {
+                        this.scheduleJwtRefresh(refreshInMs);
+                    }
+
+                    // Use the key pair with the JWT for authentication
+                    connectionOptions = {
+                        ...connectionOptions,
+                        authenticator: {
+                            jwt: () => this.currentAuthData?.jwt || '',
+                            nkey: () => this.currentAuthData?.userKp.getSeed() || userSeed,
+                            sign: async (nonce: Uint8Array) => {
+                                const kp = this.currentAuthData?.userKp || userKp;
+                                return kp.sign(nonce);
+                            },
+                        },
+                    };
+
+                    console.log('[NatsClient] NKeys authentication configured successfully');
+                } catch (authError) {
+                    console.error('[NatsClient] NKeys authentication failed:', authError);
+
+                    // Fall back to no authentication if NKeys auth fails
+                    console.warn('[NatsClient] Falling back to no authentication mode');
+                }
+            } else {
+                console.log('[NatsClient] PocketBase session not valid, skipping NKeys authentication');
+                // Fall back to no authentication - NATS connection will still work but without auth
+            }
+
+            this.nc = await connect(connectionOptions);
+            console.log('Connected to NATS WebSocket', serverUrl);
+
+            // Reset reconnect attempts on successful connection
+            this.reconnectAttempts = 0;
+
+            // Listen for connection events
+            this.setupConnectionHandlers();
+
+        } catch (error) {
+            console.error('[NatsClient] Failed to connect to NATS:', error);
+            throw error;
+        }
+    }
+
+    /**
+     * Setup connection event handlers and system event subscriptions
+     */
+    private setupConnectionHandlers(): void {
+        if (!this.nc) return;
+
+        this.nc.closed().then((err) => {
+            console.log('[NatsClient] NATS connection closed:', err);
+        });
+
+        // Note: disconnected() and reconnected() events are not available in nats.ws
+        // These would need to be handled differently if needed
+
+        // Subscribe to system channel events for real-time updates
+        this.setupSystemEventSubscription();
+    }
+
+    /**
+     * Setup system event subscription
+     */
+    private setupSystemEventSubscription(): void {
+        if (!this.nc) return;
+
+        const systemEventsSub = this.nc.subscribe('system.channels.>');
+        (async () => {
+            for await (const msg of systemEventsSub) {
+                try {
+                    const event = this.eventCodec.decode(msg.data);
+                    console.log(`[NatsClient] Channel event received:`, event);
+                    // This will be handled by the hook
+                } catch (error) {
+                    console.error('[NatsClient] Failed to decode channel event:', error);
+                }
+            }
+        })();
+    }
+
+    /**
+     * Handle reconnection logic
+     */
+    private async handleReconnect(): Promise<void> {
+        if (this.reconnectAttempts >= this.maxReconnectAttempts) {
+            console.error('[NatsClient] Max reconnection attempts reached');
+            return;
+        }
+
+        this.reconnectAttempts++;
+        const delay = this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1); // Exponential backoff
+
+        console.log(`[NatsClient] Attempting reconnection ${this.reconnectAttempts}/${this.maxReconnectAttempts} in ${delay}ms`);
+
+        setTimeout(async () => {
+            try {
+                await this.connect();
+            } catch (error) {
+                console.error('[NatsClient] Reconnection failed:', error);
+                this.handleReconnect(); // Try again
+            }
+        }, delay);
+    }
+
+    
+    /**
+     * Subscribe to a channel with message handling
+     */
+    async subscribeToChannel(
+        channelId: string,
+        onMessage?: (channelId: string, message: Message) => void
+    ): Promise<void> {
+        if (!this.nc) {
+            throw new Error('Not connected to NATS');
+        }
+
+        // Skip subscription for special system channels that don't need NATS
+        if (channelId === 'saved-messages' || channelId === 'discover') {
+            console.log(`[NatsClient] Skipping NATS subscription for system channel: ${channelId}`);
+            return;
+        }
+
+        const subject = `chat.${channelId}`;
+        console.log(`[NatsClient] Subscribing to ${subject}`);
+
+        // Unsubscribe if already subscribed
+        const existingSub = this.subscriptions.get(channelId);
+        if (existingSub) {
+            existingSub.unsubscribe();
+        }
+
+        try {
+            const sub = this.nc.subscribe(subject);
+            this.subscriptions.set(channelId, sub);
+
+            // Process messages
+            (async () => {
+                console.log(`[NatsClient] Started listening loop for ${channelId}`);
+                for await (const msg of sub) {
+                    try {
+                        const message = this.messageCodec.decode(msg.data) as Message;
+                        if (onMessage) {
+                            onMessage(channelId, message);
+                        }
+                    } catch (err) {
+                        console.error('Failed to decode message:', err);
+                    }
+                }
+                console.log(`[NatsClient] Stopped listening loop for ${channelId}`);
+            })();
+
+            console.log(`[NatsClient] Subscribed to channel: ${channelId}`);
+        } catch (err) {
+            console.error(`[NatsClient] Failed to subscribe to channel ${channelId}:`, err);
+        }
+    }
+
+    /**
+     * Unsubscribe from a channel
+     */
+    unsubscribeFromChannel(channelId: string): void {
+        const sub = this.subscriptions.get(channelId);
+        if (sub) {
+            sub.unsubscribe();
+            this.subscriptions.delete(channelId);
+            console.log(`[NatsClient] Unsubscribed from channel: ${channelId}`);
+        }
+    }
+
+    /**
+     * Subscribe to saved messages
+     */
+    async subscribeToSavedMessages(
+        onSavedMessage: (message: SavedMessage) => void,
+        onSavedMessageDeleted: (messageId: string) => void
+    ): Promise<void> {
+        if (!this.nc) {
+            throw new Error('Not connected to NATS');
+        }
+
+        const subject = 'saved-messages.updates';
+        console.log(`[NatsClient] Subscribing to saved messages: ${subject}`);
+
+        try {
+            const sub = this.nc.subscribe(subject);
+
+            (async () => {
+                for await (const msg of sub) {
+                    try {
+                        const data = this.messageCodec.decode(msg.data) as any;
+
+                        if (data.type === 'saved' && data.message) {
+                            onSavedMessage(data.message as SavedMessage);
+                        } else if (data.type === 'deleted' && data.messageId) {
+                            onSavedMessageDeleted(data.messageId);
+                        }
+                    } catch (err) {
+                        console.error('Failed to decode saved message:', err);
+                    }
+                }
+            })();
+        } catch (err) {
+            console.error('Failed to subscribe to saved messages:', err);
+        }
+    }
+
+    /**
+     * Publish a chat message to a channel
+     */
+    async publishMessage(channel: string, nickname: string, content: string): Promise<void> {
+        if (!this.nc) {
+            throw new Error('Not connected to NATS');
+        }
+
+        const message: Message = {
+            id: this.generateUUID(),
+            channel,
+            nickname,
+            content,
+            timestamp: new Date().toISOString(),
+        };
+
+        const subject = `chat.${channel}`;
+        this.nc.publish(subject, this.messageCodec.encode(message));
+    }
+
+    /**
+     * Generate a UUID for message IDs
+     */
+    private generateUUID(): string {
+        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+            const r = Math.random() * 16 | 0;
+            const v = c === 'x' ? r : (r & 0x3 | 0x8);
+            return v.toString(16);
+        });
+    }
+
+    /**
+     * Fetch channel history from API
+     */
+    async fetchChannelHistory(channelId: string, channels: Channel[], limit = HISTORY_LIMIT): Promise<Message[]> {
+        try {
+            console.log(`[NatsClient] Fetching history for channel: ${channelId}`);
+
+            // Find the channel to determine if it's persisted
+            let channel = channels.find(ch => ch.id === channelId);
+            let isPersisted = channel?.persist_messages ?? false;
+
+            // Check if this is a left DM channel that user no longer has access to
+            const leftChannel = channels.find(ch => ch.id === channelId && ch.isLeft);
+            if (leftChannel) {
+                console.log(`[NatsClient] Detected attempt to access left DM channel ${channelId}, cleaning up`);
+                return [];
+            }
+
+            // Check if this is a special system channel that doesn't need API lookup
+            if (channelId === 'saved-messages' || channelId === 'discover') {
+                console.log(`[NatsClient] Skipping API lookup for ${channelId} system channel`);
+                return [];
+            }
+
+            // If channel not found locally, try to fetch channel info from API
+            if (!channel) {
+                try {
+                    console.log(`[NatsClient] Channel ${channelId} not found locally, fetching from API`);
+
+                    let channelData: any = null;
+                    let fetchedFromConversation = false;
+
+                    try {
+                        channelData = await this.apiRequest<any>({
+                            method: 'GET',
+                            path: `/channels/${channelId}`,
+                        });
+                        isPersisted = channelData.persist_messages ?? false;
+                        console.log(`[NatsClient] Fetched channel info: persist_messages=${isPersisted}`);
+                    } catch (channelError) {
+                        console.log(`[NatsClient] Channel lookup failed, trying conversations API`, channelError);
+                        // If not found in channels, try conversations API (for DMs/conversations)
+                        try {
+                            channelData = await this.apiRequest<any>({
+                                method: 'GET',
+                                path: `/conversations/${channelId}`,
+                            });
+                            fetchedFromConversation = true;
+                            // For conversations, we consider them as persisted by default
+                            isPersisted = true;
+                            console.log(`[NatsClient] Fetched conversation info: type=${channelData.type}`);
+                        } catch (conversationError) {
+                            console.log(`[NatsClient] Failed to fetch channel/conversation info, cleaning up`, conversationError);
+                            return [];
+                        }
+                    }
+
+                    // Update channel info with fetched data
+                    const decodeString = (str: string): string => {
+                        if (!str) return '';
+                        try {
+                            let decoded = str;
+                            if (str.includes('%') || str.includes('\\u')) {
+                                decoded = decodeURIComponent(str);
+                                decoded = decoded.replace(/\\u([0-9a-fA-F]{4})/g, (_match, hex) => {
+                                    return String.fromCharCode(parseInt(hex, 16));
+                                });
+                            }
+                            return decoded;
+                        } catch (error) {
+                            console.warn('Failed to decode fetched channel string:', str, error);
+                            return str;
+                        }
+                    };
+
+                    const createdAt = channelData.createdAt || channelData.created || new Date().toISOString();
+                    channel = {
+                        id: channelData.id,
+                        name: decodeString(channelData.name || ''),
+                        description: decodeString(channelData.description || ''),
+                        createdAt,
+                        created: createdAt,
+                        updated: channelData.updated || createdAt,
+                        persist_messages: isPersisted,
+                        allow_guest_messages: fetchedFromConversation ? false : (channelData.allow_guest_messages || false),
+                        allow_guest_uploads: fetchedFromConversation ? false : (channelData.allow_guest_uploads || false),
+                        is_private: fetchedFromConversation ? true : (channelData.is_private || false),
+                        type: fetchedFromConversation ? 'conversation' : (channelData.type || 'public') as Channel['type'],
+                        max_members: channelData.max_members || (fetchedFromConversation ? (channelData.max_members || 2) : 1000),
+                        role: 'member',
+                        sort_order: 0,
+                        message_count: channelData.message_count || 0,
+                        require_auth_to_send: channelData.require_auth_to_send || false,
+                        allowed_senders: channelData.allowed_senders || 'all',
+                        target_user: fetchedFromConversation && channelData.target_user ? {
+                            id: channelData.target_user.id,
+                            nickname: decodeString(channelData.target_user.nickname || ''),
+                            avatar: channelData.target_user.avatar
+                        } : undefined
+                    };
+
+                    if (fetchedFromConversation) {
+                        const inferredConversationType: Channel['conversation_type'] =
+                            channelData.type === 'group' ? 'group' : 'private_message';
+                        channel.conversation_type = inferredConversationType;
+                    }
+                } catch (error) {
+                    console.log(`[NatsClient] Error fetching channel info, cleaning up:`, error);
+                    return [];
+                }
+            }
+
+            // Use the appropriate endpoint based on channel type
+            let apiPath: string;
+            const isConversationChannel =
+                !!channel &&
+                (channel.type === 'conversation' ||
+                    channel.type === 'private_message' ||
+                    channel.type === 'dm' ||
+                    typeof channel.conversation_type !== 'undefined');
+
+            if (isConversationChannel) {
+                apiPath = `/conversations/${channelId}/messages?limit=${limit}`;
+                console.log(`[NatsClient] Using conversation endpoint: /api${apiPath}`);
+            } else {
+                apiPath = isPersisted
+                    ? `/channels/${channelId}/messages/persisted?limit=${limit}`
+                    : `/channels/${channelId}/messages?limit=${limit}`;
+                console.log(`[NatsClient] Using channel endpoint: /api${apiPath} (persisted: ${isPersisted})`);
+            }
+
+            let history: Message[] = [];
+            try {
+                if (apiPath.includes('/messages/persisted')) {
+                    const response = await fetch(`/api${apiPath}`);
+                    if (!response.ok) {
+                        throw new Error(`Failed to fetch persisted messages: ${response.statusText}`);
+                    }
+                    const data = await response.json();
+                    history = Array.isArray(data) ? data : [];
+                } else {
+                    const data = await this.apiRequest<Message[]>({
+                        method: 'GET',
+                        path: apiPath,
+                    });
+                    history = Array.isArray(data) ? data : [];
+                }
+            } catch (error) {
+                console.error(`Failed to fetch history for ${channelId}:`, error);
+                return [];
+            }
+            console.log(`[NatsClient] Fetched ${history.length} messages for ${channelId}`);
+
+            return history;
+        } catch (err) {
+            console.error(`Failed to fetch history for ${channelId}:`, err);
+            return [];
+        }
+    }
+
+    /**
+     * Helper method for API requests
+     */
+    private async apiRequest<T>(options: {
+        method: string;
+        path: string;
+        body?: any;
+        headers?: Record<string, string>;
+    }): Promise<T> {
+        const { method, path, body, headers = {} } = options;
+
+        const requestHeaders: Record<string, string> = {
+            'Content-Type': 'application/json',
+            ...headers,
+        };
+
+        // Add auth token if available
+        if (this.pb.authStore.isValid) {
+            requestHeaders['Authorization'] = this.pb.authStore.token;
+        }
+
+        const response = await fetch(`/api${path}`, {
+            method,
+            headers: requestHeaders,
+            body: body ? JSON.stringify(body) : null,
+        });
+
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({ error: 'Unknown error' }));
+            throw new Error(error.error || `API request failed: ${response.statusText}`);
+        }
+
+        return response.json();
+    }
+
+    /**
+     * Save a message to channel
+     */
+    async saveMessageToChannel(
+        content: string,
+        contentType: string = 'text',
+        title?: string,
+        category?: string,
+        tags?: string,
+        folder?: string,
+        sourceInfo?: Record<string, any>
+    ): Promise<any> {
+        try {
+            const requestBody: any = {
+                content: content,
+                contentType: contentType,
+            };
+
+            if (title) requestBody.title = title;
+            if (category) requestBody.category = category;
+            if (tags) requestBody.tags = tags;
+            if (folder) requestBody.folder = folder;
+            if (sourceInfo) requestBody.sourceInfo = sourceInfo;
+
+            const response = await this.apiRequest({
+                method: 'POST',
+                path: '/messages/save',
+                body: requestBody,
+            });
+
+            console.info('Message saved successfully:', response);
+            return response;
+        } catch (error) {
+            console.error('Failed to save message:', error);
+            throw error;
+        }
+    }
+
+    /**
+     * Get connection status
+     */
+    isConnected(): boolean {
+        return this.nc !== null && !this.nc.isClosed();
+    }
+
+    /**
+     * Schedule JWT refresh
+     */
+    private scheduleJwtRefresh(refreshInMs: number): void {
+        if (this.jwtRefreshTimer) {
+            clearTimeout(this.jwtRefreshTimer);
+        }
+
+        this.jwtRefreshTimer = setTimeout(async () => {
+            try {
+                console.log('[NatsClient] Refreshing NATS JWT...');
+                await this.refreshNatsJwt();
+            } catch (error) {
+                console.error('[NatsClient] Failed to refresh JWT:', error);
+                // Schedule retry in 5 minutes
+                this.scheduleJwtRefresh(5 * 60 * 1000);
+            }
+        }, refreshInMs);
+    }
+
+    /**
+     * Refresh NATS JWT
+     */
+    private async refreshNatsJwt(): Promise<void> {
+        if (!this.currentAuthData || !this.pb.authStore.isValid) {
+            throw new Error('Cannot refresh JWT: no valid session');
+        }
+
+        const userPublicKey = this.currentAuthData.userKp.getPublicKey();
+        const authResponse = await this.requestNatsJwt(userPublicKey, 'pub:chat.>,sub:chat.>,sub:user.>,sub:system.>');
+
+        if (authResponse.error || !authResponse.jwt) {
+            throw new Error(`JWT refresh failed: ${authResponse.error || 'No JWT received'}`);
+        }
+
+        console.log('[NatsClient] JWT refreshed successfully, new expiry:', new Date(authResponse.expires_at * 1000));
+
+        // Update stored authentication data
+        this.currentAuthData.jwt = authResponse.jwt;
+        this.currentAuthData.expiresAt = authResponse.expires_at * 1000;
+
+        // Schedule next refresh
+        const refreshInMs = this.currentAuthData.expiresAt - Date.now() - (30 * 60 * 1000);
+        if (refreshInMs > 0) {
+            this.scheduleJwtRefresh(refreshInMs);
+        }
+    }
+
+    /**
+     * Disconnect from NATS
+     */
+    async disconnect(): Promise<void> {
+        // Clear JWT refresh timer
+        if (this.jwtRefreshTimer) {
+            clearTimeout(this.jwtRefreshTimer);
+            this.jwtRefreshTimer = null;
+        }
+
+        if (this.nc) {
+            try {
+                await this.nc.drain();
+                await this.nc.close();
+                console.log('[NatsClient] Disconnected from NATS');
+            } catch (error) {
+                console.error('[NatsClient] Error during disconnect:', error);
+            } finally {
+                this.nc = null;
+                this.subscriptions.clear();
+                this.currentAuthData = null;
+            }
+        }
+    }
+}
+
+// Export a singleton instance or factory function
+export function createNatsClient(pocketbase: PocketBase, enableNkeysAuth: boolean = true): NatsClient {
+    return new NatsClient(pocketbase, enableNkeysAuth);
+}
+
+// Export the class for direct usage
+export default NatsClient;

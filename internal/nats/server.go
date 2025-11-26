@@ -2,6 +2,7 @@ package nats
 
 import (
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/logger"
@@ -9,19 +10,52 @@ import (
 )
 
 type ServerConfig struct {
-	Host            string
-	Port            int
-	HTTPPort        int
-	WSPort          int
-	EnableJetStream bool
-	StoreDir        string
+	Host                        string
+	Port                        int
+	HTTPPort                    int
+	WSPort                      int
+	EnableJetStream             bool
+	StoreDir                    string
+	EnableNKeysAuth             bool
+	OperatorKeyFile             string
+	SystemAccountKeyFile        string
+	SystemUserKeyFile           string
+	AccountsJwtDir              string
+	NkeysDir                    string
+	AllowOperatorAccountUpdate  bool
+	AutoResolveNKeys            bool
+	GenerateDefaultKeys         bool
+	NkeysAuthTimeout            int
+	AllowAnonymous              bool
+	AuthJwtFile                 string
+	EnableAuthz                 bool
+	DefaultUserPermissions      string
+	EnableNKeysLogging          bool
+	LogAuthFailures             bool
+	LogAuthSuccess              bool
 }
 
 type Server struct {
-	ns *server.Server
+	ns      *server.Server
+	nkeysAuth *NKeysAuth
 }
 
 func NewServer(cfg ServerConfig) (*Server, error) {
+	var nkeysAuth *NKeysAuth
+
+	// Setup NKeys authentication if enabled
+	if cfg.EnableNKeysAuth {
+		var err error
+		nkeysAuth, err = NewNKeysAuth(cfg)
+		if err != nil {
+			return nil, fmt.Errorf("failed to initialize NKeys authentication: %w", err)
+		}
+
+		if cfg.EnableNKeysLogging {
+			log.Printf("[NATSServer] NKeys authentication enabled")
+		}
+	}
+
 	opts := &server.Options{
 		Host:      cfg.Host,
 		Port:      cfg.Port,
@@ -40,8 +74,15 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		},
 	}
 
+	if cfg.EnableNKeysLogging && nkeysAuth != nil {
+		log.Printf("[NATSServer] NKeys authentication configured")
+	}
+
 	ns, err := server.NewServer(opts)
 	if err != nil {
+		if nkeysAuth != nil {
+			nkeysAuth.Cleanup()
+		}
 		return nil, err
 	}
 
@@ -49,7 +90,10 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	l := logger.NewStdLogger(false, false, true, true, true)
 	ns.SetLogger(l, false, false)
 
-	return &Server{ns: ns}, nil
+	return &Server{
+		ns:        ns,
+		nkeysAuth: nkeysAuth,
+	}, nil
 }
 
 func (s *Server) Start() error {
@@ -73,6 +117,9 @@ func (s *Server) Shutdown() {
 	if s.ns != nil {
 		s.ns.Shutdown()
 	}
+	if s.nkeysAuth != nil {
+		s.nkeysAuth.Cleanup()
+	}
 }
 
 func (s *Server) ClientURL() string {
@@ -81,4 +128,22 @@ func (s *Server) ClientURL() string {
 
 func (s *Server) EnableJetStream(cfg ServerConfig) error {
 	return nil
+}
+
+// GetNKeysAuth returns the NKeys authentication manager
+func (s *Server) GetNKeysAuth() *NKeysAuth {
+	return s.nkeysAuth
+}
+
+// IsNKeysAuthEnabled returns whether NKeys authentication is enabled
+func (s *Server) IsNKeysAuthEnabled() bool {
+	return s.nkeysAuth != nil && s.nkeysAuth.IsEnabled()
+}
+
+// GetSystemCredentials returns system credentials for internal connections
+func (s *Server) GetSystemCredentials() (string, error) {
+	if s.nkeysAuth != nil {
+		return s.nkeysAuth.GetSystemCredentials()
+	}
+	return "", nil
 }

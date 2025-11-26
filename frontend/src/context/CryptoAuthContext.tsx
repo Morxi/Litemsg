@@ -2,6 +2,7 @@ import { getMe, registerHomeland, updateAvatar as updateAvatarApi } from "@/lib/
 import { clearKeys, getPrivateKey, getPublicKey, hasKeys, saveKeys } from "@/lib/crypto";
 import type { ReactNode } from "react";
 import { createContext, useEffect, useState } from "react";
+import { authenticateWithSignature, pb } from "@/lib/pocketbase";
 
 interface UserRegistrationRequired {
   required: boolean;
@@ -60,6 +61,23 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
       // Fetch user info from backend
       try {
         const userInfo = await getMe();
+
+        // Also authenticate with PocketBase for NATS compatibility
+        const pubkeyValue = getPublicKey();
+        if (pubkeyValue) {
+          console.log('[CryptoAuthContext] Attempting PocketBase authentication with pubkey:', pubkeyValue.substring(0, 8) + '...');
+          try {
+            const pocketBaseAuthSuccess = await authenticateWithSignature(pubkeyValue);
+            console.log('[CryptoAuthContext] PocketBase authentication result:', pocketBaseAuthSuccess);
+            console.log('[CryptoAuthContext] PocketBase authStore.isValid after auth:', pb.authStore.isValid);
+          } catch (pbError) {
+            console.error('[CryptoAuthContext] PocketBase authentication failed:', pbError);
+            // Don't fail the whole auth process if PocketBase auth fails
+          }
+        } else {
+          console.warn('[CryptoAuthContext] No public key available for PocketBase authentication');
+        }
+
         setIsAuthenticated(true);
         setIsGuest(false);
         setNickname(userInfo.nickname);

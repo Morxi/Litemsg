@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, createContext, useContext, type React
 import { useNatsClient, type SavedMessage } from '@/hooks/useNatsClient';
 import { logger } from '@/lib/logger';
 import { apiRequest } from '@/lib/api';
+import { pb } from '@/lib/pocketbase';
 
 interface SavedMessageContextType {
   savedMessages: SavedMessage[];
@@ -22,7 +23,7 @@ interface SavedMessageProviderProps {
 }
 
 export function SavedMessageProvider({ children }: SavedMessageProviderProps) {
-  const { subscribeToSavedMessages, unsubscribeFromSavedMessages } = useNatsClient();
+  const { subscribeToSavedMessages, unsubscribeFromSavedMessages } = useNatsClient({ pocketbase: pb });
 
   const [savedMessages, setSavedMessages] = useState<SavedMessage[]>([]);
   const [isLoading, setIsLoading] = useState(true);
