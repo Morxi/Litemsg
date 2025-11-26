@@ -3,9 +3,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { UserAvatar } from "@/components/UserAvatar";
-import { Upload, ImageIcon, Link2, Loader2, Trash2, AlertCircle } from "lucide-react";
+import { Upload, ImageIcon, Link2, Loader2, Trash2, AlertCircle, User } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { uploadFile } from "@/lib/api";
+import { uploadFile, updateNickname } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 interface AvatarSettingsDialogProps {
@@ -14,6 +14,7 @@ interface AvatarSettingsDialogProps {
   currentAvatar: string | null;
   nickname?: string | null;
   updateAvatar: (avatarUrl: string | null) => Promise<void>;
+  onNicknameUpdate?: (newNickname: string) => void;
 }
 
 type StatusState = { type: "success" | "error"; message: string } | null;
@@ -24,10 +25,12 @@ export default function AvatarSettingsDialog({
   currentAvatar,
   nickname,
   updateAvatar,
+  onNicknameUpdate,
 }: AvatarSettingsDialogProps) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [filePreview, setFilePreview] = useState<string | null>(null);
   const [urlInput, setUrlInput] = useState("");
+  const [nicknameInput, setNicknameInput] = useState(nickname || "");
   const [status, setStatus] = useState<StatusState>(null);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -41,8 +44,11 @@ export default function AvatarSettingsDialog({
       setUrlInput("");
       setStatus(null);
       setIsSaving(false);
+    } else {
+      // Reset nickname input when dialog opens
+      setNicknameInput(nickname || "");
     }
-  }, [open, filePreview]);
+  }, [open, filePreview, nickname]);
 
   const previewSource = useMemo(() => {
     if (filePreview) return filePreview;
@@ -130,29 +136,81 @@ export default function AvatarSettingsDialog({
     }
   };
 
+  const handleNicknameUpdate = async () => {
+    if (nicknameInput.trim().length < 2) {
+      setStatus({ type: "error", message: "Nickname must be at least 2 characters long." });
+      return;
+    }
+
+    setIsSaving(true);
+    setStatus(null);
+    try {
+      const updatedUser = await updateNickname(nicknameInput.trim());
+      setStatus({ type: "success", message: "Nickname updated successfully." });
+      onNicknameUpdate?.(updatedUser.nickname);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to update nickname.";
+      setStatus({ type: "error", message });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[480px]">
         <DialogHeader>
-          <DialogTitle>Avatar Settings</DialogTitle>
+          <DialogTitle>Profile Settings</DialogTitle>
           <DialogDescription>
-            Upload a new image, paste a link, or remove your avatar entirely.
+            Update your nickname and avatar. Changes are applied immediately.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
-          <div className="flex items-center gap-4">
-            <UserAvatar
-              name={nickname || "User"}
-              src={previewSource}
-              size="lg"
-              className="border border-border p-0.5"
-            />
-            <div className="text-sm text-muted-foreground">
-              <p>Formats: PNG, JPG, GIF, WebP.</p>
-              <p>Maximum size: 5 MB.</p>
+        <div className="space-y-6">
+          {/* Nickname Section */}
+          <div className="space-y-3">
+            <Label htmlFor="nickname" className="flex items-center gap-2">
+              <User className="h-4 w-4" />
+              Nickname
+            </Label>
+            <div className="flex gap-2">
+              <Input
+                id="nickname"
+                placeholder="Enter your nickname"
+                value={nicknameInput}
+                onChange={(e) => setNicknameInput(e.target.value)}
+                maxLength={32}
+                className="flex-1"
+              />
+              <Button
+                type="button"
+                onClick={handleNicknameUpdate}
+                disabled={isSaving || nicknameInput.trim() === nickname}
+                variant="outline"
+              >
+                {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Update"}
+              </Button>
             </div>
+            <p className="text-xs text-muted-foreground">
+              {nicknameInput.length}/32 characters
+            </p>
           </div>
+
+          {/* Avatar Section */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-4">
+              <UserAvatar
+                name={nicknameInput || "User"}
+                src={previewSource}
+                size="lg"
+                className="border border-border p-0.5"
+              />
+              <div className="text-sm text-muted-foreground">
+                <p>Formats: PNG, JPG, GIF, WebP.</p>
+                <p>Maximum size: 5 MB.</p>
+              </div>
+            </div>
+            </div>
 
           <div className="space-y-2">
             <Label htmlFor="avatarFile" className="flex items-center gap-2">

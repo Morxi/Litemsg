@@ -411,6 +411,10 @@ export default function SidebarFooter({
                 currentAvatar={avatar ?? null}
                 nickname={nickname ?? null}
                 updateAvatar={updateAvatar}
+                onNicknameUpdate={() => {
+                    // Refresh authentication to get updated user data
+                    refreshAuth();
+                }}
             />
         </div>
     );

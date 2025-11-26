@@ -49,7 +49,7 @@ self.addEventListener('push', (event: PushEvent) => {
             data: { url: data.url },
             vibrate: [200, 100, 200],
             requireInteraction: false,
-        })
+        } as NotificationOptions)
     )
 })
 
@@ -58,16 +58,17 @@ self.addEventListener('notificationclick', (event: NotificationEvent) => {
 
     if (event.notification.data && event.notification.data.url) {
         event.waitUntil(
-            self.clients.matchAll({ type: 'window' }).then((clientList) => {
+            self.clients.matchAll({ type: 'window' }).then(async (clientList) => {
                 // Try to focus existing window
                 for (const client of clientList) {
                     if (client.url === event.notification.data.url && 'focus' in client) {
-                        return client.focus()
+                        await client.focus()
+                        return
                     }
                 }
                 // Open new window
                 if (self.clients.openWindow) {
-                    return self.clients.openWindow(event.notification.data.url)
+                    await self.clients.openWindow(event.notification.data.url)
                 }
             })
         )
