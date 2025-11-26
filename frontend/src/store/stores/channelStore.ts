@@ -1,12 +1,12 @@
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 import type { Channel } from "@/hooks/useNatsClient";
-import type { UserChannel } from "@/lib/api";
+import type { UserChannel, PublicChannel } from "@/lib/api";
 
 // 频道域 - 负责频道管理和元数据
 interface ChannelState {
   // 频道列表
-  publicChannels: Channel[];
+  publicChannels: PublicChannel[];
   userChannels: UserChannel[];
   localChannels: Channel[]; // 合并后的频道列表
 
@@ -45,11 +45,12 @@ interface ChannelState {
 
 interface ChannelActions {
   // Channel management
-  setPublicChannels: (channels: Channel[]) => void;
+  setPublicChannels: (channels: PublicChannel[]) => void;
   setUserChannels: (channels: UserChannel[]) => void;
   addChannel: (channel: Channel) => void;
   updateChannel: (channelId: string, updates: Partial<Channel>) => void;
   removeChannel: (channelId: string) => void;
+  mergeChannels: () => void;
 
   // User metadata
   setUserMetadata: (userId: string, metadata: any) => void;
@@ -116,31 +117,50 @@ export const useChannelStore = create<ChannelState & ChannelActions>()(
     mergeChannels: () => {
       const { publicChannels, userChannels } = get();
       // 合并逻辑：用户频道 + 公共频道，去重
-      const userChannelIds = new Set(userChannels.map(uc => uc.channel_id));
+      const userChannelIds = new Set(userChannels.map(uc => uc.id));
       const filteredPublicChannels = publicChannels.filter(
         pc => !userChannelIds.has(pc.id)
       );
 
       const mergedChannels = [
         ...userChannels.map(uc => ({
-          id: uc.channel_id,
-          name: uc.channel_name,
-          description: uc.channel_description || '',
-          type: uc.type || 'public',
+          id: uc.id,
+          name: uc.name,
+          description: uc.description || '',
+          type: uc.type as any || 'public',
           is_private: uc.is_private || false,
           persist_messages: uc.persist_messages,
+          allow_guest_messages: uc.allow_guest_messages,
           allow_guest_uploads: uc.allow_guest_uploads,
-          member_count: uc.member_count,
-          last_message: uc.last_message,
-          last_message_sender: uc.last_message_sender,
-          last_message_timestamp: uc.last_message_timestamp,
-          created_at: uc.created_at,
-          updated_at: uc.updated_at,
+          max_members: uc.max_members,
+          sort_order: uc.sort_order,
+          role: uc.role,
+          message_count: uc.message_count,
+          created: uc.created,
+          updated: uc.updated,
+          target_user: uc.target_user,
           // 添加必要的字段
-          conversation_type: uc.conversation_type,
-          user_id: uc.user_id,
+          createdAt: uc.created,
+          member_count: 0, // UserChannel doesn't have this field
         })),
-        ...filteredPublicChannels
+        ...filteredPublicChannels.map(pc => ({
+          id: pc.id,
+          name: pc.name,
+          description: pc.description,
+          type: pc.type as any,
+          is_private: pc.is_private,
+          persist_messages: pc.persist_messages,
+          allow_guest_messages: pc.allow_guest_messages,
+          allow_guest_uploads: pc.allow_guest_uploads,
+          max_members: pc.max_members,
+          sort_order: 0,
+          role: '',
+          message_count: pc.message_count,
+          created: pc.created,
+          updated: pc.updated,
+          createdAt: pc.created,
+          member_count: pc.member_count,
+        }))
       ] as Channel[];
 
       set({ localChannels: mergedChannels });

@@ -48,7 +48,7 @@ interface SessionActions {
 }
 
 export const useSessionStore = create<SessionState & SessionActions>()(
-  subscribeWithSelector((set, get) => ({
+  subscribeWithSelector((set) => ({
     // Initial state
     currentChannel: null,
     messageInput: '',
@@ -126,7 +126,7 @@ export const useChannelUnreadTotal = () => useSessionStore((state) =>
 
 export const useCurrentChannelInfo = (channels: Channel[]) => {
   const currentChannel = useCurrentChannel();
-  return useSessionStore((state) => {
+  return useSessionStore(() => {
     if (!currentChannel) return null;
     return channels.find(c => c.id === currentChannel) || null;
   });

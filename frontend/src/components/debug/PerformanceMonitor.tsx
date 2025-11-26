@@ -30,7 +30,7 @@ export function PerformanceMonitor() {
   });
 
   const [isVisible, setIsVisible] = useState(false);
-  const renderStartTime = useRef<number>();
+  const renderStartTime = useRef<number>(0);
   const previousStates = useRef({
     ui: {},
     session: {},

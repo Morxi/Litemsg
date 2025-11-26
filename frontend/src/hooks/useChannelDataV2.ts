@@ -1,10 +1,9 @@
 import { useEffect, useCallback, useRef } from "react";
-import { useNatsClient, type ChannelEvent, type Message as NatsMessage } from "@/hooks/useNatsClient";
+import { type ChannelEvent, type Message as NatsMessage, type Channel } from "@/hooks/useNatsClient";
 import { useUserMetadata } from "@/hooks/useUserMetadata";
 import { logger } from "@/lib/logger";
-import { getUserChannels, getPublicChannels, type UserChannel } from "@/lib/api";
-import type { Channel } from "@/hooks/useNatsClient";
-import { useChannelStore, useSessionStore } from "@/store/stores";
+import { getUserChannels, getPublicChannels, type UserChannel, type PublicChannel } from "@/lib/api";
+import { useChannelStore } from "@/store/stores";
 
 /**
  * V2 重构版 - 完全透明化的频道数据管理
@@ -28,12 +27,10 @@ interface ChannelDataDependencies {
   // 业务回调（由上层组件提供）
   onChannelSelect: (channelId: string | null) => void;
   onUnreadUpdate: (channelId: string, count: number) => void;
-  onLastReadUpdate: (channelId: string, timestamp: string) => void;
 
   // Store actions
-  setPublicChannels: (channels: Channel[]) => void;
+  setPublicChannels: (channels: PublicChannel[]) => void;
   setUserChannels: (channels: UserChannel[]) => void;
-  setUserMetadata: (userId: string, metadata: any) => void;
   setLoadingState: (loading: boolean) => void;
   prefetchUserMetadata: (userIds: string[]) => Promise<void>;
 }
@@ -68,10 +65,8 @@ export function useChannelDataV2({
   autoSwitchOnNewMessage,
   onChannelSelect,
   onUnreadUpdate,
-  onLastReadUpdate,
   setPublicChannels,
   setUserChannels,
-  setUserMetadata,
   setLoadingState,
   prefetchUserMetadata,
 }: ChannelDataDependencies): ChannelDataReturn {
@@ -146,15 +141,15 @@ export function useChannelDataV2({
       setUserChannels(activeUserChannels);
       setPublicChannels(publicChannels);
 
-      // 4. 预取用户元数据
-      const uniqueUserIds = new Set<string>();
-      activeUserChannels.forEach(uc => {
-        if (uc.last_message_sender) uniqueUserIds.add(uc.last_message_sender);
-      });
+      // 4. 预取用户元数据 - 注释掉因为 UserChannel 类型没有 last_message_sender 字段
+      // const uniqueUserIds = new Set<string>();
+      // activeUserChannels.forEach(uc => {
+      //   if (uc.last_message_sender) uniqueUserIds.add(uc.last_message_sender);
+      // });
 
-      if (uniqueUserIds.size > 0) {
-        await prefetchUserMetadata(Array.from(uniqueUserIds));
-      }
+      // if (uniqueUserIds.size > 0) {
+      //   await prefetchUserMetadata(Array.from(uniqueUserIds));
+      // }
 
     } catch (error) {
       logger.error('[ChannelDataV2] Failed to load channel data:', error);
@@ -178,22 +173,21 @@ export function useChannelDataV2({
 
     try {
       logger.log('[ChannelDataV2] Preloading user metadata...');
-      const localChannels = useChannelStore.getState().localChannels;
+      // Channel type doesn't have last_message_sender field
+      // const userIds = new Set<string>();
+      // const localChannels = useChannelStore.getState().localChannels;
+      // localChannels.forEach(channel => {
+      //   if (channel.last_message_sender) userIds.add(channel.last_message_sender);
+      // });
 
-      const userIds = new Set<string>();
-      localChannels.forEach(channel => {
-        // 预取活跃用户和最近发消息的用户
-        if (channel.last_message_sender) userIds.add(channel.last_message_sender);
-      });
-
-      if (userIds.size > 0) {
-        await prefetchUserMetadata(Array.from(userIds));
-        logger.log(`[ChannelDataV2] Preloaded metadata for ${userIds.size} users`);
-      }
+      // if (userIds.size > 0) {
+      //   await prefetchUserMetadata(Array.from(userIds));
+      //   logger.log(`[ChannelDataV2] Preloaded metadata for ${userIds.size} users`);
+      // }
     } catch (error) {
       logger.warn('[ChannelDataV2] Failed to preload user metadata:', error);
     }
-  }, [isAuthenticated, prefetchUserMetadata]);
+  }, [isAuthenticated]);
 
   /**
    * 处理频道事件 - 实时频道管理
@@ -204,42 +198,68 @@ export function useChannelDataV2({
     const { localChannels } = dependenciesRef.current;
 
     switch (event.type) {
-      case 'channel_created':
-      case 'channel_updated':
-        const existingIndex = localChannels.findIndex(c => c.id === event.channel.id);
+      case 'created':
+      case 'updated':
+        if (!event.channel) return;
+
+        const existingIndex = localChannels.findIndex(c => c.id === event.channel!.id);
 
         if (existingIndex >= 0) {
           // 更新现有频道
-          useChannelStore.getState().updateChannel(event.channel.id, event.channel);
+          const channelUpdate: Partial<Channel> = {
+            id: event.channel!.id,
+            name: event.channel!.name,
+            description: event.channel!.description,
+            type: event.channel!.type as any,
+            is_private: event.channel!.is_private ?? false,
+            persist_messages: event.channel!.persist_messages ?? false,
+            allow_guest_messages: event.channel!.allow_guest_messages ?? false,
+            allow_guest_uploads: event.channel!.allow_guest_uploads ?? false,
+            max_members: event.channel!.max_members ?? 0,
+            createdAt: event.channel!.createdAt,
+            created: event.channel!.createdAt,
+            updated: event.channel!.createdAt,
+          };
+          useChannelStore.getState().updateChannel(event.channel!.id, channelUpdate);
         } else {
-          // 添加新频道
-          useChannelStore.getState().addChannel(event.channel);
+          // 添加新频道 - Convert PublicChannel to Channel
+          const newChannel: Channel = {
+            id: event.channel!.id,
+            name: event.channel!.name,
+            description: event.channel!.description,
+            createdAt: event.channel!.createdAt,
+            created: event.channel!.createdAt,
+            updated: event.channel!.createdAt,
+            persist_messages: event.channel!.persist_messages || false,
+            allow_guest_messages: event.channel!.allow_guest_messages || false,
+            allow_guest_uploads: event.channel!.allow_guest_uploads || false,
+            is_private: event.channel!.is_private || false,
+            type: event.channel!.type as any || 'public',
+            max_members: event.channel!.max_members || 0,
+            sort_order: 0,
+            message_count: 0,
+          };
+          useChannelStore.getState().addChannel(newChannel);
         }
 
-        logger.log(`[ChannelDataV2] ${event.type === 'channel_created' ? 'Added' : 'Updated'} channel: ${event.channel.name}`);
+        logger.log(`[ChannelDataV2] ${event.type === 'created' ? 'Added' : 'Updated'} channel: ${event.channel!.name}`);
         break;
 
-      case 'channel_deleted':
-        useChannelStore.getState().removeChannel(event.channelId);
-        logger.log(`[ChannelDataV2] Deleted channel: ${event.channelId}`);
+      case 'deleted':
+        useChannelStore.getState().removeChannel(event.channel_id);
+        logger.log(`[ChannelDataV2] Deleted channel: ${event.channel_id}`);
 
         // 如果删除的是当前频道，清空选择
-        if (dependenciesRef.current.currentChannel === event.channelId) {
+        if (dependenciesRef.current.currentChannel === event.channel_id) {
           dependenciesRef.current.onChannelSelect(null);
         }
         break;
 
-      case 'member_joined':
-      case 'member_left':
-        // 更新频道成员信息
-        const channel = localChannels.find(c => c.id === event.channelId);
-        if (channel) {
-          const updatedChannel = {
-            ...channel,
-            member_count: event.memberCount
-          };
-          useChannelStore.getState().updateChannel(event.channelId, updatedChannel);
-        }
+      case 'member_added':
+      case 'member_removed':
+        // ChannelEvent doesn't have memberCount field, so we can't update member count
+        // This would need to be added to the event type if needed
+        logger.log(`[ChannelDataV2] Member ${event.type} in channel: ${event.channel_id}`);
         break;
     }
   }, []);
@@ -248,23 +268,23 @@ export function useChannelDataV2({
    * 处理新消息 - 实时消息处理和未读管理
    */
   const handleNewMessage = useCallback((message: NatsMessage) => {
-    const { currentChannel, autoSwitchOnNewMessage, onUnreadUpdate } = dependenciesRef.current;
+    const { currentChannel, autoSwitchOnNewMessage, onUnreadUpdate, onChannelSelect } = dependenciesRef.current;
 
-    logger.log(`[ChannelDataV2] New message in channel ${message.channel_id}`);
+    logger.log(`[ChannelDataV2] New message in channel ${message.channel}`);
 
     // 1. 更新未读计数
-    if (message.channel_id !== currentChannel) {
-      onUnreadUpdate(message.channel_id, 1);
+    if (message.channel !== currentChannel) {
+      onUnreadUpdate(message.channel, 1);
     }
 
     // 2. 自动切换频道（如果开启且符合条件）
     if (autoSwitchOnNewMessage && !currentChannel) {
-      onChannelSelect(message.channel_id);
+      onChannelSelect(message.channel);
     }
 
     // 3. 预取发送者信息
-    if (message.sender_pubkey) {
-      const senderId = message.sender_pubkey;
+    if (message.pubkey) {
+      const senderId = message.pubkey;
       const existingMetadata = useChannelStore.getState().userMetadata.get(senderId);
 
       if (!existingMetadata) {
@@ -276,17 +296,7 @@ export function useChannelDataV2({
       }
     }
 
-    // 4. 更新频道最后消息信息（可选）
-    const channel = useChannelStore.getState().localChannels.find(c => c.id === message.channel_id);
-    if (channel) {
-      const updatedChannel = {
-        ...channel,
-        last_message: message.content,
-        last_message_sender: message.sender_pubkey,
-        last_message_timestamp: message.timestamp,
-      };
-      useChannelStore.getState().updateChannel(message.channel_id, updatedChannel);
-    }
+    // 4. Channel type doesn't have last_message fields, so skip updating channel info
   }, []);
 
   // 初始化加载

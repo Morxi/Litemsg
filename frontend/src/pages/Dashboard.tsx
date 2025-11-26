@@ -138,7 +138,8 @@ export default function Dashboard() {
                     setLocalChannels,
                     setUserChannels,
                     setEnableUserSorting,
-                    setIsLoadingUserChannels
+                    setIsLoadingUserChannels,
+                    localChannels
                 });
 
                 // Define selectedChannelInfo before using it

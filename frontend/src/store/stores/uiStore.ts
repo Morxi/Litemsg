@@ -51,7 +51,7 @@ interface UIActions {
 }
 
 export const useUIStore = create<UIState & UIActions>()(
-  subscribeWithSelector((set, get) => ({
+  subscribeWithSelector((set) => ({
     // Initial state
     dialogs: {
       settings: false,

@@ -4,6 +4,3 @@
 export * from './uiStore';
 export * from './sessionStore';
 export * from './channelStore';
-
-// 重新导出常用的组合 selectors
-export * from '../selectors';
