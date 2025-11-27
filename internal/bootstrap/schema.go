@@ -1381,11 +1381,11 @@ func EnsureCollections(app core.App) error {
 		}
 
 		// Set access rules - users can only access their own saved messages
-		savedMessagesCollection.ListRule = types.Pointer("user_id = '{user}'") // Users only see their own saved messages
-		savedMessagesCollection.ViewRule = types.Pointer("user_id = '{user}'")
-		savedMessagesCollection.CreateRule = types.Pointer("user_id = '{user}'")
-		savedMessagesCollection.UpdateRule = types.Pointer("user_id = '{user}'")
-		savedMessagesCollection.DeleteRule = types.Pointer("user_id = '{user}'")
+		savedMessagesCollection.ListRule = types.Pointer("@request.auth.verified = true") // Users only see their own saved messages
+		savedMessagesCollection.ViewRule = types.Pointer("@request.auth.verified = true")
+		savedMessagesCollection.CreateRule = types.Pointer("@request.auth.verified = true")
+		savedMessagesCollection.UpdateRule = types.Pointer("@request.auth.verified = true")
+		savedMessagesCollection.DeleteRule = types.Pointer("@request.auth.verified = true")
 
 		if err := app.Save(savedMessagesCollection); err != nil {
 			return err
@@ -1439,11 +1439,11 @@ func EnsureCollections(app core.App) error {
 			}
 
 			// Set access rules - users can only access their own saved messages
-			savedMessagesCollection.ListRule = types.Pointer("user_id = '{user}'") // Users only see their own saved messages
-			savedMessagesCollection.ViewRule = types.Pointer("user_id = '{user}'")
-			savedMessagesCollection.CreateRule = types.Pointer("user_id = '{user}'")
-			savedMessagesCollection.UpdateRule = types.Pointer("user_id = '{user}'")
-			savedMessagesCollection.DeleteRule = types.Pointer("user_id = '{user}'")
+			savedMessagesCollection.ListRule = types.Pointer("@request.auth.verified = true") // Users only see their own saved messages
+			savedMessagesCollection.ViewRule = types.Pointer("@request.auth.verified = true")
+			savedMessagesCollection.CreateRule = types.Pointer("@request.auth.verified = true")
+			savedMessagesCollection.UpdateRule = types.Pointer("@request.auth.verified = true")
+			savedMessagesCollection.DeleteRule = types.Pointer("@request.auth.verified = true")
 
 			needsUpdate = true
 		} else {
@@ -1484,12 +1484,12 @@ func EnsureCollections(app core.App) error {
 
 		// Set proper access rules for user isolation (only if we didn't delete and recreate)
 		if !hasOldFields {
-			if savedMessagesCollection.ListRule == nil || *savedMessagesCollection.ListRule != "user_id = '{user}'" {
-				savedMessagesCollection.ListRule = types.Pointer("user_id = '{user}'")
-				savedMessagesCollection.ViewRule = types.Pointer("user_id = '{user}'")
-				savedMessagesCollection.CreateRule = types.Pointer("user_id = '{user}'")
-				savedMessagesCollection.UpdateRule = types.Pointer("user_id = '{user}'")
-				savedMessagesCollection.DeleteRule = types.Pointer("user_id = '{user}'")
+			if savedMessagesCollection.ListRule == nil || *savedMessagesCollection.ListRule != "@request.auth.verified = true" {
+				savedMessagesCollection.ListRule = types.Pointer("@request.auth.verified = true")
+				savedMessagesCollection.ViewRule = types.Pointer("@request.auth.verified = true")
+				savedMessagesCollection.CreateRule = types.Pointer("@request.auth.verified = true")
+				savedMessagesCollection.UpdateRule = types.Pointer("@request.auth.verified = true")
+				savedMessagesCollection.DeleteRule = types.Pointer("@request.auth.verified = true")
 				needsUpdate = true
 			}
 		}
@@ -1529,11 +1529,11 @@ func EnsureCollections(app core.App) error {
 		}
 
 		// Set access rules - users can only access their own sessions
-		userSessionCollection.ListRule = types.Pointer("user_id = '{user}'")
-		userSessionCollection.ViewRule = types.Pointer("user_id = '{user}'")
-		userSessionCollection.CreateRule = types.Pointer("user_id = '{user}'")
-		userSessionCollection.UpdateRule = types.Pointer("user_id = '{user}'")
-		userSessionCollection.DeleteRule = types.Pointer("user_id = '{user}'")
+		userSessionCollection.ListRule = types.Pointer("@request.auth.verified = true")
+		userSessionCollection.ViewRule = types.Pointer("@request.auth.verified = true")
+		userSessionCollection.CreateRule = types.Pointer("@request.auth.verified = true")
+		userSessionCollection.UpdateRule = types.Pointer("@request.auth.verified = true")
+		userSessionCollection.DeleteRule = types.Pointer("@request.auth.verified = true")
 
 		if err := app.Save(userSessionCollection); err != nil {
 			return err
@@ -1574,12 +1574,12 @@ func EnsureCollections(app core.App) error {
 		}
 
 		// Set proper access rules
-		if userSessionCollection.ListRule == nil || *userSessionCollection.ListRule != "user_id = '{user}'" {
-			userSessionCollection.ListRule = types.Pointer("user_id = '{user}'")
-			userSessionCollection.ViewRule = types.Pointer("user_id = '{user}'")
-			userSessionCollection.CreateRule = types.Pointer("user_id = '{user}'")
-			userSessionCollection.UpdateRule = types.Pointer("user_id = '{user}'")
-			userSessionCollection.DeleteRule = types.Pointer("user_id = '{user}'")
+		if userSessionCollection.ListRule == nil || *userSessionCollection.ListRule != "@request.auth.verified = true" {
+			userSessionCollection.ListRule = types.Pointer("@request.auth.verified = true")
+			userSessionCollection.ViewRule = types.Pointer("@request.auth.verified = true")
+			userSessionCollection.CreateRule = types.Pointer("@request.auth.verified = true")
+			userSessionCollection.UpdateRule = types.Pointer("@request.auth.verified = true")
+			userSessionCollection.DeleteRule = types.Pointer("@request.auth.verified = true")
 			needsUpdate = true
 		}
 
@@ -1629,11 +1629,11 @@ func EnsureCollections(app core.App) error {
 		}
 
 		// Set access rules - users can only access their own notifications
-		systemNotificationCollection.ListRule = types.Pointer("user_id = '{user}'")
-		systemNotificationCollection.ViewRule = types.Pointer("user_id = '{user}'")
-		systemNotificationCollection.CreateRule = types.Pointer("user_id = '{user}'") // For creating system notifications (admin only)
-		systemNotificationCollection.UpdateRule = types.Pointer("user_id = '{user}'")
-		systemNotificationCollection.DeleteRule = types.Pointer("user_id = '{user}'")
+		systemNotificationCollection.ListRule = types.Pointer("@request.auth.verified = true")
+		systemNotificationCollection.ViewRule = types.Pointer("@request.auth.verified = true")
+		systemNotificationCollection.CreateRule = types.Pointer("@request.auth.verified = true") // For creating system notifications (admin only)
+		systemNotificationCollection.UpdateRule = types.Pointer("@request.auth.verified = true")
+		systemNotificationCollection.DeleteRule = types.Pointer("@request.auth.verified = true")
 
 		if err := app.Save(systemNotificationCollection); err != nil {
 			return err
@@ -1671,11 +1671,11 @@ func EnsureCollections(app core.App) error {
 		}
 
 		// Set proper access rules
-		if systemNotificationCollection.ListRule == nil || *systemNotificationCollection.ListRule != "user_id = '{user}'" {
-			systemNotificationCollection.ListRule = types.Pointer("user_id = '{user}'")
-			systemNotificationCollection.ViewRule = types.Pointer("user_id = '{user}'")
-			systemNotificationCollection.UpdateRule = types.Pointer("user_id = '{user}'")
-			systemNotificationCollection.DeleteRule = types.Pointer("user_id = '{user}'")
+		if systemNotificationCollection.ListRule == nil || *systemNotificationCollection.ListRule != "@request.auth.verified = true" {
+			systemNotificationCollection.ListRule = types.Pointer("@request.auth.verified = true")
+			systemNotificationCollection.ViewRule = types.Pointer("@request.auth.verified = true")
+			systemNotificationCollection.UpdateRule = types.Pointer("@request.auth.verified = true")
+			systemNotificationCollection.DeleteRule = types.Pointer("@request.auth.verified = true")
 			needsUpdate = true
 		}
 
