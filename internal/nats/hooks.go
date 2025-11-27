@@ -168,7 +168,7 @@ func (hm *HookManager) handleUserUpdate(e *core.RecordEvent) {
 			"timestamp": time.Now().Unix(),
 		}
 
-		subject := "system.user.update"
+		subject := "system.user-events" // Use new user events namespace
 		hm.publishRawEvent(subject, userUpdateEvent)
 	}
 }
@@ -183,7 +183,7 @@ func (hm *HookManager) handleUserDelete(e *core.RecordEvent) {
 		"timestamp": time.Now().Unix(),
 	}
 
-	subject := "system.user.offline"
+	subject := "system.user-events" // Use new user events namespace
 	hm.publishRawEvent(subject, userOfflineEvent)
 }
 
@@ -327,7 +327,8 @@ func (hm *HookManager) PublishUserEvent(userID, eventType string, data map[strin
 		event[k] = v
 	}
 
-	subject := fmt.Sprintf("user.%s.%s", userID, eventType)
+	// Use personal namespace for user-specific events
+	subject := fmt.Sprintf("personal.%s.%s", userID, eventType)
 	hm.publishRawEvent(subject, event)
 }
 

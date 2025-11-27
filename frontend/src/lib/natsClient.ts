@@ -11,7 +11,6 @@ export interface NatsAuthResponse {
 
 export interface NatsAuthRequest {
     user_public_key: string;
-    permissions?: string;
 }
 
 export interface Message {
@@ -169,7 +168,7 @@ export class NatsClient {
     /**
      * Request NATS JWT using Ed25519 signature authentication
      */
-    private async requestNatsJwt(userPublicKey: string, permissions?: string): Promise<NatsAuthResponse> {
+    private async requestNatsJwt(userPublicKey: string): Promise<NatsAuthResponse> {
         try {
             // Use Ed25519 signature authentication like our other API calls
             const { signMessage: actualSign, getPublicKey, getPrivateKey } = await import('./crypto');
@@ -187,7 +186,6 @@ export class NatsClient {
 
             const requestBody = JSON.stringify({
                 user_public_key: userPublicKey,
-                permissions: permissions,
             } as NatsAuthRequest);
             const timestamp = Math.floor(Date.now() / 1000).toString(); // Use seconds like other API calls
 
@@ -330,8 +328,8 @@ export class NatsClient {
                 console.log('[NatsClient] Generated user key pair, public key:', userPublicKey);
 
                 try {
-                    // Request JWT from PocketBase backend
-                    const authResponse = await this.requestNatsJwt(userPublicKey, 'pub:chat.>,sub:chat.>,sub:user.>,sub:system.>');
+                    // Request JWT from PocketBase backend - backend will assign appropriate permissions
+                    const authResponse = await this.requestNatsJwt(userPublicKey);
 
                     if (authResponse.error) {
                         throw new Error(`NATS auth failed: ${authResponse.error}`);
@@ -447,7 +445,8 @@ export class NatsClient {
     private setupSystemEventSubscription(): void {
         if (!this.nc) return;
 
-        const systemEventsSub = this.nc.subscribe('system.channels.>');
+        // Use new naming convention for system channel events
+        const systemEventsSub = this.nc.subscribe('system.channel-events');
         (async () => {
             for await (const msg of systemEventsSub) {
                 try {
@@ -503,7 +502,19 @@ export class NatsClient {
             return;
         }
 
-        const subject = `chat.${channelId}`;
+        // Use new naming convention - this should be updated based on channel type
+        // For now, we'll use a default pattern - this will need to be enhanced
+        // to check if channel is public, private, or conversation
+        let subject: string;
+
+        // Basic logic to determine subject prefix - can be enhanced with channel metadata
+        if (channelId.startsWith('conv_') || channelId.startsWith('dm_')) {
+            subject = `conversation.${channelId}`;
+        } else {
+            // Default to public-channel for most channels
+            subject = `public-channel.${channelId}`;
+        }
+
         console.log(`[NatsClient] Subscribing to ${subject}`);
 
         // Unsubscribe if already subscribed
@@ -561,7 +572,10 @@ export class NatsClient {
             throw new Error('Not connected to NATS');
         }
 
-        const subject = 'saved-messages.updates';
+        // This will need to be updated to use personal namespace with user ID
+        // For now, we'll keep the old approach but this should be enhanced
+        // to subscribe to personal.{userId}.saved-messages
+        const subject = 'personal.saved-messages.updates'; // Temporary - should include user ID
         console.log(`[NatsClient] Subscribing to saved messages: ${subject}`);
 
         try {
@@ -637,7 +651,15 @@ export class NatsClient {
             timestamp: new Date().toISOString(),
         };
 
-        const subject = `chat.${channel}`;
+        // Use new naming convention - determine subject based on channel type
+        let subject: string;
+        if (channel.startsWith('conv_') || channel.startsWith('dm_')) {
+            subject = `conversation.${channel}`;
+        } else {
+            // Default to public-channel for most channels
+            subject = `public-channel.${channel}`;
+        }
+
         this.nc.publish(subject, this.messageCodec.encode(message));
     }
 
@@ -921,7 +943,7 @@ export class NatsClient {
         }
 
         const userPublicKey = this.currentAuthData.userKp.getPublicKey();
-        const authResponse = await this.requestNatsJwt(userPublicKey, 'pub:chat.>,sub:chat.>,sub:user.>,sub:system.>');
+        const authResponse = await this.requestNatsJwt(userPublicKey);
 
         if (authResponse.error || !authResponse.jwt) {
             throw new Error(`JWT refresh failed: ${authResponse.error || 'No JWT received'}`);

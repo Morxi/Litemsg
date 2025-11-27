@@ -101,22 +101,22 @@ export function useNatsRealtime(
         return id;
     }, []);
 
-    // Subscribe to user-specific events
+    // Subscribe to user-specific events using new naming convention
     const subscribeToUserEvents = useCallback((
         userId: string,
         handler: (event: any) => void
     ) => {
-        // Use the generic subscribe method since subscribeToUserEvents doesn't exist
-        return subscribe(`user.${userId}`, handler, `user_${userId}`);
+        // Use personal namespace with user ID
+        return subscribe(`personal.${userId}.inbox`, handler, `user_${userId}`);
     }, [subscribe]);
 
-    // Subscribe to channel events
+    // Subscribe to channel events using new naming convention
     const subscribeToChannelEvents = useCallback((
         channelId: string,
         handler: (event: any) => void
     ) => {
-        // Use the generic subscribe method for system channel events
-        return subscribe(`system.channels.${channelId}`, handler, `channel_${channelId}`);
+        // Use the new system channel events namespace
+        return subscribe(`system.channel-events`, handler, `channel_${channelId}`);
     }, [subscribe]);
 
     // Publish a message

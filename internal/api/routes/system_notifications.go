@@ -520,7 +520,8 @@ func sendGlobalNotification(natsManager *nats.Manager, userID, notificationType,
 	if messageData, err := json.Marshal(message); err == nil {
 		// Use the existing connection to publish to global channel
 		if conn := natsManager.GetConn(); conn != nil {
-			if err := conn.Publish("system.notifications", messageData); err != nil {
+			// Use new naming convention for system notifications
+			if err := conn.Publish("system.broadcast", messageData); err != nil {
 				log.Printf("[SystemNotifications] Failed to publish to global channel: %v", err)
 			}
 		}

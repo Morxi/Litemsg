@@ -64,9 +64,9 @@ func (m *Manager) StartConsumer(natsURL string, credentialsFile string) error {
 		return err
 	}
 
-	// Subscribe to all chat messages
-	// Subject: chat.*
-	_, err = nc.Subscribe("chat.*", func(msg *nats.Msg) {
+	// Subscribe to all chat messages using new naming convention
+	// Subject: public-channel.* and conversation.*
+	_, err = nc.Subscribe("public-channel.*", func(msg *nats.Msg) {
 		var chatMsg Message
 		if err := json.Unmarshal(msg.Data, &chatMsg); err != nil {
 			log.Printf("Error unmarshalling message for push: %v", err)
@@ -78,18 +78,25 @@ func (m *Manager) StartConsumer(natsURL string, credentialsFile string) error {
 			return
 		}
 
-		// Construct notification payload
-		payload := map[string]string{
-			"title":   chatMsg.Nickname,
-			"body":    chatMsg.Content,
-			"icon":    "/vite.svg",
-			"url":     "/", // TODO: Deep link to channel
-			"channel": chatMsg.Channel,
-		}
-		payloadBytes, _ := json.Marshal(payload)
+		// Process the message for push notification
+		m.processMessageForPush(chatMsg)
+	})
 
-		// Send push notification to subscribers of this channel
-		m.SendToChannel(chatMsg.Channel, string(payloadBytes))
+	// Also subscribe to conversation messages (DMs, private conversations)
+	_, err = nc.Subscribe("conversation.*", func(msg *nats.Msg) {
+		var chatMsg Message
+		if err := json.Unmarshal(msg.Data, &chatMsg); err != nil {
+			log.Printf("Error unmarshalling message for push: %v", err)
+			return
+		}
+
+		// Ignore system messages or deletions if desired
+		if chatMsg.Type == "delete" {
+			return
+		}
+
+		// Process the message for push notification
+		m.processMessageForPush(chatMsg)
 	})
 
 	if err != nil {
@@ -98,4 +105,20 @@ func (m *Manager) StartConsumer(natsURL string, credentialsFile string) error {
 
 	log.Println("Push Notification Consumer started")
 	return nil
+}
+
+// processMessageForPush processes a chat message for push notification delivery
+func (m *Manager) processMessageForPush(chatMsg Message) {
+	// Construct notification payload
+	payload := map[string]string{
+		"title":   chatMsg.Nickname,
+		"body":    chatMsg.Content,
+		"icon":    "/vite.svg",
+		"url":     "/", // TODO: Deep link to channel
+		"channel": chatMsg.Channel,
+	}
+	payloadBytes, _ := json.Marshal(payload)
+
+	// Send push notification to subscribers of this channel
+	m.SendToChannel(chatMsg.Channel, string(payloadBytes))
 }

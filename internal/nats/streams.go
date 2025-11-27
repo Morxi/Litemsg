@@ -20,13 +20,19 @@ const (
 	defaultChannelMaxMsgs  = 100               // 每个主题保留100条消息
 	defaultChannelAckWait  = 30 * time.Second
 	defaultChannelMaxAck   = 1000
-	channelSubjectTemplate = "chat.%s"
+	// This template will be dynamically chosen based on channel type
+	channelSubjectTemplate = "public-channel.%s" // Default for public channels
 )
 
 var streamNameSanitizer = regexp.MustCompile(`[^A-Z0-9_]`)
 
 func channelSubject(channelID string) string {
-	return fmt.Sprintf(channelSubjectTemplate, channelID)
+	// Use new naming convention - determine subject based on channel type
+	if strings.HasPrefix(channelID, "conv_") || strings.HasPrefix(channelID, "dm_") {
+		return fmt.Sprintf("conversation.%s", channelID)
+	} else {
+		return fmt.Sprintf("public-channel.%s", channelID)
+	}
 }
 
 func channelStreamName(channelID string) string {

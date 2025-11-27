@@ -256,7 +256,13 @@ func (nm *Manager) PublishMessage(msg Message) error {
 		return err
 	}
 
-	subject := fmt.Sprintf("chat.%s", msg.Channel)
+	// Use new naming convention - determine subject based on channel type
+	var subject string
+	if strings.HasPrefix(msg.Channel, "conv_") || strings.HasPrefix(msg.Channel, "dm_") {
+		subject = fmt.Sprintf("conversation.%s", msg.Channel)
+	} else {
+		subject = fmt.Sprintf("public-channel.%s", msg.Channel)
+	}
 	return nm.nc.Publish(subject, data)
 }
 
@@ -274,7 +280,8 @@ func (nm *Manager) PublishChannelEvent(event ChannelEvent) error {
 		return err
 	}
 
-	subject := fmt.Sprintf("system.channels.%s", event.Type)
+	// Use new naming convention for system channel events
+	subject := "system.channel-events"
 	return nm.nc.Publish(subject, data)
 }
 
@@ -287,7 +294,13 @@ func (nm *Manager) Subscribe(channel string, handler func(*Message)) error {
 		return nats.ErrConnectionClosed
 	}
 
-	subject := fmt.Sprintf("chat.%s", channel)
+	// Use new naming convention - determine subject based on channel type
+	var subject string
+	if strings.HasPrefix(channel, "conv_") || strings.HasPrefix(channel, "dm_") {
+		subject = fmt.Sprintf("conversation.%s", channel)
+	} else {
+		subject = fmt.Sprintf("public-channel.%s", channel)
+	}
 
 	// Unsubscribe existing subscription if any
 	if sub, exists := nm.subscriptions[subject]; exists {

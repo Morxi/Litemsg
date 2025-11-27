@@ -19,7 +19,7 @@ import (
 // NatsAuthRequest represents the request body for NATS JWT generation
 type NatsAuthRequest struct {
 	UserPublicKey string `json:"user_public_key"` // Frontend generated temporary NATS public key
-	Permissions   string `json:"permissions,omitempty"` // Optional: specific permissions request
+	// Note: Permissions field removed - permissions will be assigned by backend based on user roles and memberships
 }
 
 // NatsAuthResponse represents the response from NATS JWT generation
@@ -124,8 +124,8 @@ func handleNatsAuth(e *core.RequestEvent, orchestrator OrchestratorInterface) er
 		})
 	}
 
-	// 4. Generate JWT with user-specific permissions
-	token, permissions, err := generateUserJWT(accountSeed, req.UserPublicKey, record, req.Permissions)
+	// 4. Generate JWT with user-specific permissions (backend-driven)
+	token, permissions, err := generateUserJWT(accountSeed, req.UserPublicKey, record, e.App)
 	if err != nil {
 		e.App.Logger().Error("JWT Generation Failed", "error", err, "user", record.Id)
 		return e.JSON(http.StatusInternalServerError, NatsAuthResponse{
@@ -159,7 +159,7 @@ func handleNatsAuthStatus(e *core.RequestEvent, orchestrator OrchestratorInterfa
 	}
 
 	// Get user permissions based on role
-	permissions := getUserPermissions(record)
+	permissions := getUserPermissions(record, e.App)
 
 	// Check if NATS is configured by trying to get system account key
 	_, natsConfiguredErr := orchestrator.GetSystemAccountKey()
@@ -174,8 +174,8 @@ func handleNatsAuthStatus(e *core.RequestEvent, orchestrator OrchestratorInterfa
 	})
 }
 
-// generateUserJWT generates a NATS JWT token for a user with specific permissions
-func generateUserJWT(accountSeed string, userPubKey string, userRecord *core.Record, permissionReq string) (string, []string, error) {
+// generateUserJWT generates a NATS JWT token for a user with backend-assigned permissions
+func generateUserJWT(accountSeed string, userPubKey string, userRecord *core.Record, app core.App) (string, []string, error) {
 	// Create User Claims
 	claims := jwt.NewUserClaims(userPubKey)
 
@@ -189,8 +189,8 @@ func generateUserJWT(accountSeed string, userPubKey string, userRecord *core.Rec
 	claims.Tags.Add("user_id:" + userRecord.Id)
 	claims.Tags.Add("site_host:" + userRecord.GetString("site_host"))
 
-	// Generate permissions based on user role and custom request
-	permissions, err := generateUserPermissions(userRecord, permissionReq)
+	// Generate permissions based on user's channels and roles (backend-driven)
+	permissions, err := generateUserPermissions(userRecord, app)
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to generate permissions: %w", err)
 	}
@@ -237,91 +237,148 @@ func generateUserJWT(accountSeed string, userPubKey string, userRecord *core.Rec
 	return token, permissions, nil
 }
 
-// generateUserPermissions generates NATS permissions based on user role and context
-func generateUserPermissions(userRecord *core.Record, permissionReq string) ([]string, error) {
+// generateUserPermissions generates NATS permissions based on user's memberships and roles
+func generateUserPermissions(userRecord *core.Record, app core.App) ([]string, error) {
 	var permissions []string
 	userID := userRecord.Id
-	siteHost := userRecord.GetString("site_host")
-	role := userRecord.GetString("role") // Assuming you have a role field
+	role := userRecord.GetString("role")
 	if role == "" {
 		role = "user"
 	}
 
-	// Base permissions for all authenticated users
-	basePermissions := []string{
-		"sub:user." + userID + ".>",        // Subscribe to personal inbox
-		"pub:user." + userID + ".>",        // Publish to personal outbox
-		"sub:system.notifications.>",     // System notifications
-		"sub:chat.global",                // Global chat
-		"pub:chat.global",                // Global chat
-	}
+	log.Printf("[NATSAuth] Generating permissions for user %s (role: %s)", userID, role)
 
-	permissions = append(permissions, basePermissions...)
-
-	// Role-based permissions
-	switch strings.ToLower(role) {
-	case "admin":
-		// Admin permissions - full access
+	// Admin has full access - no restrictions
+	if strings.ToLower(role) == "admin" {
 		adminPermissions := []string{
-			"pub:>",                         // Can publish to any subject
-			"sub:>",                         // Can subscribe to any subject
-			"pub:admin.>",                   // Admin operations
-			"sub:admin.>",                   // Admin monitoring
-			"pub:system.>",                  // System operations
-			"sub:system.>",                  // System monitoring
+			"pub:>", // Full publish access
+			"sub:>", // Full subscribe access
 		}
-		permissions = append(permissions, adminPermissions...)
-
-	case "moderator":
-		// Moderator permissions - moderate content
-		modPermissions := []string{
-			"pub:chat.>",                    // Can publish to any chat
-			"sub:chat.>",                    // Can subscribe to any chat
-			"pub:moderation.>",              // Moderation operations
-			"sub:moderation.>",              // Moderation monitoring
-		}
-		permissions = append(permissions, modPermissions...)
-
-	case "premium":
-		// Premium user permissions - extended chat features
-		premiumPermissions := []string{
-			"pub:chat.premium.>",            // Premium chat rooms
-			"sub:chat.premium.>",            // Premium chat rooms
-			"pub:chat.private.",             // Can create private chats
-		}
-		permissions = append(permissions, premiumPermissions...)
+		log.Printf("[NATSAuth] Admin user %s granted full access", userID)
+		return adminPermissions, nil
 	}
 
-	// Site-specific permissions (for federation support)
-	if siteHost != "" {
-		sitePermissions := []string{
-			"pub:" + siteHost + ".>",        // Can publish to site-specific subjects
-			"sub:" + siteHost + ".>",        // Can subscribe to site-specific subjects
+	// === PERSONAL SERVICES (user-specific with user ID) ===
+	personalPermissions := []string{
+		"sub:personal." + userID + ".>",       // All personal services
+		"pub:personal." + userID + ".>",       // All personal services
+	}
+
+	// === PUBLIC CHANNELS (all users can subscribe, members can publish) ===
+	publicPermissions := []string{
+		"sub:public-channel.>",                // Subscribe to all public channels
+	}
+
+	permissions = append(permissions, personalPermissions...)
+	permissions = append(permissions, publicPermissions...)
+
+	// === SYSTEM SERVICES (read-only access) ===
+	systemPermissions := []string{
+		"sub:system.channel-events",           // Channel events (read-only)
+		"sub:system.user-events",              // User status events (read-only)
+		"sub:system.broadcast",                // System broadcasts (read-only)
+	}
+	permissions = append(permissions, systemPermissions...)
+
+	// === TEMPORARY CHANNELS (user's own temp channels) ===
+	tempPermissions := []string{
+		"sub:temp." + userID + ".>",           // User's temp channels
+		"pub:temp." + userID + ".>",           // User's temp channels
+	}
+	permissions = append(permissions, tempPermissions...)
+
+	// === CONVERSATION ACCESS (based on conversation participation) ===
+	conversations, err := app.FindRecordsByFilter(
+		"conversations",
+		"(user1 = {:userId} || user2 = {:userId}) && active = true",
+		"",
+		0, 0,
+		map[string]interface{}{"userId": userID},
+	)
+	if err != nil {
+		log.Printf("[NATSAuth] Error fetching conversations for user %s: %v", userID, err)
+	} else {
+		log.Printf("[NATSAuth] Found %d conversations for user %s", len(conversations), userID)
+		for _, conv := range conversations {
+			convId := conv.Id
+			permissions = append(permissions, "sub:conversation."+convId)
+			permissions = append(permissions, "pub:conversation."+convId)
 		}
-		permissions = append(permissions, sitePermissions...)
 	}
 
-	// Channel-specific permissions
-	// Check user's channel memberships and add permissions
-	// This would typically query your channel_members collection
-	channelPermissions := []string{
-		"pub:channels.user.>",             // User can publish to channels they're in
-		"sub:channels.user.>",             // User can subscribe to channels they're in
-	}
-	permissions = append(permissions, channelPermissions...)
+	// === PUBLISH PERMISSIONS FOR PUBLIC CHANNELS (based on membership) ===
+	channelMembers, err := app.FindRecordsByFilter(
+		"channel_members",
+		"user = {:userId}",
+		"",
+		0, 0,
+		map[string]interface{}{"userId": userID},
+	)
+	if err != nil {
+		log.Printf("[NATSAuth] Error fetching channel memberships for user %s: %v", userID, err)
+	} else {
+		log.Printf("[NATSAuth] Found %d channel memberships for user %s", len(channelMembers), userID)
 
-	// Apply custom permission request if provided
-	if permissionReq != "" {
-		customPerms := strings.Split(permissionReq, ",")
-		for _, perm := range customPerms {
-			perm = strings.TrimSpace(perm)
-			if perm != "" && isValidPermission(perm) {
-				permissions = append(permissions, perm)
+		for _, member := range channelMembers {
+			channelId := member.GetString("channel")
+			memberRole := member.GetString("role")
+			if memberRole == "" {
+				memberRole = "member"
 			}
+
+			// Get channel details to determine publish permissions
+			channel, err := app.FindRecordById("channels", channelId)
+			if err != nil {
+				log.Printf("[NATSAuth] Error fetching channel %s: %v", channelId, err)
+				continue
+			}
+
+			channelName := channel.GetString("name")
+			if channelName == "" {
+				channelName = channelId
+			}
+
+			// Check if user can publish to this channel
+			canPublish := false
+			allowedSenders := channel.GetString("allowed_senders")
+			if allowedSenders == "" {
+				allowedSenders = "all"
+			}
+
+			// Determine publishing permissions
+			switch allowedSenders {
+			case "all":
+				canPublish = true
+			case "members":
+				canPublish = true // Already verified as member
+			case "admins", "owners":
+				canPublish = memberRole == "admin" || memberRole == "owner"
+			}
+
+			// Special handling for private channels
+			if channel.GetBool("is_private") {
+				// Private channels use conversation namespace
+				permissions = append(permissions, "sub:conversation."+channelId)
+				if canPublish {
+					permissions = append(permissions, "pub:conversation."+channelId)
+				}
+			} else {
+				// Public channels use public-channel namespace
+				if canPublish {
+					permissions = append(permissions, "pub:public-channel."+channelName)
+				}
+			}
+
+			log.Printf("[NATSAuth] Channel %s (%s): role=%s, canPublish=%v",
+				channelName, channelId, memberRole, canPublish)
 		}
 	}
 
-	// Remove duplicates
+	// === ESSENTIAL NATS COMMUNICATION ===
+	permissions = append(permissions, "sub:_INBOX.>")
+	permissions = append(permissions, "pub:_INBOX.>")
+
+	// Remove duplicates and return
 	uniquePerms := make(map[string]bool)
 	var result []string
 	for _, perm := range permissions {
@@ -331,12 +388,13 @@ func generateUserPermissions(userRecord *core.Record, permissionReq string) ([]s
 		}
 	}
 
+	log.Printf("[NATSAuth] Generated %d unique permissions for user %s", len(result), userID)
 	return result, nil
 }
 
 // getUserPermissions returns the current user's permissions
-func getUserPermissions(userRecord *core.Record) []string {
-	permissions, err := generateUserPermissions(userRecord, "")
+func getUserPermissions(userRecord *core.Record, app core.App) []string {
+	permissions, err := generateUserPermissions(userRecord, app)
 	if err != nil {
 		log.Printf("[NATSAuth] Error getting user permissions: %v", err)
 		return []string{}

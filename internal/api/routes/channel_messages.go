@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -114,7 +115,14 @@ func SendChannelMessage(e *core.RequestEvent, natsManager *nats.Manager) error {
 	}
 
 	log.Printf("[API] Publishing message to NATS: ID=%s, Channel=%s, Content=%.50s", msg.ID, msg.Channel, msg.Content)
-	log.Printf("[API] NATS Subject: chat.%s", msg.Channel)
+	// Use new naming convention for logging
+	var subject string
+	if strings.HasPrefix(msg.Channel, "conv_") || strings.HasPrefix(msg.Channel, "dm_") {
+		subject = fmt.Sprintf("conversation.%s", msg.Channel)
+	} else {
+		subject = fmt.Sprintf("public-channel.%s", msg.Channel)
+	}
+	log.Printf("[API] NATS Subject: %s", subject)
 	log.Printf("[API] NATS Manager Connected: %v", natsManager != nil)
 
 	// Check NATS manager connection status
@@ -130,7 +138,7 @@ func SendChannelMessage(e *core.RequestEvent, natsManager *nats.Manager) error {
 		return e.BadRequestError("Failed to send message", err)
 	}
 
-	log.Printf("[API] Successfully published message to NATS subject: chat.%s", msg.Channel)
+	log.Printf("[API] Successfully published message to NATS subject: %s", subject)
 
 	// Persist to database if channel requires it
 	if channel.GetBool("persist_messages") {
