@@ -28,8 +28,8 @@ interface UIState {
   temp: {
     copySuccess: boolean;
     errorMessage: string | null;
-    contextMenu: any | null;
-    messageContextMenu: any | null;
+    contextMenu: { x: number; y: number; channel: { id: string; name: string } } | null;
+    messageContextMenu: { x: number; y: number; message: { id: string; content: string } } | null;
   };
 }
 
@@ -46,8 +46,8 @@ interface UIActions {
   // Temp actions
   setCopySuccess: (success: boolean) => void;
   setErrorMessage: (message: string | null) => void;
-  setContextMenu: (menu: any | null) => void;
-  setMessageContextMenu: (menu: any | null) => void;
+  setContextMenu: (menu: { x: number; y: number; channel: { id: string; name: string } } | null) => void;
+  setMessageContextMenu: (menu: { x: number; y: number; message: { id: string; content: string } } | null) => void;
 }
 
 export const useUIStore = create<UIState & UIActions>()(

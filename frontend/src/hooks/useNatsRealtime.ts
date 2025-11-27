@@ -6,7 +6,20 @@ export interface NatsRealtimeState {
     connected: boolean;
     connecting: boolean;
     error: string | null;
-    stats: any;
+    stats: { connected: boolean } | null;
+}
+
+export interface NatsEvent {
+    type: string;
+    data?: unknown;
+    timestamp?: number;
+    [key: string]: unknown;
+}
+
+export interface ChatMessage {
+    nickname?: string;
+    content?: string;
+    [key: string]: unknown;
 }
 
 export interface UseNatsRealtimeOptions {
@@ -88,7 +101,7 @@ export function useNatsRealtime(
     // Subscribe to a subject
     const subscribe = useCallback((
         _subject: string,
-        _handler: (data: any) => void,
+        _handler: (data: unknown) => void,
         subscriptionId?: string
     ) => {
         // Generate a simple subscription ID since NatsClient doesn't return one
@@ -104,23 +117,23 @@ export function useNatsRealtime(
     // Subscribe to user-specific events using new naming convention
     const subscribeToUserEvents = useCallback((
         userId: string,
-        handler: (event: any) => void
+        handler: (event: NatsEvent) => void
     ) => {
         // Use personal namespace with user ID
-        return subscribe(`personal.${userId}.inbox`, handler, `user_${userId}`);
+        return subscribe(`personal.${userId}.inbox`, handler as (data: unknown) => void, `user_${userId}`);
     }, [subscribe]);
 
     // Subscribe to channel events using new naming convention
     const subscribeToChannelEvents = useCallback((
         channelId: string,
-        handler: (event: any) => void
+        handler: (event: NatsEvent) => void
     ) => {
         // Use the new system channel events namespace
-        return subscribe(`system.channel-events`, handler, `channel_${channelId}`);
+        return subscribe(`system.channel-events`, handler as (data: unknown) => void, `channel_${channelId}`);
     }, [subscribe]);
 
     // Publish a message
-    const publish = useCallback(async (_subject: string, _data: any) => {
+    const publish = useCallback(async (_subject: string, _data: unknown) => {
         // Since there's no generic publish method, we'll log a warning
         console.warn('[useNatsRealtime] Generic publish not implemented. Use publishMessage instead.');
         return Promise.resolve();
@@ -129,7 +142,7 @@ export function useNatsRealtime(
     // Publish chat message
     const publishChatMessage = useCallback(async (
         channelId: string,
-        message: any
+        message: ChatMessage
     ) => {
         const client = initializeClient();
         // Use publishMessage method instead of publishChatMessage
@@ -141,7 +154,7 @@ export function useNatsRealtime(
     }, [initializeClient]);
 
     // Request-response pattern
-    const request = useCallback(async (_subject: string, _data: any, _timeout?: number) => {
+    const request = useCallback(async (_subject: string, _data: unknown, _timeout?: number) => {
         // Since request method doesn't exist, we'll return a rejected promise
         console.warn('[useNatsRealtime] Request pattern not implemented in NatsClient');
         return Promise.reject(new Error('Request pattern not implemented'));

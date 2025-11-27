@@ -1,4 +1,5 @@
 import type { Channel } from "@/hooks/useNatsClient";
+import type { Message } from "@/components/dashboard/types";
 import {
   createChannel as apiCreateChannel,
   deleteChannel as apiDeleteChannel,
@@ -373,7 +374,7 @@ export function useChannelActions({
     content: string,
     callbacks: {
       setEditMessageDialogOpen: (open: boolean) => void;
-      setEditingMessage: (message: any) => void;
+      setEditingMessage: (message: Message | null) => void;
       setEditMessageContent: (content: string) => void;
     }
   ) => {
@@ -400,7 +401,7 @@ export function useChannelActions({
   const handleDeleteMessage = useCallback(async (
     messageId: string,
     callbacks: {
-      setMessageContextMenu: (menu: any) => void;
+      setMessageContextMenu: (menu: { x: number; y: number; message: Message } | null) => void;
     }
   ) => {
     setLoading(true);

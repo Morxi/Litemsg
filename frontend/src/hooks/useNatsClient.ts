@@ -254,7 +254,7 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
         category?: string,
         tags?: string,
         folder?: string,
-        sourceInfo?: Record<string, any>
+        sourceInfo?: Record<string, unknown>
     ) => {
         if (!natsClientRef.current) {
             throw new Error('NATS client not available');

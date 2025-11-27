@@ -3,6 +3,26 @@ import { logger } from "@/lib/logger";
 import type { Message } from "@/components/dashboard/types";
 import type { Channel } from "@/hooks/useNatsClient";
 
+interface ApiMessage {
+    ID?: string;
+    id?: string;
+    Channel?: string;
+    channel?: string;
+    Nickname?: string;
+    nickname?: string;
+    Content?: string;
+    content?: string;
+    Timestamp?: number;
+    timestamp?: number;
+    Pubkey?: string;
+    pubkey?: string;
+    Edited?: boolean;
+    edited?: boolean;
+    MessageType?: string;
+    messageType?: string;
+    [key: string]: unknown;
+}
+
 interface UseNatsVirtualLoaderProps {
     channels: Channel[];
 }
@@ -38,7 +58,7 @@ export function useNatsVirtualLoader({ channels }: UseNatsVirtualLoaderProps) {
             const messagesArray = Array.isArray(data) ? data : (data.messages || []);
 
             // 转换消息格式并过滤重复项
-            const formattedMessages: Message[] = messagesArray.map((msg: any) => ({
+            const formattedMessages: Message[] = messagesArray.map((msg: ApiMessage) => ({
                 id: msg.ID || msg.id, // 后端使用ID字段
                 channel: msg.Channel || msg.channel,
                 nickname: msg.Nickname || msg.nickname,

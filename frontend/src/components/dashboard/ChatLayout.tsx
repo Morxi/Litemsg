@@ -1,10 +1,15 @@
 import type { ReactNode } from "react";
+import { type Location } from "react-router-dom";
+import { type LucideIcon } from "lucide-react";
 import ChannelSidebar from "@/components/dashboard/ChannelSidebar";
 import ChannelHeader from "@/components/dashboard/ChannelHeader";
 import ChatArea from "@/components/dashboard/ChatArea";
 import SavedMessageChatArea from "@/components/dashboard/SavedMessageChatArea";
 import DiscoverChatArea from "@/components/dashboard/DiscoverChatArea";
 import StatsSidebar from "@/components/dashboard/StatsSidebar";
+import type { BotConfig, Message } from "./types";
+import type { Channel } from "@/lib/natsClient";
+import type { UserChannel } from "@/lib/api";
 
 interface ChatLayoutProps {
   /**
@@ -35,21 +40,21 @@ interface ChatLayoutProps {
     onCreateChannel: () => Promise<void>;
     deleteChannelDialogOpen: boolean;
     setDeleteChannelDialogOpen: (open: boolean) => void;
-    channelToDelete: any;
+    channelToDelete: Channel | null;
     onDeleteChannel: () => Promise<void>;
     onCancelDeleteChannel: () => void;
     leaveChannelDialogOpen: boolean;
     setLeaveChannelDialogOpen: (open: boolean) => void;
-    channelToLeave: any;
+    channelToLeave: Channel | null;
     onLeaveChannel: () => Promise<void>;
     onCancelLeaveChannel: () => void;
     memberDialogOpen: boolean;
     setMemberDialogOpen: (open: boolean) => void;
-    manageMemberChannel: any;
+    manageMemberChannel: Channel | null;
     botDialogOpen: boolean;
     setBotDialogOpen: (open: boolean) => void;
-    botManageChannel: any;
-    bots: any[];
+    botManageChannel: Channel | null;
+    bots: BotConfig[];
     createBotDialogOpen: boolean;
     setCreateBotDialogOpen: (open: boolean) => void;
     newBotName: string;
@@ -76,18 +81,52 @@ interface ChatLayoutProps {
     editPersistMessages: boolean;
     setEditPersistMessages: (persist: boolean) => void;
     onUpdateChannel: () => Promise<void>;
-    channels: any[];
+    channels: Channel[];
     selectedChannel: string | null;
     onSelectChannel: (channelId: string) => void;
     onChannelJoined?: (channelId: string) => void;
-    onContextMenu: (e: React.MouseEvent, channel: any) => void;
+    onContextMenu: (e: React.MouseEvent, channel: Channel) => void;
     unreadCounts: Map<string, number>;
     isSubscribedTo: (topic: string) => boolean;
-    sidebarFooterProps: any;
+    sidebarFooterProps: {
+    isSettingsOpen: boolean;
+    setIsSettingsOpen: (open: boolean) => void;
+    isExportKeyOpen: boolean;
+    setIsExportKeyOpen: (open: boolean) => void;
+    showPrivateKey: boolean;
+    setShowPrivateKey: (show: boolean) => void;
+    copySuccess: boolean;
+    showRegisterDialog: boolean;
+    nickname?: string | null;
+    avatar?: string | null;
+    isAuthenticated: boolean;
+    isAdmin: boolean;
+    userId?: string | null;
+    hasLocalKeys: boolean;
+    connected: boolean;
+    selectedChannel?: string | null;
+    selectedChannelInfo?: Channel | null;
+    isPushSupported: boolean;
+    isSubscribedTo: (channelId: string) => boolean;
+    subscribePush: (channelId: string) => void;
+    unsubscribePush: (channelId: string) => void;
+    isPushLoading: boolean;
+    location: Location;
+    refreshAuth: () => void;
+    logout: () => void;
+    getPrivateKey: () => string | null;
+    handleCopyPrivateKey: () => Promise<void>;
+    handleDownloadPrivateKey: () => void;
+    navItems: { href: string; label: string; icon: LucideIcon }[];
+    updateAvatar: (avatarUrl: string | null) => Promise<void>;
+    autoSwitchOnNewMessage: boolean;
+    toggleAutoSwitch: () => void;
+    [key: string]: unknown;
+};
     enableUserSorting: boolean;
-    userChannels: any[];
+    userChannels: UserChannel[];
     isLoadingUserChannels: boolean;
-    onChannelsReorder: (channels: any[]) => void;
+    onChannelsReorder: (channels: UserChannel[]) => void;
     isAuthenticated: boolean;
   };
 
@@ -98,7 +137,7 @@ interface ChatLayoutProps {
     onMobileMenuClick: () => void;
     title: string;
     description: string;
-    selectedChannelInfo: any;
+    selectedChannelInfo: Channel | null;
     showServerStats: boolean;
     onToggleServerStats: () => void;
   };
@@ -110,15 +149,15 @@ interface ChatLayoutProps {
     isDragging: boolean;
     selectedChannel: string | null;
     isAuthenticated: boolean;
-    selectedChannelInfo: any;
+    selectedChannelInfo: Channel | null;
     onDragEnter: (e: React.DragEvent) => void;
     onDragLeave: (e: React.DragEvent) => void;
     onDragOver: (e: React.DragEvent) => void;
     onDrop: (e: React.DragEvent) => void;
-    currentMessages: any[];
+    currentMessages: Message[];
     uploadingFiles: string[];
-    userMetadataMap: Map<string, any>;
-    onMessageContextMenu: (e: React.MouseEvent, message: any) => void;
+    userMetadataMap: Map<string, { is_admin: boolean; avatar?: string | null; id?: string }>;
+    onMessageContextMenu: (e: React.MouseEvent, message: Message) => void;
     fileInputRef: React.RefObject<HTMLInputElement>;
     onFileSelect: (e: React.ChangeEvent<HTMLInputElement>) => void;
     onSendMessage: (e: React.FormEvent) => void;
@@ -129,7 +168,7 @@ interface ChatLayoutProps {
     canSend: boolean;       // 是否可以发送消息
     nickname: string | null;
     // 虚拟列表相关props
-    onLoadMoreMessages: (channelId: string, offset: number, limit: number) => Promise<any[]>;
+    onLoadMoreMessages: (channelId: string, offset: number, limit: number) => Promise<Message[]>;
   };
 
   /**

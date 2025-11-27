@@ -11,7 +11,7 @@ interface ChannelState {
   localChannels: Channel[]; // 合并后的频道列表
 
   // 用户元数据缓存
-  userMetadata: Map<string, any>;
+  userMetadata: Map<string, { is_admin: boolean; avatar?: string | null; id?: string }>;
 
   // 加载状态
   isLoadingUserChannels: boolean;
@@ -53,8 +53,8 @@ interface ChannelActions {
   mergeChannels: () => void;
 
   // User metadata
-  setUserMetadata: (userId: string, metadata: any) => void;
-  batchSetUserMetadata: (metadata: Map<string, any>) => void;
+  setUserMetadata: (userId: string, metadata: { is_admin: boolean; avatar?: string | null; id?: string }) => void;
+  batchSetUserMetadata: (metadata: Map<string, { is_admin: boolean; avatar?: string | null; id?: string }>) => void;
   prefetchUserMetadata: (userIds: string[]) => Promise<void>;
 
   // Loading state
@@ -127,7 +127,7 @@ export const useChannelStore = create<ChannelState & ChannelActions>()(
           id: uc.id,
           name: uc.name,
           description: uc.description || '',
-          type: uc.type as any || 'public',
+          type: (uc.type as Channel['type']) || 'public',
           is_private: uc.is_private || false,
           persist_messages: uc.persist_messages,
           allow_guest_messages: uc.allow_guest_messages,
@@ -147,7 +147,7 @@ export const useChannelStore = create<ChannelState & ChannelActions>()(
           id: pc.id,
           name: pc.name,
           description: pc.description,
-          type: pc.type as any,
+          type: pc.type as Channel['type'],
           is_private: pc.is_private,
           persist_messages: pc.persist_messages,
           allow_guest_messages: pc.allow_guest_messages,

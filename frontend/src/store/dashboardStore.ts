@@ -138,8 +138,8 @@ interface DashboardState {
     setManageMemberChannel: (channel: Channel | null) => void;
     connected: boolean;
     setConnected: (value: boolean) => void;
-    messages: Map<string, any[]>;
-    setMessages: (updater: StateUpdater<Map<string, any[]>>) => void;
+    messages: Map<string, Message[]>;
+    setMessages: (updater: StateUpdater<Map<string, Message[]>>) => void;
 }
 
 export const useDashboardStore = create<DashboardState>((set, get) => ({

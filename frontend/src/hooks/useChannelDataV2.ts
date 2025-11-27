@@ -157,7 +157,7 @@ export function useChannelDataV2({
             message_count: 0,
             created: c.created,
             updated: c.updated,
-            ...(c.target_user ? { target_user: c.target_user } : {} as any),
+            ...(c.target_user ? { target_user: c.target_user } : {}),
           } as unknown as UserChannel));
           const existingIds = new Set(userChannelsData.map(u => u.id));
           const merged = [...userChannelsData, ...mapped.filter(m => !existingIds.has(m.id))];
@@ -268,7 +268,7 @@ export function useChannelDataV2({
             id: event.channel!.id,
             name: event.channel!.name,
             description: event.channel!.description,
-            type: event.channel!.type as any,
+            type: event.channel!.type as Channel['type'],
             is_private: event.channel!.is_private ?? false,
             persist_messages: event.channel!.persist_messages ?? false,
             allow_guest_messages: event.channel!.allow_guest_messages ?? false,
@@ -292,7 +292,7 @@ export function useChannelDataV2({
             allow_guest_messages: event.channel!.allow_guest_messages || false,
             allow_guest_uploads: event.channel!.allow_guest_uploads || false,
             is_private: event.channel!.is_private || false,
-            type: event.channel!.type as any || 'public',
+            type: (event.channel!.type as Channel['type']) || 'public',
             max_members: event.channel!.max_members || 0,
             sort_order: 0,
             message_count: 0,

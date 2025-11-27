@@ -309,7 +309,7 @@ export const useGlobalNatsClient = (options: UseGlobalNatsClientOptions = {}) =>
         category?: string,
         tags?: string,
         folder?: string,
-        sourceInfo?: Record<string, any>
+        sourceInfo?: Record<string, unknown>
     ) => {
         const client = managerRef.current?.getClient();
         if (!client) {

@@ -82,7 +82,7 @@ export function PerformanceMonitor() {
 
       // 获取内存使用情况
       if ('memory' in performance) {
-        newMetrics.memoryUsage = (performance as any).memory.usedJSHeapSize / 1024 / 1024; // MB
+        newMetrics.memoryUsage = ((performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize || 0) / 1024 / 1024; // MB
       }
 
       previousStates.current = currentStates;

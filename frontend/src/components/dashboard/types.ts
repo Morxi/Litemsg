@@ -13,7 +13,7 @@ export interface Message {
     nickname: string;
     content: string;
     timestamp: string;
-    pubkey?: string;
+    pubkey?: string | null;
     edited?: boolean;
     messageType?: string;
     natsSequence?: number; // NATS流序列号，用于确保消息顺序

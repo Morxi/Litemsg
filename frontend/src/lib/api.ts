@@ -14,6 +14,28 @@ interface RequestOptions {
   requiresAuth?: boolean;
 }
 
+interface MessageRequestBody {
+  channel: string;
+  content: string;
+  message_id: string;
+  timestamp: number;
+  message_pubkey: string;
+  message_signature: string;
+  message_type?: string;
+  reply_to?: string;
+}
+
+interface ConversationMessageRequestBody {
+  conversation_id: string;
+  content: string;
+  message_id: string;
+  timestamp: number;
+  message_pubkey: string;
+  message_signature: string;
+  message_type?: string;
+  reply_to?: string;
+}
+
 export interface AuthUser {
   id: string;
   nickname: string;
@@ -587,7 +609,7 @@ export async function sendChannelMessage(
   messageType?: string,
   replyTo?: string
 ): Promise<ApiSuccessResponse> {
-  const body: any = {
+  const body: MessageRequestBody = {
     channel,
     content,
     message_id: messageId,
@@ -622,7 +644,7 @@ export async function sendPrivateMessage(
   messageType?: string,
   replyTo?: string
 ): Promise<ApiSuccessResponse> {
-  const body: any = {
+  const body: ConversationMessageRequestBody = {
     conversation_id: conversationId,
     content,
     message_id: messageId,
@@ -657,7 +679,7 @@ export async function sendGroupMessage(
   messageType?: string,
   replyTo?: string
 ): Promise<ApiSuccessResponse> {
-  const body: any = {
+  const body: MessageRequestBody = {
     channel: groupId, // Use 'channel' instead of 'group_id' to match backend API
     content,
     message_id: messageId,
@@ -718,7 +740,7 @@ export interface UserChannel {
     id: string;
     nickname: string;
     avatar: string;
-  };
+  } | null | undefined;
 }
 
 export interface UserChannelsResponse {

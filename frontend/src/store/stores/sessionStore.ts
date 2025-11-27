@@ -21,7 +21,7 @@ interface SessionState {
   };
 
   // 上传状态
-  uploadingFiles: any[];
+  uploadingFiles: string[];
 }
 
 interface SessionActions {
@@ -42,8 +42,8 @@ interface SessionActions {
   setEditContent: (content: string) => void;
 
   // File upload
-  setUploadingFiles: (files: any[]) => void;
-  addUploadingFile: (file: any) => void;
+  setUploadingFiles: (files: string[]) => void;
+  addUploadingFile: (file: string) => void;
   removeUploadingFile: (fileId: string) => void;
 }
 
@@ -110,7 +110,7 @@ export const useSessionStore = create<SessionState & SessionActions>()(
       uploadingFiles: [...state.uploadingFiles, file]
     })),
     removeUploadingFile: (fileId) => set((state) => ({
-      uploadingFiles: state.uploadingFiles.filter(f => f.id !== fileId)
+      uploadingFiles: state.uploadingFiles.filter(f => f !== fileId)
     })),
   }))
 );

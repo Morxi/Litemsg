@@ -36,24 +36,24 @@ export default function FileUploadManager({
 
   return children({
     isDragging,
-    fileInputRef: fileInputRef as any,
-    onDragEnter: (e: any) => {
+    fileInputRef: fileInputRef as React.RefObject<HTMLInputElement>,
+    onDragEnter: (e: React.DragEvent) => {
       e.preventDefault();
       e.stopPropagation();
       const canUpload = isAuthenticated || selectedChannelInfo?.allow_guest_uploads;
       if (!selectedChannel || !canUpload) return;
       setIsDragging(true);
     },
-    onDragLeave: (e: any) => {
+    onDragLeave: (e: React.DragEvent) => {
       e.preventDefault();
       e.stopPropagation();
       setIsDragging(false);
     },
-    onDragOver: (e: any) => {
+    onDragOver: (e: React.DragEvent) => {
       e.preventDefault();
       e.stopPropagation();
     },
-    onDrop: async (e: any) => {
+    onDrop: async (e: React.DragEvent) => {
       e.preventDefault();
       e.stopPropagation();
       setIsDragging(false);

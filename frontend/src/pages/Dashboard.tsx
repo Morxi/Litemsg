@@ -8,6 +8,7 @@ import { getPrivateKey } from "@/lib/crypto";
 import { pb } from "@/lib/pocketbase";
 import { LayoutDashboard, Server } from "lucide-react";
 import type { Channel } from "@/hooks/useNatsClient";
+import type { UserChannel } from "@/lib/api";
 
 // New modular components and hooks
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
@@ -168,7 +169,12 @@ export default function Dashboard() {
                         // Convert the message format to match what useChannelDataV2 expects
                         const adaptedMessage = {
                             channel: channelId,
-                            ...message
+                            nickname: message.nickname || 'Anonymous',
+                            content: message.content,
+                            timestamp: message.timestamp || new Date().toISOString(),
+                            id: message.id,
+                            pubkey: message.pubkey || null,
+                            messageType: message.messageType || 'text'
                         };
                         console.log(`[Dashboard] NATS new message received: channelId=${channelId}, message=`, message);
                         channelDataV2.handleNewMessage(adaptedMessage);
@@ -494,8 +500,27 @@ export default function Dashboard() {
                 };
 
                 // Channel reordering
-                const handleChannelsReorder = useCallback((newChannels: any[]) => {
-                    setUserChannels(newChannels);
+                const handleChannelsReorder = useCallback((newChannels: Partial<UserChannel>[]) => {
+                    // Convert partial channels to full UserChannel by filling missing properties with defaults
+                    const fullChannels: UserChannel[] = newChannels.map(channel => ({
+                        id: channel.id || '',
+                        name: channel.name || '',
+                        description: channel.description || '',
+                        type: channel.type || 'public',
+                        is_private: channel.is_private || false,
+                        persist_messages: channel.persist_messages || false,
+                        message_count: channel.message_count || 0,
+                        allow_guest_messages: channel.allow_guest_messages || false,
+                        allow_guest_uploads: channel.allow_guest_uploads || false,
+                        max_members: channel.max_members || 1000,
+                        sort_order: channel.sort_order || 0,
+                        role: channel.role || 'member',
+                        member_id: channel.member_id || '',
+                        created: channel.created || new Date().toISOString(),
+                        updated: channel.updated || new Date().toISOString(),
+                        target_user: channel.target_user || undefined
+                    }));
+                    setUserChannels(fullChannels);
                 }, [setUserChannels]);
 
                 // Computed values
@@ -556,7 +581,7 @@ export default function Dashboard() {
                     handleCopyPrivateKey,
                     handleDownloadPrivateKey,
                     navItems,
-                    updateAvatar: authState.updateAvatar,
+                    updateAvatar: (avatar: string | null) => authState.updateAvatar(avatar || ''),
                     autoSwitchOnNewMessage,
                     toggleAutoSwitch: handleToggleAutoSwitch
                 };
@@ -727,10 +752,10 @@ export default function Dashboard() {
                                             selectedChannel,
                                             isAuthenticated,
                                             selectedChannelInfo: selectedChannelInfo as Channel | null,
-                                            onDragEnter: onDragEnter as any,
-                                            onDragLeave: onDragLeave as any,
-                                            onDragOver: onDragOver as any,
-                                            onDrop: onDrop as any,
+                                            onDragEnter: onDragEnter as (e: React.DragEvent) => void,
+                                            onDragLeave: onDragLeave as (e: React.DragEvent) => void,
+                                            onDragOver: onDragOver as (e: React.DragEvent) => void,
+                                            onDrop: onDrop as (e: React.DragEvent) => void,
                                             currentMessages,
                                             uploadingFiles,
                                             userMetadataMap,

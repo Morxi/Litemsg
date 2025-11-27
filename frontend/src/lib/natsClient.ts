@@ -2,6 +2,71 @@ import { createUser } from "@nats-io/nkeys";
 import type { ConnectionOptions, NatsConnection, Subscription } from "nats.ws";
 import { connect, JSONCodec, jwtAuthenticator } from "nats.ws";
 import PocketBase from 'pocketbase';
+
+// Types
+export interface ChannelData {
+    id: string;
+    name: string;
+    description?: string;
+    type: 'public' | 'private' | 'conversation' | 'direct';
+    persist_messages?: boolean;
+    target_user?: string;
+    created?: string;
+    updated?: string;
+    createdAt?: string;
+    allow_guest_messages?: boolean;
+    allow_guest_uploads?: boolean;
+    is_private?: boolean;
+    max_members?: number;
+    message_count?: number;
+    require_auth_to_send?: boolean;
+    allowed_senders?: 'all' | 'members' | 'admins' | 'owners';
+    [key: string]: unknown;
+}
+
+export interface ConversationData {
+    id: string;
+    type: 'direct' | 'group';
+    target_user?: {
+        id: string;
+        nickname: string;
+        avatar?: string;
+    } | string;
+    created?: string;
+    updated?: string;
+    max_members?: number;
+    [key: string]: unknown;
+}
+
+export interface SaveMessageRequest {
+    content: string;
+    contentType: string;
+    title?: string;
+    category?: string;
+    tags?: string;
+    folder?: string;
+    sourceInfo?: Record<string, unknown>;
+}
+
+export interface SaveMessageResponse {
+    success: boolean;
+    messageId: string;
+    savedAt: string;
+    [key: string]: unknown;
+}
+
+export interface NatsAuthData {
+    jwt: string;
+    userKp: { getSeed(): string | Uint8Array; getPublicKey(): string };
+    expiresAt: number;
+}
+
+export interface DecodedMessageData {
+    type: 'saved' | 'deleted';
+    message?: SavedMessage;
+    messageId?: string;
+    [key: string]: unknown;
+}
 export interface NatsAuthResponse {
     jwt: string;
     expires_at: number;
@@ -151,11 +216,7 @@ export class NatsClient {
     private enableNkeysAuth: boolean = true;
     private jwtRefreshTimer: NodeJS.Timeout | null = null;
     private closedListeners: Set<(err?: unknown) => void> = new Set();
-    private currentAuthData: {
-        jwt: string;
-        userKp: any;
-        expiresAt: number;
-    } | null = null;
+    private currentAuthData: NatsAuthData | null = null;
     private savedMessagesSubscription: Subscription | null = null;
     private natsAuthConfigured: boolean | null = null;
 
@@ -367,7 +428,11 @@ export class NatsClient {
                             () => {
                                 console.log('[NatsClient] Authenticator: Providing Seed');
                                 const kp = this.currentAuthData?.userKp || userKp;
-                                return kp.getSeed();
+                                const seed = kp.getSeed();
+                                if (typeof seed === 'string') {
+                                    return new TextEncoder().encode(seed);
+                                }
+                                return seed;
                             }
                         ),
                     };
@@ -586,7 +651,7 @@ export class NatsClient {
                 try {
                     for await (const msg of sub) {
                         try {
-                            const data = this.messageCodec.decode(msg.data) as any;
+                            const data = this.messageCodec.decode(msg.data) as unknown as DecodedMessageData;
 
                             if (data.type === 'saved' && data.message) {
                                 onSavedMessage(data.message as SavedMessage);
@@ -703,11 +768,11 @@ export class NatsClient {
                 try {
                     console.log(`[NatsClient] Channel ${channelId} not found locally, fetching from API`);
 
-                    let channelData: any = null;
+                    let channelData: ChannelData | ConversationData | null = null;
                     let fetchedFromConversation = false;
 
                     try {
-                        channelData = await this.apiRequest<any>({
+                        channelData = await this.apiRequest<ChannelData>({
                             method: 'GET',
                             path: `/channels/${channelId}`,
                         });
@@ -717,7 +782,7 @@ export class NatsClient {
                         console.log(`[NatsClient] Channel lookup failed, trying conversations API`, channelError);
                         // If not found in channels, try conversations API (for DMs/conversations)
                         try {
-                            channelData = await this.apiRequest<any>({
+                            channelData = await this.apiRequest<ConversationData>({
                                 method: 'GET',
                                 path: `/conversations/${channelId}`,
                             });
@@ -729,6 +794,11 @@ export class NatsClient {
                             console.log(`[NatsClient] Failed to fetch channel/conversation info, cleaning up`, conversationError);
                             return [];
                         }
+                    }
+
+                    if (!channelData) {
+                        console.log(`[NatsClient] No channel data found for ${channelId}`);
+                        return [];
                     }
 
                     // Update channel info with fetched data
@@ -749,33 +819,33 @@ export class NatsClient {
                         }
                     };
 
-                    const createdAt = channelData.createdAt || channelData.created || new Date().toISOString();
+                    const createdAt = (channelData as any).createdAt || (channelData as any).created || new Date().toISOString();
                     channel = {
-                        id: channelData.id,
-                        name: decodeString(channelData.name || ''),
-                        description: decodeString(channelData.description || ''),
+                        id: (channelData as any).id || '',
+                        name: decodeString((channelData as any).name || ''),
+                        description: decodeString((channelData as any).description || ''),
                         createdAt,
                         created: createdAt,
-                        updated: channelData.updated || createdAt,
+                        updated: (channelData as any).updated || createdAt,
                         persist_messages: isPersisted,
-                        allow_guest_messages: fetchedFromConversation ? false : (channelData.allow_guest_messages || false),
-                        allow_guest_uploads: fetchedFromConversation ? false : (channelData.allow_guest_uploads || false),
-                        is_private: fetchedFromConversation ? true : (channelData.is_private || false),
-                        type: fetchedFromConversation ? 'conversation' : (channelData.type || 'public') as Channel['type'],
-                        max_members: channelData.max_members || (fetchedFromConversation ? (channelData.max_members || 2) : 1000),
+                        allow_guest_messages: fetchedFromConversation ? false : ((channelData as any).allow_guest_messages || false),
+                        allow_guest_uploads: fetchedFromConversation ? false : ((channelData as any).allow_guest_uploads || false),
+                        is_private: fetchedFromConversation ? true : ((channelData as any).is_private || false),
+                        type: fetchedFromConversation ? 'conversation' : ((channelData as any).type || 'public') as Channel['type'],
+                        max_members: (channelData as any).max_members || (fetchedFromConversation ? ((channelData as any).max_members || 2) : 1000),
                         role: 'member',
                         sort_order: 0,
-                        message_count: channelData.message_count || 0,
-                        require_auth_to_send: channelData.require_auth_to_send || false,
-                        allowed_senders: channelData.allowed_senders || 'all',
-                        target_user: fetchedFromConversation && channelData.target_user ? {
-                            id: channelData.target_user.id,
-                            nickname: decodeString(channelData.target_user.nickname || ''),
-                            avatar: channelData.target_user.avatar
+                        message_count: (channelData as any).message_count || 0,
+                        require_auth_to_send: (channelData as any).require_auth_to_send || false,
+                        allowed_senders: (channelData as any).allowed_senders || 'all',
+                        target_user: fetchedFromConversation && (channelData as any).target_user && typeof (channelData as any).target_user === 'object' ? {
+                            id: (channelData as any).target_user.id,
+                            nickname: decodeString((channelData as any).target_user.nickname || ''),
+                            avatar: (channelData as any).target_user.avatar || undefined
                         } : undefined
                     };
 
-                    if (fetchedFromConversation) {
+                    if (fetchedFromConversation && channel) {
                         const inferredConversationType: Channel['conversation_type'] =
                             channelData.type === 'group' ? 'group' : 'private_message';
                         channel.conversation_type = inferredConversationType;
@@ -840,7 +910,7 @@ export class NatsClient {
     private async apiRequest<T>(options: {
         method: string;
         path: string;
-        body?: any;
+        body?: unknown;
         headers?: Record<string, string>;
     }): Promise<T> {
         const { method, path, body, headers = {} } = options;
@@ -879,10 +949,10 @@ export class NatsClient {
         category?: string,
         tags?: string,
         folder?: string,
-        sourceInfo?: Record<string, any>
-    ): Promise<any> {
+        sourceInfo?: Record<string, unknown>
+    ): Promise<SaveMessageResponse> {
         try {
-            const requestBody: any = {
+            const requestBody: SaveMessageRequest = {
                 content: content,
                 contentType: contentType,
             };
@@ -893,7 +963,7 @@ export class NatsClient {
             if (folder) requestBody.folder = folder;
             if (sourceInfo) requestBody.sourceInfo = sourceInfo;
 
-            const response = await this.apiRequest({
+            const response = await this.apiRequest<SaveMessageResponse>({
                 method: 'POST',
                 path: '/messages/save',
                 body: requestBody,
