@@ -1,10 +1,11 @@
-import React from "react";
 import type { Message } from "@/components/dashboard/types";
-import { Edit, Trash2, Bookmark } from "lucide-react";
-import type { RefObject } from "react";
 import { useGlobalNatsClient } from '@/hooks/useGlobalNatsClient';
 import { logger } from '@/lib/logger';
 import { pb } from '@/lib/pocketbase';
+import { Bookmark, Edit, Trash2 } from "lucide-react";
+import type { RefObject } from "react";
+import React from "react";
+import { toast } from 'sonner';
 
 interface MessageContextMenuProps {
     contextMenu: { x: number; y: number; message: Message } | null;
@@ -51,13 +52,13 @@ export default function MessageContextMenu({
             );
 
             logger.info('Message saved to Saved Messages:', savedMessage);
-
-            // Show success feedback (could add toast notification here)
-            alert('Message saved to Saved Messages!');
+            toast.success('Message saved to Saved Messages!');
 
         } catch (error) {
             logger.error('Failed to save message to Saved Messages:', error);
-            alert('Failed to save message. Please try again.');
+            if (error instanceof Error) {
+                toast.error('Failed to save message, Maybe Network or Permission Error');
+            }
         } finally {
             setIsSaving(false);
         }

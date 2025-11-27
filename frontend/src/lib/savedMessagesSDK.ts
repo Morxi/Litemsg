@@ -1,7 +1,8 @@
 // PocketBase SDK direct query functions for saved messages
-import { pb } from './pocketbase';
-import { logger } from './logger';
+import { toast } from 'sonner';
 import { getPublicKey } from './crypto';
+import { logger } from './logger';
+import { pb } from './pocketbase';
 
 // Types matching the backend schema
 export interface SavedMessageRecord {
@@ -79,9 +80,16 @@ export async function saveMessageWithSDK(request: SaveMessageRequest): Promise<S
     const record = await pb.collection('saved_messages').create<SavedMessageRecord>(data);
 
     logger.log('[PocketBase SDK] Message saved successfully:', record.id);
+    toast.success('Message saved successfully!');
     return record;
   } catch (error) {
     logger.error('[PocketBase SDK] Failed to save message:', error);
+
+    // Show user-friendly error message
+    if (error instanceof Error) {
+      toast.error('Failed to save message, Maybe Network or Permission Error');
+    }
+
     throw error;
   }
 }
@@ -177,6 +185,21 @@ export async function getSavedMessagesWithSDK(filter: SavedMessageFilter = {}, a
       throw new Error('Request was cancelled due to component unmounting or page navigation');
     }
 
+    // Show user-friendly error message
+    if (error instanceof Error && !error.message.includes('Request was cancelled')) {
+      if (error instanceof Error) {
+        if (error.message.includes('40')) {
+          toast.error('No permission to view saved messages');
+        } else if (error.message.includes('network') || error.message.includes('fetch') || error.message.includes('ECONNREFUSED')) {
+          toast.error('Network error - please check your connection');
+        } else {
+          toast.error('Failed to load saved messages');
+        }
+      } else {
+        toast.error('Failed to load saved messages');
+      }
+    }
+
     throw error;
   }
 }
@@ -266,6 +289,20 @@ export async function deleteSavedMessageWithSDK(messageId: string): Promise<void
     logger.log('[PocketBase SDK] Message deleted successfully:', messageId);
   } catch (error) {
     logger.error('[PocketBase SDK] Failed to delete saved message:', error);
+
+    // Show user-friendly error message
+    if (error instanceof Error) {
+      if (error.message.includes('40')) {
+        toast.error('No permission to delete saved message');
+      } else if (error.message.includes('network') || error.message.includes('fetch') || error.message.includes('ECONNREFUSED')) {
+        toast.error('Network error - please check your connection');
+      } else {
+        toast.error('Failed to delete saved message');
+      }
+    } else {
+      toast.error('Failed to delete saved message');
+    }
+
     throw error;
   }
 }

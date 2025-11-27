@@ -1,12 +1,13 @@
-import { useState, useCallback, useEffect, createContext, useContext, type ReactNode } from 'react';
 import { useCryptoAuth } from '@/hooks/use-crypto-auth';
 import { logger } from '@/lib/logger';
 import {
-  getSavedMessagesWithSDK,
-  deleteSavedMessageWithSDK,
   convertToLegacyFormat,
+  deleteSavedMessageWithSDK,
+  getSavedMessagesWithSDK,
   type SavedMessageRecord
 } from '@/lib/savedMessagesSDK';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { toast } from 'sonner';
 
 // Type compatibility
 type SavedMessage = ReturnType<typeof convertToLegacyFormat>;
@@ -97,6 +98,9 @@ export function SavedMessageProvider({ children }: SavedMessageProviderProps) {
 
     } catch (error) {
       logger.error('Failed to save message:', error);
+      if (error instanceof Error) {
+        toast.error('Failed to save message, Maybe Network or Permission Error');
+      }
     }
   }, [savedMessages]);
 
@@ -110,6 +114,7 @@ export function SavedMessageProvider({ children }: SavedMessageProviderProps) {
       setSavedMessages(prev => prev.filter(m => m.id !== savedMessageId));
     } catch (error) {
       logger.error('Failed to unsave message:', error);
+      toast.error('Failed to unsave message - please try again');
     }
   }, []);
 
