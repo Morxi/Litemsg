@@ -1,19 +1,19 @@
 import { ChannelMemberDialog } from "@/components/ChannelMemberDialog";
 import BotManagementDialog from "@/components/dashboard/BotManagementDialog";
-import SmartChannelList from "@/components/dashboard/SmartChannelList";
 import CreateChannelDialog from "@/components/dashboard/CreateChannelDialog";
 import DeleteChannelDialog from "@/components/dashboard/DeleteChannelDialog";
-import LeaveChannelDialog from "@/components/dashboard/LeaveChannelDialog";
 import EditChannelDialog from "@/components/dashboard/EditChannelDialog";
 import EditMessageDialog from "@/components/dashboard/EditMessageDialog";
+import LeaveChannelDialog from "@/components/dashboard/LeaveChannelDialog";
 import { SavedMessageProvider } from "@/components/dashboard/SavedMessageManager";
-import { ErrorBoundary } from "@/components/ui/error-boundary";
 import SidebarFooter from "@/components/dashboard/SidebarFooter";
+import SmartChannelList from "@/components/dashboard/SmartChannelList";
+import type { BotConfig } from "@/components/dashboard/types";
 import { Button } from "@/components/ui/button";
+import { ErrorBoundary } from "@/components/ui/error-boundary";
 import type { Channel } from "@/hooks/useNatsClient";
 import type { UserChannel } from "@/lib/api";
-import { X, Globe, Bookmark } from "lucide-react";
-import type { BotConfig } from "@/components/dashboard/types";
+import { Bookmark, Globe, X } from "lucide-react";
 import type { ComponentProps, MouseEvent } from "react";
 
 interface ChannelSidebarProps {

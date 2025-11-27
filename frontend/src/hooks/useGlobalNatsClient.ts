@@ -1,17 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import PocketBase from 'pocketbase';
 import { logger } from '@/lib/logger';
-import { pb } from '@/lib/pocketbase';
-import NatsClientManager from '@/lib/natsClientManager';
 import type {
-    Message,
-    SavedMessage,
+    Channel,
     ChannelEvent,
-    Channel
+    Message,
+    SavedMessage
 } from '@/lib/natsClient';
+import NatsClientManager from '@/lib/natsClientManager';
+import { pb } from '@/lib/pocketbase';
+import PocketBase from 'pocketbase';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 // Re-export types for convenience
-export type { Message, SavedMessage, ChannelEvent, Channel } from '@/lib/natsClient';
+export type { Channel, ChannelEvent, Message, SavedMessage } from '@/lib/natsClient';
 
 interface UseGlobalNatsClientOptions {
     onChannelEvent?: (event: ChannelEvent) => void;
@@ -60,17 +60,30 @@ export const useGlobalNatsClient = (options: UseGlobalNatsClientOptions = {}) =>
         isInitializedRef.current = true;
         setIsInitialized(true);
 
-        // Fallback: if the singleton hasn't been initialized by NatsInitializer,
-        // initialize it here with global PocketBase (dev-safe, idempotent with our guards)
+        // Wait for NatsInitializer to complete - do NOT initialize from hook
         (async () => {
             try {
-                if (!manager.getClient()) {
-                    logger.warn('[useGlobalNatsClient] Manager has no client, initializing fallback');
-                    await manager.initialize({ pocketbase: pb, enableNkeysAuth: true });
-                    logger.log('[useGlobalNatsClient] Fallback initialization done');
+                // Wait longer for NatsInitializer to complete
+                let attempts = 0;
+                const maxAttempts = 50; // 5 seconds total
+                while (attempts < maxAttempts && (!manager.getClient() && !manager.isConnected())) {
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                    attempts++;
+                }
+
+                if (!manager.getClient() && !manager.isConnected()) {
+                    logger.error('[useGlobalNatsClient] NatsInitializer failed to initialize, attempting fallback');
+                    try {
+                        await manager.initialize({ pocketbase: pb, enableNkeysAuth: true }, 'useGlobalNatsClient-fallback');
+                        logger.log('[useGlobalNatsClient] Fallback initialization completed');
+                    } catch (fallbackError) {
+                        logger.error('[useGlobalNatsClient] Fallback initialization failed:', fallbackError);
+                    }
+                } else {
+                    logger.log('[useGlobalNatsClient] NatsInitializer completed successfully');
                 }
             } catch (e) {
-                logger.error('[useGlobalNatsClient] Fallback initialization failed:', e);
+                logger.error('[useGlobalNatsClient] Error waiting for NatsInitializer:', e);
             }
         })();
 
@@ -79,13 +92,16 @@ export const useGlobalNatsClient = (options: UseGlobalNatsClientOptions = {}) =>
             logger.error('[useGlobalNatsClient] Error adding reference:', err);
         });
 
-        // Use event-based updates
-        setConnected(manager.isConnected());
+        // Initialize connection state once and use event-based updates
+        const initialConnected = manager.isConnected();
+        setConnected(initialConnected);
+
         const off = manager.addConnectionListener((ok) => {
-            console.log(`[useGlobalNatsClient] Connection event: isConnected=${ok}`);
+            console.log(`[useGlobalNatsClient] Connection event: isConnected=${ok}, manager.isConnected()=${manager.isConnected()}`);
             setConnected(ok);
             if (ok) {
                 // Flush pending subscriptions when connected
+                logger.log(`[useGlobalNatsClient] Connection established, flushing pending subscriptions...`);
                 flushPendingSubscriptions();
             }
         });
@@ -178,7 +194,15 @@ export const useGlobalNatsClient = (options: UseGlobalNatsClientOptions = {}) =>
 
     const flushPendingSubscriptions = useCallback(async () => {
         const client = managerRef.current?.getClient();
-        if (!client || !connected) return;
+        const manager = managerRef.current;
+
+        // Check actual connection state from manager, not just React state
+        const actualConnected = manager?.isConnected() || false;
+
+        if (!client || !actualConnected) {
+            logger.log(`[useGlobalNatsClient] Skipping flush pending subscriptions - client: ${!!client}, managerConnected: ${actualConnected}, state: ${connected}`);
+            return;
+        }
 
         const toProcess = Array.from(pendingSubscriptionsRef.current);
         pendingSubscriptionsRef.current.clear();
@@ -198,11 +222,35 @@ export const useGlobalNatsClient = (options: UseGlobalNatsClientOptions = {}) =>
 
     // Subscribe to a channel
     const subscribeToChannel = useCallback(async (channelId: string) => {
-        const client = managerRef.current?.getClient();
-        if (!client || !connected) {
+        const manager = managerRef.current;
+        let client = manager?.getClient();
+
+        // Check actual connection state from manager, not just React state
+        let actualConnected = manager?.isConnected() || false;
+
+        // If manager says connected but client is null, wait briefly for client to be available
+        if (actualConnected && !client) {
+            logger.log(`[useGlobalNatsClient] Manager connected but client null, waiting briefly...`);
+            let attempts = 0;
+            while (attempts < 10 && actualConnected && !client) { // Wait up to 1 second
+                await new Promise(resolve => setTimeout(resolve, 100));
+                client = manager?.getClient();
+                actualConnected = manager?.isConnected() || false;
+                attempts++;
+            }
+            logger.log(`[useGlobalNatsClient] Waited ${attempts} attempts, client now: ${!!client}`);
+        }
+
+        const managerState = manager ? {
+            hasClient: !!manager.getClient(),
+            isConnected: manager.isConnected(),
+            hasConfig: !!manager.config
+        } : null;
+
+        if (!client || !actualConnected) {
             // queue it for later
             pendingSubscriptionsRef.current.add(channelId);
-            logger.warn(`[useGlobalNatsClient] Not connected, queued subscription for channel: ${channelId}`);
+            logger.warn(`[useGlobalNatsClient] Not connected (client: ${!!client}, managerConnected: ${actualConnected}, state: ${connected}), managerState: ${JSON.stringify(managerState)}, queued subscription for channel: ${channelId}`);
             throw new Error('Not connected to NATS');
         }
 

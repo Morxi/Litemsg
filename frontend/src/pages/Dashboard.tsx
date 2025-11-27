@@ -1,23 +1,23 @@
 import { useCallback, useEffect } from "react";
 import { useLocation } from "react-router-dom";
 
-import { usePushNotifications } from "@/hooks/usePushNotifications";
-import { logger } from "@/lib/logger";
-import { useDashboardStore } from "@/store/dashboardStore";
-import { getPrivateKey } from "@/lib/crypto";
-import { pb } from "@/lib/pocketbase";
-import { LayoutDashboard, Server } from "lucide-react";
 import type { Channel } from "@/hooks/useNatsClient";
+import { usePushNotifications } from "@/hooks/usePushNotifications";
 import type { UserChannel } from "@/lib/api";
+import { getPrivateKey } from "@/lib/crypto";
+import { logger } from "@/lib/logger";
+import { pb } from "@/lib/pocketbase";
+import { useDashboardStore } from "@/store/dashboardStore";
+import { LayoutDashboard, Server } from "lucide-react";
 
 // New modular components and hooks
-import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import ChatLayout from "@/components/dashboard/ChatLayout";
-import FileUploadManager from "@/components/dashboard/FileUploadManager";
 import ContextMenuManager from "@/components/dashboard/ContextMenuManager";
+import { DashboardShell } from "@/components/dashboard/DashboardShell";
+import FileUploadManager from "@/components/dashboard/FileUploadManager";
+import { useChannelActions } from "@/hooks/useChannelActions";
 import { useChannelDataV2 } from "@/hooks/useChannelDataV2";
 import { useGlobalNatsClient } from "@/hooks/useGlobalNatsClient";
-import { useChannelActions } from "@/hooks/useChannelActions";
 import { useChannelStore } from "@/store/stores/channelStore";
 
 import type { Message as DashboardMessage } from "@/components/dashboard/types";
@@ -38,6 +38,8 @@ export default function Dashboard() {
         setCopySuccess,
         autoSwitchOnNewMessage,
         toggleAutoSwitch,
+        enableUserSorting,
+        setEnableUserSorting,
         selectedChannel,
         setSelectedChannel,
         messageInput,
@@ -107,7 +109,6 @@ export default function Dashboard() {
         mobileMenuOpen,
         setMobileMenuOpen,
         localChannels,
-        enableUserSorting,
         memberDialogOpen,
         setMemberDialogOpen,
         manageMemberChannel,
@@ -150,6 +151,7 @@ export default function Dashboard() {
                     },
                     setPublicChannels,
                     setUserChannels,
+                    setEnableUserSorting,
                     setLoadingState: setLoadingState,
                     prefetchUserMetadata,
                 });
@@ -500,27 +502,9 @@ export default function Dashboard() {
                 };
 
                 // Channel reordering
-                const handleChannelsReorder = useCallback((newChannels: Partial<UserChannel>[]) => {
-                    // Convert partial channels to full UserChannel by filling missing properties with defaults
-                    const fullChannels: UserChannel[] = newChannels.map(channel => ({
-                        id: channel.id || '',
-                        name: channel.name || '',
-                        description: channel.description || '',
-                        type: channel.type || 'public',
-                        is_private: channel.is_private || false,
-                        persist_messages: channel.persist_messages || false,
-                        message_count: channel.message_count || 0,
-                        allow_guest_messages: channel.allow_guest_messages || false,
-                        allow_guest_uploads: channel.allow_guest_uploads || false,
-                        max_members: channel.max_members || 1000,
-                        sort_order: channel.sort_order || 0,
-                        role: channel.role || 'member',
-                        member_id: channel.member_id || '',
-                        created: channel.created || new Date().toISOString(),
-                        updated: channel.updated || new Date().toISOString(),
-                        target_user: channel.target_user || undefined
-                    }));
-                    setUserChannels(fullChannels);
+                const handleChannelsReorder = useCallback((newChannels: UserChannel[]) => {
+                    // Update user channels with the new order
+                    setUserChannels(newChannels);
                 }, [setUserChannels]);
 
                 // Computed values

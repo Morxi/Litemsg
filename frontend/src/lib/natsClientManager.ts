@@ -1,6 +1,6 @@
 import { logger } from '@/lib/logger';
-import { NatsClient } from './natsClient';
 import PocketBase from 'pocketbase';
+import { NatsClient } from './natsClient';
 
 interface NatsClientManagerConfig {
     pocketbase: PocketBase;
@@ -18,6 +18,10 @@ class NatsClientManager {
     private readonly RECONNECT_DELAY = 2000;
     private connectionListeners: Set<(connected: boolean) => void> = new Set();
     private detachClosedListener: (() => void) | null = null;
+    private isInitializing = false; // Track initialization state
+    private initPromise: Promise<void> | null = null; // Coalesce init calls
+    private initializerRef = 'none'; // Track which component is initializing
+    private cachedConnectedState = false; // Cache connection state to avoid frequent checks
 
     private constructor() {}
 
@@ -31,32 +35,84 @@ class NatsClientManager {
     /**
      * Initialize the NATS client with configuration
      */
-    async initialize(config: NatsClientManagerConfig): Promise<void> {
-        console.log(`[NatsClientManager] initialize() called: this.config=${!!this.config}, this.client=${!!this.client}, this.connectionPromise=${!!this.connectionPromise}`);
+    async initialize(config: NatsClientManagerConfig, initializerRef = 'unknown'): Promise<void> {
+        console.log(`[NatsClientManager] initialize() called: initializerRef=${initializerRef}, isInitializing=${this.isInitializing}, currentInitializer=${this.initializerRef}, hasInitPromise=${!!this.initPromise}`);
 
-        if (this.config && this.config.pocketbase === config.pocketbase) {
-            console.log('[NatsClientManager] Already initialized with same PocketBase, adding ref');
-            // Already initialized with the same PocketBase instance
+        // If we're already initializing, wait for the existing init to complete
+        if (this.initPromise) {
+            console.log(`[NatsClientManager] Already initializing by ${this.initializerRef}, waiting for existing init...`);
+            await this.initPromise;
             await this.addRef();
             return;
         }
 
-        console.log('[NatsClientManager] Creating new client and connection');
-        this.config = config;
-        // Clear previous closed listener if any
-        if (this.detachClosedListener) {
-            try { this.detachClosedListener(); } catch {}
-            this.detachClosedListener = null;
+        // If we're already connected and config is the same, just add ref
+        if (this.client && this.config && this.config.pocketbase === config.pocketbase && this.isConnected()) {
+            console.log(`[NatsClientManager] Already connected with same PocketBase (${initializerRef}), adding ref`);
+            await this.addRef();
+            return;
         }
 
-        this.client = new NatsClient(config.pocketbase, config.enableNkeysAuth ?? true);
+        // Prioritize NatsInitializer over hook fallback
+        if (this.initializerRef === 'NatsInitializer' && initializerRef !== 'NatsInitializer') {
+            console.log(`[NatsClientManager] ${initializerRef} waiting for NatsInitializer to complete...`);
+            // Wait for NatsInitializer to finish
+            let attempts = 0;
+            while (this.isInitializing && attempts < 100) { // 10 seconds max
+                await new Promise(resolve => setTimeout(resolve, 100));
+                attempts++;
+            }
 
-        if (!this.connectionPromise) {
-            this.connectionPromise = this.connect();
+            if (this.isConnected()) {
+                console.log(`[NatsClientManager] NatsInitializer completed, ${initializerRef} adding ref`);
+                await this.addRef();
+                return;
+            }
         }
 
-        await this.connectionPromise;
-        await this.addRef();
+        // If we have a different config, disconnect first
+        if (this.config && this.config.pocketbase !== config.pocketbase) {
+            console.log(`[NatsClientManager] Different PocketBase instance (${initializerRef}), disconnecting first`);
+            await this.disconnect();
+        }
+
+        // Create initialization promise to coalesce concurrent init calls
+        this.initializerRef = initializerRef;
+        this.initPromise = this.doInitialize(config);
+
+        try {
+            await this.initPromise;
+        } finally {
+            this.initPromise = null;
+            if (this.initializerRef === initializerRef) {
+                this.initializerRef = 'none';
+            }
+        }
+    }
+
+    private async doInitialize(config: NatsClientManagerConfig): Promise<void> {
+        this.isInitializing = true;
+        try {
+            console.log(`[NatsClientManager] Creating new client and connection (${this.initializerRef})`);
+            this.config = config;
+
+            // Clear previous closed listener if any
+            if (this.detachClosedListener) {
+                try { this.detachClosedListener(); } catch { }
+                this.detachClosedListener = null;
+            }
+
+            this.client = new NatsClient(config.pocketbase, config.enableNkeysAuth ?? true);
+
+            if (!this.connectionPromise) {
+                this.connectionPromise = this.connect();
+            }
+
+            await this.connectionPromise;
+            await this.addRef();
+        } finally {
+            this.isInitializing = false;
+        }
     }
 
     /**
@@ -70,10 +126,25 @@ class NatsClientManager {
      * Check if connected to NATS
      */
     isConnected(): boolean {
-        const hasClient = !!this.client;
-        const clientConnected = this.client?.isConnected() ?? false;
-        console.log(`[NatsClientManager] isConnected check: hasClient=${hasClient}, clientConnected=${clientConnected}`);
-        return clientConnected;
+        // Return cached state for performance
+        return this.cachedConnectedState;
+    }
+
+    /**
+     * Update cached connection state (called internally)
+     */
+    private updateConnectionState(connected: boolean): void {
+        if (this.cachedConnectedState !== connected) {
+            this.cachedConnectedState = connected;
+            this.notifyConnectionChange(connected);
+        }
+    }
+
+    /**
+     * Check actual connection state without cache (for debugging)
+     */
+    checkActualConnectionState(): boolean {
+        return this.client?.isConnected() ?? false;
     }
 
     /**
@@ -96,9 +167,16 @@ class NatsClientManager {
         this.refCount = Math.max(0, this.refCount - 1);
         logger.log(`[NatsClientManager] Reference removed: ${this.refCount}`);
 
-        // Only disconnect if no more references
+        // Only disconnect if no more references and not in development mode
+        // In development, React Strict Mode can cause rapid mount/unmount cycles
         if (this.refCount === 0 && this.client) {
-            await this.disconnect();
+            // Add a small delay before disconnecting to handle rapid mount/unmount cycles
+            setTimeout(async () => {
+                if (this.refCount === 0 && this.client) {
+                    logger.log('[NatsClientManager] Delayed disconnect triggered');
+                    await this.disconnect();
+                }
+            }, 1000); // 1 second delay
         }
     }
 
@@ -125,11 +203,11 @@ class NatsClientManager {
             // Attach close listener for this client to propagate disconnect events
             if (typeof client.addClosedListener === 'function') {
                 this.detachClosedListener = client.addClosedListener(() => {
-                    this.notifyConnectionChange(false);
+                    this.updateConnectionState(false);
                 });
             }
 
-            this.notifyConnectionChange(true);
+            this.updateConnectionState(true);
         } catch (error) {
             logger.error('[NatsClientManager] Failed to connect to NATS:', error);
             this.connectionPromise = null;
@@ -157,10 +235,10 @@ class NatsClientManager {
                     // Re-attach close listener to snapshot
                     if (this.detachClosedListener) { try { this.detachClosedListener(); } catch {} }
                     this.detachClosedListener = client.addClosedListener(() => {
-                        this.notifyConnectionChange(false);
+                        this.updateConnectionState(false);
                     });
                 }
-                this.notifyConnectionChange(true);
+                this.updateConnectionState(true);
                 return;
             } catch (error) {
                 logger.error(`[NatsClientManager] Reconnection attempt ${attempts} failed:`, error);
@@ -193,7 +271,7 @@ class NatsClientManager {
                 this.client = null;
                 this.config = null;
                 this.connectionPromise = null;
-                this.notifyConnectionChange(false);
+                this.updateConnectionState(false);
             }
         }
     }
@@ -203,10 +281,26 @@ class NatsClientManager {
      */
     async forceReconnect(): Promise<void> {
         if (this.reconnectPromise) {
+            console.log('[NatsClientManager] forceReconnect() already in progress, waiting...');
             return this.reconnectPromise;
         }
 
+        console.log('[NatsClientManager] forceReconnect() called');
         this.reconnectPromise = (async () => {
+            // Check if we need to reconnect at all
+            if (!this.client || !this.config) {
+                console.log('[NatsClientManager] No client or config, skipping force reconnect');
+                return;
+            }
+
+            // If we're already connected, just refresh and return
+            if (this.isConnected()) {
+                console.log('[NatsClientManager] Already connected, skipping force reconnect');
+                this.updateConnectionState(true);
+                return;
+            }
+
+            console.log('[NatsClientManager] Force disconnecting before reconnect');
             if (this.client) {
                 try {
                     await this.client.disconnect();
@@ -218,6 +312,7 @@ class NatsClientManager {
             this.connectionPromise = null;
 
             if (this.config && this.refCount > 0) {
+                console.log('[NatsClientManager] Creating new client for reconnect');
                 // Detach previous closed listener
                 if (this.detachClosedListener) { try { this.detachClosedListener(); } catch {} }
                 this.client = new NatsClient(this.config.pocketbase, this.config.enableNkeysAuth ?? true);
@@ -254,6 +349,33 @@ class NatsClientManager {
      */
     getRefCount(): number {
         return this.refCount;
+    }
+
+    /**
+     * Get connection state information (for debugging)
+     */
+    getConnectionState(): {
+        hasClient: boolean;
+        hasConfig: boolean;
+        hasConnectionPromise: boolean;
+        isConnected: boolean;
+        refCount: number;
+        hasReconnectPromise: boolean;
+        isInitializing: boolean;
+        hasInitPromise: boolean;
+        initializerRef: string;
+    } {
+        return {
+            hasClient: !!this.client,
+            hasConfig: !!this.config,
+            hasConnectionPromise: !!this.connectionPromise,
+            isConnected: this.isConnected(),
+            refCount: this.refCount,
+            hasReconnectPromise: !!this.reconnectPromise,
+            isInitializing: this.isInitializing,
+            hasInitPromise: !!this.initPromise,
+            initializerRef: this.initializerRef,
+        };
     }
 
     /**

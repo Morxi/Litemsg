@@ -16,7 +16,7 @@ export default function NatsInitializer() {
 
     (async () => {
       try {
-        await manager.initialize({ pocketbase: pb, enableNkeysAuth: true });
+        await manager.initialize({ pocketbase: pb, enableNkeysAuth: true }, 'NatsInitializer');
         if (!cancelled) logger.log('[NatsInitializer] NATS initialized');
         logger.log('[NatsInitializer] After init, isConnected=', manager.isConnected());
       } catch (err) {
@@ -29,15 +29,22 @@ export default function NatsInitializer() {
       try {
         const handler = async () => {
           try {
-            logger.log('[NatsInitializer] PocketBase auth changed -> force NATS reconnect');
-            await manager.forceReconnect();
-            logger.log('[NatsInitializer] After forceReconnect, isConnected=', manager.isConnected());
+            // Only reconnect if we have a valid auth state and are not already connected
+            if (pb.authStore.isValid && !manager.isConnected()) {
+              logger.log('[NatsInitializer] PocketBase auth valid but NATS not connected -> reconnecting');
+              await manager.forceReconnect();
+              logger.log('[NatsInitializer] After forceReconnect, isConnected=', manager.isConnected());
+            } else if (!pb.authStore.isValid) {
+              logger.log('[NatsInitializer] PocketBase auth invalid, not reconnecting NATS');
+            } else {
+              logger.log('[NatsInitializer] PocketBase auth changed but NATS already connected, skipping reconnect');
+            }
           } catch (e) {
             logger.error('[NatsInitializer] Force reconnect failed:', e);
           }
         };
         // onChange(cb, fireImmediately?) returns unsubscribe function in PB SDK
-        const unsubscribe = pb.authStore.onChange(handler, true);
+        const unsubscribe = pb.authStore.onChange(handler, false); // Don't fire immediately
         if (typeof unsubscribe === 'function') {
           detachAuthHandler = unsubscribe;
         } else {

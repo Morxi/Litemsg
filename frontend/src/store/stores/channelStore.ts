@@ -1,7 +1,7 @@
+import type { Channel } from "@/hooks/useNatsClient";
+import type { PublicChannel, UserChannel } from "@/lib/api";
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
-import type { Channel } from "@/hooks/useNatsClient";
-import type { UserChannel, PublicChannel } from "@/lib/api";
 
 // 频道域 - 负责频道管理和元数据
 interface ChannelState {
@@ -72,6 +72,9 @@ interface ChannelActions {
   setDeletingChannel: (channel: Channel | null) => void;
   setLeavingChannel: (channel: Channel | null) => void;
   setManagingMembers: (channel: Channel | null) => void;
+
+  setUserSortingEnabled: (enabled: boolean) => void;
+
 }
 
 export const useChannelStore = create<ChannelState & ChannelActions>()(
@@ -113,6 +116,8 @@ export const useChannelStore = create<ChannelState & ChannelActions>()(
       set({ userChannels: channels });
       get().mergeChannels();
     },
+
+    setUserSortingEnabled: (enabled) => set({ userSortingEnabled: enabled }),
 
     mergeChannels: () => {
       const { publicChannels, userChannels } = get();

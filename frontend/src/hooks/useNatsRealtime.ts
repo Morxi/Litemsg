@@ -189,12 +189,20 @@ export function useNatsRealtime(
 
         const interval = setInterval(() => {
             const client = natsClientRef.current;
-            if (client && client.isConnected()) {
-                setState(prev => ({
-                    ...prev,
-                    stats: { connected: true } // Simple stats object
-                }));
-            }
+            // Avoid unnecessary calls if client doesn't exist
+            if (!client) return;
+
+            const connected = client.isConnected();
+            // Only update state if connection status actually changed
+            setState(prev => {
+                if (!prev.stats || prev.stats.connected !== connected) {
+                    return {
+                        ...prev,
+                        stats: { connected }
+                    };
+                }
+                return prev;
+            });
         }, 5000); // Update every 5 seconds
 
         return () => clearInterval(interval);

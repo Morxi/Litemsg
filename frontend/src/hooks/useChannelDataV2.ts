@@ -1,9 +1,9 @@
-import { useEffect, useCallback, useRef } from "react";
-import { type ChannelEvent, type Message as NatsMessage, type Channel } from "@/lib/natsClient";
 import { useUserMetadata } from "@/hooks/useUserMetadata";
+import { getConversations, getPublicChannels, getUserChannels, type Conversation, type PublicChannel, type UserChannel } from "@/lib/api";
 import { logger } from "@/lib/logger";
-import { getUserChannels, getPublicChannels, getConversations, type UserChannel, type PublicChannel, type Conversation } from "@/lib/api";
+import { type Channel, type ChannelEvent, type Message as NatsMessage } from "@/lib/natsClient";
 import { useChannelStore } from "@/store/stores";
+import { useCallback, useEffect, useRef } from "react";
 
 /**
  * V2 重构版 - 完全透明化的频道数据管理
@@ -31,6 +31,7 @@ interface ChannelDataDependencies {
   // Store actions
   setPublicChannels: (channels: PublicChannel[]) => void;
   setUserChannels: (channels: UserChannel[]) => void;
+  setEnableUserSorting: (enabled: boolean) => void;
   setLoadingState: (loading: boolean) => void;
   prefetchUserMetadata: (userIds: string[]) => Promise<void>;
 }
@@ -67,6 +68,7 @@ export function useChannelDataV2({
   onUnreadUpdate,
   setPublicChannels,
   setUserChannels,
+  setEnableUserSorting,
   setLoadingState,
   prefetchUserMetadata,
 }: ChannelDataDependencies): ChannelDataReturn {
@@ -108,10 +110,13 @@ export function useChannelDataV2({
         // 更新 Store（传递的函数）
         setPublicChannels(publicChannels);
 
+
         // 更新 Channel Store 的本地频道数据
         const channelStore = useChannelStore.getState();
         channelStore.setUserChannels([]); // 清空用户频道
         channelStore.setPublicChannels(publicChannels);
+
+
 
         // 触发频道合并，这会更新 localChannels
         channelStore.mergeChannels();
@@ -186,7 +191,9 @@ export function useChannelDataV2({
 
       // 3. 更新 Store
       setUserChannels(activeUserChannels);
+      setEnableUserSorting(true);
       setPublicChannels(publicChannels);
+      useChannelStore.getState().setUserSortingEnabled(true);
 
       // 4. 更新 Channel Store 的本地频道数据（这是缺失的关键步骤）
       const channelStore = useChannelStore.getState();
