@@ -2,10 +2,18 @@ import { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { useGlobalNatsClient, type SavedMessage } from '@/hooks/useGlobalNatsClient';
+import { useCryptoAuth } from '@/hooks/use-crypto-auth';
 import { logger } from '@/lib/logger';
-import { apiRequest } from '@/lib/api';
-import { pb } from '@/lib/pocketbase';
+import {
+  saveMessageWithSDK,
+  getSavedMessagesWithSDK,
+  deleteSavedMessageWithSDK,
+  convertToLegacyFormat,
+  type SavedMessageRecord
+} from '@/lib/savedMessagesSDK';
+
+// Type compatibility
+type SavedMessage = ReturnType<typeof convertToLegacyFormat>;
 import { UserAvatar } from '@/components/UserAvatar';
 import { UserBadge } from '@/components/UserBadge';
 import {
@@ -33,7 +41,7 @@ export default function SavedMessageChatArea({
     return null;
   }
 
-  const { subscribeToSavedMessages, unsubscribeFromSavedMessages, saveMessageToChannel } = useGlobalNatsClient({ pocketbase: pb });
+  const { isAuthenticated } = useCryptoAuth();
   const [messages, setMessages] = useState<SavedMessage[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [messageInput, setMessageInput] = useState('');
@@ -47,7 +55,6 @@ export default function SavedMessageChatArea({
   const [isSaving, setIsSaving] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const subscriptionRef = useRef<boolean>(false);
 
   // Filter and sort messages
   const filteredMessages = messages.filter(msg => {
@@ -119,108 +126,61 @@ export default function SavedMessageChatArea({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  // Load saved messages from API and subscribe to updates
+  // Load saved messages using PocketBase SDK
   useEffect(() => {
-    // Prevent double subscription in React strict mode
-    if (subscriptionRef.current) {
-      return;
+    if (!isAuthenticated) {
+        return;
     }
-    subscriptionRef.current = true;
 
-    loadSavedMessages();
+    // Create AbortController for request cancellation
+    const abortController = new AbortController();
 
-    const handleSavedMessage = (message: SavedMessage) => {
-      setMessages(prev => {
-        // Check if message already exists
-        const existingIndex = prev.findIndex(m => m.id === message.id);
-        if (existingIndex >= 0) {
-          const updated = [...prev];
-          updated[existingIndex] = message;
-          return updated;
+    const loadSavedMessagesWithCancel = async () => {
+      try {
+        setIsLoading(true);
+
+        // Use PocketBase SDK to fetch saved messages with abort signal
+        const filter: any = {
+          limit: 100,
+          sortBy: 'updated'
+        };
+        if (category !== 'all') {
+          filter.category = category;
         }
-        return [message, ...prev];
-      });
-      setIsLoading(false);
-    };
+        const response = await getSavedMessagesWithSDK(filter, abortController.signal);
 
-    const handleSavedMessageDeleted = (messageId: string) => {
-      setMessages(prev => prev.filter(m => m.id !== messageId));
-    };
+        // Only update state if request wasn't cancelled
+        if (!abortController.signal.aborted) {
+          // Convert SDK response to SavedMessage format for compatibility
+          const savedMessages: SavedMessage[] = response.items.map((record: SavedMessageRecord) =>
+            convertToLegacyFormat(record)
+          );
 
-    let cleanupInterval: NodeJS.Timeout | null = null;
-
-    // Only subscribe if not already subscribed
-    try {
-      subscribeToSavedMessages(handleSavedMessage, handleSavedMessageDeleted);
-    } catch (error) {
-      logger.warn('Failed to subscribe to saved messages updates, will use API polling fallback');
-      // Fallback: set up polling for updates if NATS is not available
-      cleanupInterval = setInterval(loadSavedMessages, 30000); // Poll every 30 seconds
-    }
-
-    return () => {
-      subscriptionRef.current = false;
-      unsubscribeFromSavedMessages();
-      if (cleanupInterval) {
-        clearInterval(cleanupInterval);
+          setMessages(savedMessages);
+          logger.info('Loaded saved messages via PocketBase SDK:', savedMessages.length);
+        }
+        setIsLoading(false);
+      } catch (error) {
+        // Don't log error if it was cancelled
+        if (!abortController.signal.aborted) {
+          logger.error('Failed to load saved messages via PocketBase SDK:', error);
+        }
+        setIsLoading(false);
       }
     };
-  }, [subscribeToSavedMessages, unsubscribeFromSavedMessages]); // Add back dependencies
 
-  const loadSavedMessages = async () => {
-    try {
-      setIsLoading(true);
-      const response = await apiRequest<{
-        success: boolean;
-        data: {
-          messages: any[];
-          total: number;
-          limit: number;
-          offset: number;
-        };
-      }>({
-        method: 'GET',
-        path: '/messages/saved',
-      });
+    loadSavedMessagesWithCancel();
 
-      // Convert API response to SavedMessage format
-      const savedMessages: SavedMessage[] = response.data.messages.map((msg: any) => {
-        // Debug: Log timestamp formats
-        if (msg.savedAt) {
-          logger.log('savedAt timestamp:', msg.savedAt, 'Type:', typeof msg.savedAt);
-        }
-        if (msg.originalTimestamp) {
-          logger.log('originalTimestamp:', msg.originalTimestamp, 'Type:', typeof msg.originalTimestamp);
-        }
+    // Set up polling for updates
+    const interval = setInterval(loadSavedMessagesWithCancel, 30000); // Poll every 30 seconds
 
-        return {
-          id: msg.id,
-          messageId: msg.messageId,
-          channelId: msg.channelId,
-          channelName: msg.channelName,
-          senderNickname: msg.senderNickname,
-          senderPubkey: msg.senderPubkey,
-          content: msg.content,
-          messageType: msg.messageType,
-          originalTimestamp: msg.originalTimestamp,
-          attachments: msg.attachments,
-          category: msg.category,
-          notes: msg.notes,
-          starred: msg.starred,
-          savedAt: msg.savedAt,
-          created: msg.created,
-          updated: msg.updated,
-        };
-      });
+    return () => {
+      clearInterval(interval);
+      abortController.abort(); // Cancel any ongoing requests
+    };
+  }, [isAuthenticated, category]);
 
-      setMessages(savedMessages);
-      setIsLoading(false);
-    } catch (error) {
-      logger.error('Failed to load saved messages:', error);
-      setIsLoading(false);
-    }
-  };
-
+  
   const handleSendMessage = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
@@ -229,22 +189,25 @@ export default function SavedMessageChatArea({
     try {
       setIsSaving(true);
 
-      // Save the current message as a new saved message
-      const savedMessage = await saveMessageToChannel(
-        messageInput.trim(), // content
-        'text', // contentType
-        undefined, // title (will be auto-generated)
-        'note', // category
-        undefined, // tags
-        undefined, // folder
-        {
+      // Save using PocketBase SDK
+      const saveRequest: any = {
+        content: messageInput.trim(),
+        contentType: 'text',
+        category: 'note',
+        sourceInfo: {
           source: 'user_input',
           savedAt: new Date().toISOString(),
           savedFrom: 'Saved Messages Chat'
-        } // sourceInfo
-      );
+        }
+      };
 
-      logger.info('Message saved to Saved Messages:', savedMessage);
+      const savedMessage = await saveMessageWithSDK(saveRequest);
+      logger.info('Message saved via PocketBase SDK:', savedMessage.id);
+
+      // Convert to legacy format and add to local state
+      const legacyMessage = convertToLegacyFormat(savedMessage);
+      setMessages(prev => [legacyMessage, ...prev]);
+
       setMessageInput('');
 
     } catch (error) {
@@ -256,8 +219,11 @@ export default function SavedMessageChatArea({
 
   const handleDeleteSavedMessage = async (messageId: string) => {
     try {
-      // This would need to be implemented in the API
-      logger.info('Delete saved message:', messageId);
+      // Delete using PocketBase SDK
+      await deleteSavedMessageWithSDK(messageId);
+      logger.info('Message deleted successfully via PocketBase SDK:', messageId);
+
+      // Update local state
       setMessages(prev => prev.filter(m => m.id !== messageId));
     } catch (error) {
       logger.error('Failed to delete saved message:', error);

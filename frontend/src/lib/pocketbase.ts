@@ -26,6 +26,9 @@ const pbUrl = getPocketBaseUrl();
 
 export const pb = new PocketBase(pbUrl);
 
+// Disable auto-cancellation to prevent unexpected request cancellation
+pb.autoCancellation(false);
+
 /**
  * Authenticate with PocketBase using ed25519 signature
  * This integrates with the custom Challenge-Response auth system
@@ -87,32 +90,20 @@ export async function authenticateWithSignature(publicKey: string): Promise<bool
         // Step 4: Create a dummy auth record for PocketBase SDK compatibility
         // We'll use the user data from our custom auth to create a compatible session
         if (authResult.success && authResult.user) {
-            // Create a mock record object that PocketBase SDK expects
-            // The structure needs to match what PocketBase expects for auth records
-            const mockRecord = {
-                id: authResult.user.id,
-                collectionId: '_pb_users_auth_', // This is the standard users collection ID
-                collectionName: 'users',
-                email: `${authResult.user.nickname}@${authResult.user.site_host || 'localhost'}`, // Email is required by PocketBase
-                verified: true,
-                // Copy user data with field names that PocketBase expects
-                nickname: authResult.user.nickname,
-                public_key: authResult.user.public_key,
-                site_host: authResult.user.site_host,
-                is_admin: authResult.user.is_admin || false,
-                avatar: authResult.user.avatar || '',
-                created: authResult.user.created,
-                updated: authResult.user.updated,
-            };
+            if (!authResult.token) {
+                console.error('[PocketBase] No token received from backend custom auth');
+                return false;
+            }
 
-            // Generate a simple token (in production, this should be a proper JWT)
-            const token = `custom_auth_${authResult.user.id}_${Date.now()}`;
+            // Create a mock record object that PocketBase SDK expects
+
+            // Use the NATS JWT returned by the backend
+            const token = authResult.token;
 
             // Save to authStore to make pb.authStore.isValid return true
-            pb.authStore.save(token, mockRecord);
+            pb.authStore.save(token);
 
             console.log('[PocketBase] Auth store updated, isValid:', pb.authStore.isValid);
-            console.log('[PocketBase] Auth store model:', pb.authStore.model);
             return true;
         }
 

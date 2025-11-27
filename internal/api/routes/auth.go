@@ -1,12 +1,12 @@
 package routes
 
 import (
-    "fmt"
-    "log"
-    "net/http"
-    "os"
-    "strconv"
-    "strings"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
 
 	"github.com/morxi/NiteChat/internal/auth"
 	"github.com/pocketbase/dbx"

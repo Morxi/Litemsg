@@ -2,6 +2,7 @@ import { createUser } from "@nats-io/nkeys";
 import type { ConnectionOptions, NatsConnection, Subscription } from "nats.ws";
 import { connect, JSONCodec, jwtAuthenticator } from "nats.ws";
 import PocketBase from 'pocketbase';
+import { apiRequest } from './api';
 
 // Types
 export interface ChannelData {
@@ -372,7 +373,7 @@ export class NatsClient {
             let connectionOptions: WsConnectionOptions = {
                 servers: serverUrl,
                 maxReconnectAttempts: -1,
-                debug: true,
+                // debug: true,
             };
 
             const hasSession = this.pb && (this.pb.authStore.isValid || this.pb.authStore.token);
@@ -637,10 +638,16 @@ export class NatsClient {
             throw new Error('Not connected to NATS');
         }
 
-        // This will need to be updated to use personal namespace with user ID
-        // For now, we'll keep the old approach but this should be enhanced
-        // to subscribe to personal.{userId}.saved-messages
-        const subject = 'personal.saved-messages.updates'; // Temporary - should include user ID
+
+        // Check if user is authenticated
+        if (!this.pb.authStore.isValid || !this.pb.authStore.model?.id) {
+            console.warn('[PocketAuth] AuthStatus', JSON.stringify(this.pb.authStore), 'isValid', this.pb.authStore.isValid);
+            console.warn('[NatsClient] Cannot subscribe to saved messages: user not authenticated');
+            return () => { };
+        }
+
+        const userId = this.pb.authStore.model.id;
+        const subject = `personal.${userId}.saved-messages.updates`;
         console.log(`[NatsClient] Subscribing to saved messages: ${subject}`);
 
         try {
@@ -772,7 +779,7 @@ export class NatsClient {
                     let fetchedFromConversation = false;
 
                     try {
-                        channelData = await this.apiRequest<ChannelData>({
+                        channelData = await apiRequest<ChannelData>({
                             method: 'GET',
                             path: `/channels/${channelId}`,
                         });
@@ -782,7 +789,7 @@ export class NatsClient {
                         console.log(`[NatsClient] Channel lookup failed, trying conversations API`, channelError);
                         // If not found in channels, try conversations API (for DMs/conversations)
                         try {
-                            channelData = await this.apiRequest<ConversationData>({
+                            channelData = await apiRequest<ConversationData>({
                                 method: 'GET',
                                 path: `/conversations/${channelId}`,
                             });
@@ -885,7 +892,7 @@ export class NatsClient {
                     const data = await response.json();
                     history = Array.isArray(data) ? data : [];
                 } else {
-                    const data = await this.apiRequest<Message[]>({ 
+                    const data = await apiRequest<Message[]>({ 
                         method: 'GET',
                         path: apiPath,
                     });
@@ -902,41 +909,6 @@ export class NatsClient {
             console.error(`Failed to fetch history for ${channelId}:`, err);
             return [];
         }
-    }
-
-    /**
-     * Helper method for API requests
-     */
-    private async apiRequest<T>(options: {
-        method: string;
-        path: string;
-        body?: unknown;
-        headers?: Record<string, string>;
-    }): Promise<T> {
-        const { method, path, body, headers = {} } = options;
-
-        const requestHeaders: Record<string, string> = {
-            'Content-Type': 'application/json',
-            ...headers,
-        };
-
-        // Add auth token if available
-        if (this.pb.authStore.isValid) {
-            requestHeaders['Authorization'] = this.pb.authStore.token;
-        }
-
-        const response = await fetch(`/api${path}`, {
-            method,
-            headers: requestHeaders,
-            body: body ? JSON.stringify(body) : null,
-        });
-
-        if (!response.ok) {
-            const error = await response.json().catch(() => ({ error: 'Unknown error' }));
-            throw new Error(error.error || `API request failed: ${response.statusText}`);
-        }
-
-        return response.json();
     }
 
     /**
@@ -963,7 +935,7 @@ export class NatsClient {
             if (folder) requestBody.folder = folder;
             if (sourceInfo) requestBody.sourceInfo = sourceInfo;
 
-            const response = await this.apiRequest<SaveMessageResponse>({
+            const response = await apiRequest<SaveMessageResponse>({
                 method: 'POST',
                 path: '/messages/save',
                 body: requestBody,

@@ -4,6 +4,7 @@ package routes
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -249,7 +250,7 @@ func SaveMessage(e *core.RequestEvent) error {
 					}
 
 					if err := tempChannelManager.SendMessage(session.SessionID, userID, tempMessage.Content, tempMessage.Type, tempMessage.Pubkey, tempMessage.Nickname, tempMessage.Metadata); err != nil {
-						// Fallback to global saved-messages.updates if temp channel fails
+						// Fallback to user's personal saved-messages channel if temp channel fails
 						log.Printf("[SavedMessages] Warning: Failed to send via temp channel, falling back to global: %v", err)
 						sendGlobalNATSUpdate(natsManager, userID, "saved", SavedMessageResponse{
 							ID:                record.Id,
@@ -530,10 +531,10 @@ func DeleteSavedMessage(e *core.RequestEvent) error {
 					}
 
 					if err := tempChannelManager.SendMessage(session.SessionID, userID, tempMessage.Content, tempMessage.Type, tempMessage.Pubkey, tempMessage.Nickname, tempMessage.Metadata); err != nil {
-						// Fallback to global saved-messages.updates if temp channel fails
+						// Fallback to user's personal saved-messages channel if temp channel fails
 						log.Printf("[SavedMessages] Warning: Failed to send delete via temp channel, falling back to global: %v", err)
 						sendGlobalNATSUpdate(natsManager, userID, "deleted", map[string]interface{}{
-							"id": savedMessageID,
+							"messageId": savedMessageID,
 						})
 					}
 				} else {
@@ -545,7 +546,7 @@ func DeleteSavedMessage(e *core.RequestEvent) error {
 			} else {
 				// KV manager not available, use global channel
 				sendGlobalNATSUpdate(natsManager, userID, "deleted", map[string]interface{}{
-					"id": savedMessageID,
+					"messageId": savedMessageID,
 				})
 			}
 		}
@@ -581,23 +582,56 @@ func getSessionManager(app core.App) *nats.Manager {
 	return nil
 }
 
-// sendGlobalNATSUpdate sends a message to the global saved-messages.updates channel
+// sendGlobalNATSUpdate sends a message to the user's personal saved-messages.updates channel
 func sendGlobalNATSUpdate(natsManager *nats.Manager, userID, actionType string, data interface{}) {
 	if natsManager == nil || !natsManager.IsConnected() {
 		return
 	}
 
-	message := map[string]interface{}{
-		"type":   actionType,
-		"userId": userID,
-		"data":   data,
+	var message map[string]interface{}
+
+	switch actionType {
+	case "saved":
+		message = map[string]interface{}{
+			"type":    "saved",
+			"message": data,
+		}
+	case "deleted":
+		// For deleted messages, data should contain messageId
+		if dataMap, ok := data.(map[string]interface{}); ok {
+			if messageId, exists := dataMap["messageId"]; exists {
+				message = map[string]interface{}{
+					"type":      "deleted",
+					"messageId": messageId,
+				}
+			} else if id, exists := dataMap["id"]; exists {
+				// Fallback for old format using "id"
+				message = map[string]interface{}{
+					"type":      "deleted",
+					"messageId": id,
+				}
+			} else {
+				log.Printf("[SavedMessages] Delete message missing messageId field")
+				return
+			}
+		} else {
+			log.Printf("[SavedMessages] Delete message data is not a map")
+			return
+		}
+	default:
+		log.Printf("[SavedMessages] Unknown action type: %s", actionType)
+		return
 	}
 
 	if messageData, err := json.Marshal(message); err == nil {
-		// Use the existing connection to publish to global channel
+		// Use the existing connection to publish to user's personal channel
 		if conn := natsManager.GetConn(); conn != nil {
-			if err := conn.Publish("saved-messages.updates", messageData); err != nil {
-				log.Printf("[SavedMessages] Failed to publish to global channel: %v", err)
+			// Publish to user-specific channel: personal.{userID}.saved-messages.updates
+			userChannel := fmt.Sprintf("personal.%s.saved-messages.updates", userID)
+			if err := conn.Publish(userChannel, messageData); err != nil {
+				log.Printf("[SavedMessages] Failed to publish to user channel %s: %v", userChannel, err)
+			} else {
+				log.Printf("[SavedMessages] Successfully published to user channel: %s", userChannel)
 			}
 		}
 	}

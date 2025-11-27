@@ -244,7 +244,7 @@ export const useGlobalNatsClient = (options: UseGlobalNatsClientOptions = {}) =>
         const managerState = manager ? {
             hasClient: !!manager.getClient(),
             isConnected: manager.isConnected(),
-            hasConfig: !!manager.config
+            hasConfig: !!manager.getConnectionState().hasConfig
         } : null;
 
         if (!client || !actualConnected) {

@@ -55,8 +55,8 @@ func NewServer(cfg ServerConfig, nkeysAuth *NKeysAuth) (*Server, error) {
 		NoLog:     false,
 		NoSigs:    true, // Embedded server should not handle signals
 		JetStream: cfg.EnableJetStream,
-		Debug:     true, // Keep debug enabled for now
-		Trace:     true, // Enable trace to see protocol details if needed
+		Debug:     false, // Keep debug enabled for now
+		Trace:     false, // Enable trace to see protocol details if needed
 		TraceVerbose: true,
 		StoreDir:  cfg.StoreDir,
 		Websocket: server.WebsocketOpts{
@@ -174,7 +174,7 @@ func NewServer(cfg ServerConfig, nkeysAuth *NKeysAuth) (*Server, error) {
 
 	// Configure explicit logger to stdout (only info+ by default)
 	l := logger.NewStdLogger(true, true, true, true, true)
-	ns.SetLogger(l, true, true)
+	ns.SetLogger(l, opts.Debug, opts.Trace)
 
 	return &Server{
 		ns:        ns,

@@ -1,9 +1,9 @@
 // API client with signature authentication
 
-import { logger } from './logger';
-import { getPrivateKey, getPublicKey, signMessage } from './crypto';
-import { pb } from './pocketbase';
 import type { Channel } from '@/lib/natsClient';
+import { getPrivateKey, getPublicKey, signMessage } from './crypto';
+import { logger } from './logger';
+import { pb } from './pocketbase';
 
 const API_BASE = '/api';
 
@@ -195,7 +195,7 @@ export interface HomelandRegisterResponse {
   was_created: boolean;
 }
 
-export async function register(nickname: string): Promise<RegisterResponse> {
+export async function registerUser(nickname: string): Promise<RegisterResponse> {
   return apiRequest<RegisterResponse>({
     method: 'POST',
     path: '/auth/register',
@@ -204,6 +204,7 @@ export async function register(nickname: string): Promise<RegisterResponse> {
   });
 }
 
+//区别在于这里会有认证头
 export async function registerHomeland(nickname: string): Promise<HomelandRegisterResponse> {
   return apiRequest<HomelandRegisterResponse>({
     method: 'POST',
@@ -739,7 +740,7 @@ export interface UserChannel {
   target_user?: {
     id: string;
     nickname: string;
-    avatar: string;
+    avatar?: string;
   } | null | undefined;
 }
 

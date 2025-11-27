@@ -103,7 +103,11 @@ func Register(e *core.RequestEvent) error {
 	record.Set("site_host", siteName)
 	record.Set("is_admin", false)
 	record.Set("private_message_policy", "anyone")
-
+	//随机生成一个长密码且永远不会用它登陆
+	password := make([]byte, 32)
+	rand.Read(password)
+	record.Set("password", hex.EncodeToString(password))
+	record.Set("email", req.Nickname + "@" + siteName)
 
 	if err := e.App.Save(record); err != nil {
 		// Check for uniqueness constraint violations
@@ -200,7 +204,11 @@ func RegisterExistingUser(e *core.RequestEvent) error {
 	record.Set("site_host", siteName)
 	record.Set("is_admin", false)
 	record.Set("private_message_policy", "anyone")
-	
+	record.Set("email", req.Nickname + "@" + siteName)
+	//随机生成一个长密码且永远不会用它登陆
+	password := make([]byte, 32)
+	rand.Read(password)
+	record.Set("password", hex.EncodeToString(password))
 	if err := e.App.Save(record); err != nil {
 		// Check for uniqueness constraint violations
 		errMsg := err.Error()

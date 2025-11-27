@@ -54,23 +54,23 @@ func EnsureCollections(app core.App) error {
 			&core.BoolField{Name: "enable_jetstream"},
 			&core.TextField{Name: "store_dir"},
 			&core.BoolField{Name: "enabled"},
-			&core.BoolField{Name: "enable_nkeys_auth"},                    // Enable NKeys authentication
-			&core.TextField{Name: "operator_key_file"},                    // Operator NKey file path
-			&core.TextField{Name: "system_account_key_file"},             // System account NKey file path
-			&core.TextField{Name: "system_user_key_file"},                 // System user NKey file path
-			&core.TextField{Name: "accounts_jwt_dir"},                     // Account JWT directory
-			&core.TextField{Name: "nkeys_dir"},                           // NKeys directory
-			&core.BoolField{Name: "allow_operator_account_update"},       // Allow operator account updates
-			&core.BoolField{Name: "auto_resolve_nkeys"},                   // Auto-resolve NKeys from JWTs
-			&core.BoolField{Name: "generate_default_keys"},                // Generate default keys if missing
-			&core.NumberField{Name: "nkeys_auth_timeout"},                 // NKeys auth timeout in seconds
-			&core.BoolField{Name: "allow_anonymous"},                      // Allow anonymous access
-			&core.TextField{Name: "auth_jwt_file"},                        // Authorization JWT file
-			&core.BoolField{Name: "enable_authz"},                         // Enable authorization
-			&core.TextField{Name: "default_user_permissions"},             // Default user permissions
-			&core.BoolField{Name: "enable_nkeys_logging"},                 // Enable NKeys auth logging
-			&core.BoolField{Name: "log_auth_failures"},                    // Log authentication failures
-			&core.BoolField{Name: "log_auth_success"},                     // Log successful authentications
+			&core.BoolField{Name: "enable_nkeys_auth"},             // Enable NKeys authentication
+			&core.TextField{Name: "operator_key_file"},             // Operator NKey file path
+			&core.TextField{Name: "system_account_key_file"},       // System account NKey file path
+			&core.TextField{Name: "system_user_key_file"},          // System user NKey file path
+			&core.TextField{Name: "accounts_jwt_dir"},              // Account JWT directory
+			&core.TextField{Name: "nkeys_dir"},                     // NKeys directory
+			&core.BoolField{Name: "allow_operator_account_update"}, // Allow operator account updates
+			&core.BoolField{Name: "auto_resolve_nkeys"},            // Auto-resolve NKeys from JWTs
+			&core.BoolField{Name: "generate_default_keys"},         // Generate default keys if missing
+			&core.NumberField{Name: "nkeys_auth_timeout"},          // NKeys auth timeout in seconds
+			&core.BoolField{Name: "allow_anonymous"},               // Allow anonymous access
+			&core.TextField{Name: "auth_jwt_file"},                 // Authorization JWT file
+			&core.BoolField{Name: "enable_authz"},                  // Enable authorization
+			&core.TextField{Name: "default_user_permissions"},      // Default user permissions
+			&core.BoolField{Name: "enable_nkeys_logging"},          // Enable NKeys auth logging
+			&core.BoolField{Name: "log_auth_failures"},             // Log authentication failures
+			&core.BoolField{Name: "log_auth_success"},              // Log successful authentications
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
@@ -147,7 +147,7 @@ func EnsureCollections(app core.App) error {
 		chatUserCollection, chatErr := app.FindCollectionByNameOrId("chat_users")
 		if chatErr != nil {
 			// If chat_users doesn't exist, create it first
-			chatUserCollection = core.NewBaseCollection("chat_users")
+			chatUserCollection = core.NewAuthCollection("chat_users")
 			chatUserCollection.Fields.Add(
 				&core.TextField{Name: "nickname", Required: true},
 				&core.TextField{Name: "pubkey", Required: true}, // Ed25519 public key (hex encoded)
@@ -190,13 +190,13 @@ func EnsureCollections(app core.App) error {
 			&core.BoolField{Name: "allow_guest_uploads"},  // Whether guests can upload files
 			&core.BoolField{Name: "is_private"},           // Whether channel is private (not listed for guests/non-members)
 			&core.BoolField{Name: "require_auth_to_send"}, // Whether authentication is required to send messages
-			&core.SelectField{                         // Who can send messages
+			&core.SelectField{ // Who can send messages
 				Name:      "allowed_senders",
 				Values:    []string{"all", "members", "admins", "owners"},
 				MaxSelect: 1,
 				Required:  true,
 			},
-			&core.RelationField{                           // Add created_by field
+			&core.RelationField{ // Add created_by field
 				Name:          "created_by",
 				CollectionId:  chatUserCollection.Id,
 				CascadeDelete: false,
@@ -219,9 +219,9 @@ func EnsureCollections(app core.App) error {
 			return err
 		}
 		log.Println("Created collection: channels")
-    } else {
-        // Update existing collection to add new fields if missing
-        needsUpdate := false
+	} else {
+		// Update existing collection to add new fields if missing
+		needsUpdate := false
 		if channelCollection.Fields.GetByName("type") == nil {
 			channelCollection.Fields.Add(&core.SelectField{
 				Name:      "type",
@@ -290,18 +290,18 @@ func EnsureCollections(app core.App) error {
 			}
 		}
 
-        // Force index set for channels collection (remove incorrect unique indexes)
-        desiredIndexes := []string{
-            "CREATE UNIQUE INDEX idx_channels_name_creator ON channels (name, created_by)",
-            "CREATE INDEX idx_channels_type ON channels (type)",
-            "CREATE INDEX idx_channels_is_private ON channels (is_private)",
-            "CREATE INDEX idx_channels_updated ON channels (updated)",
-        }
-        // Only update if differs
-        if strings.Join(channelCollection.Indexes, "\n") != strings.Join(desiredIndexes, "\n") {
-            channelCollection.Indexes = desiredIndexes
-            needsUpdate = true
-        }
+		// Force index set for channels collection (remove incorrect unique indexes)
+		desiredIndexes := []string{
+			"CREATE UNIQUE INDEX idx_channels_name_creator ON channels (name, created_by)",
+			"CREATE INDEX idx_channels_type ON channels (type)",
+			"CREATE INDEX idx_channels_is_private ON channels (is_private)",
+			"CREATE INDEX idx_channels_updated ON channels (updated)",
+		}
+		// Only update if differs
+		if strings.Join(channelCollection.Indexes, "\n") != strings.Join(desiredIndexes, "\n") {
+			channelCollection.Indexes = desiredIndexes
+			needsUpdate = true
+		}
 
 		if needsUpdate {
 			if err := app.Save(channelCollection); err != nil {
@@ -330,7 +330,7 @@ func EnsureCollections(app core.App) error {
 	// 7. chat_users (for anonymous users with ed25519 key auth)
 	chatUserCollection, err := app.FindCollectionByNameOrId("chat_users")
 	if err != nil {
-		chatUserCollection = core.NewBaseCollection("chat_users")
+		chatUserCollection = core.NewAuthCollection("chat_users")
 		chatUserCollection.Fields.Add(
 			&core.TextField{Name: "nickname", Required: true},
 			&core.TextField{Name: "pubkey", Required: true}, // Ed25519 public key (hex encoded)
@@ -669,8 +669,8 @@ func EnsureCollections(app core.App) error {
 		channelMessageCollection.Fields.Add(
 			&core.TextField{Name: "message_id", Required: true},
 			&core.TextField{Name: "channel", Required: true},
-			&core.TextField{Name: "sender_id"},           // User ID for registered users (optional for guests)
-			&core.TextField{Name: "sender_nickname"},     // Sender nickname
+			&core.TextField{Name: "sender_id"},       // User ID for registered users (optional for guests)
+			&core.TextField{Name: "sender_nickname"}, // Sender nickname
 			&core.TextField{Name: "content", Required: true},
 			&core.SelectField{
 				Name:      "message_type",
@@ -678,15 +678,15 @@ func EnsureCollections(app core.App) error {
 				MaxSelect: 1,
 				Required:  true,
 			},
-			&core.TextField{Name: "reply_to"},            // Reply to message ID (optional)
+			&core.TextField{Name: "reply_to"}, // Reply to message ID (optional)
 			&core.DateField{Name: "timestamp", Required: true},
-			&core.NumberField{Name: "nats_sequence"},    // NATS stream sequence number
-			&core.TextField{Name: "sender_pubkey"},      // Message signer's public key
-			&core.TextField{Name: "signature"},          // Message signature
-			&core.BoolField{Name: "archived"},           // Flag for archived messages
-			&core.TextField{Name: "archive_location"},   // S3/WebDAV path if archived
-			&core.BoolField{Name: "edited"},             // Flag for edited messages
-			&core.DateField{Name: "edited_at"},          // Last edit timestamp
+			&core.NumberField{Name: "nats_sequence"},            // NATS stream sequence number
+			&core.TextField{Name: "sender_pubkey"},              // Message signer's public key
+			&core.TextField{Name: "signature"},                  // Message signature
+			&core.BoolField{Name: "archived"},                   // Flag for archived messages
+			&core.TextField{Name: "archive_location"},           // S3/WebDAV path if archived
+			&core.BoolField{Name: "edited"},                     // Flag for edited messages
+			&core.DateField{Name: "edited_at"},                  // Last edit timestamp
 			&core.JSONField{Name: "attachments", MaxSize: 4096}, // JSON array of attachment metadata
 			&core.RelationField{
 				Name:          "channel_record",
@@ -975,7 +975,6 @@ func EnsureCollections(app core.App) error {
 		log.Println("Created collection: user_channel_permissions")
 	}
 
-	
 	// Create default instance if empty
 	total, err := app.CountRecords("nats_instances")
 	if err == nil && total == 0 {
@@ -1050,8 +1049,8 @@ func EnsureCollections(app core.App) error {
 		privateConvCollection = core.NewBaseCollection("private_conversations")
 		privateConvCollection.Fields.Add(
 			// For private_message (1-to-1), most metadata is derived from members
-			&core.TextField{Name: "name", Required: false}, // Name/alias for the conversation (for group chats)
-			&core.TextField{Name: "avatar", Required: false}, // Avatar URL or identifier
+			&core.TextField{Name: "name", Required: false},        // Name/alias for the conversation (for group chats)
+			&core.TextField{Name: "avatar", Required: false},      // Avatar URL or identifier
 			&core.TextField{Name: "description", Required: false}, // Description for group chats
 			&core.SelectField{
 				Name:      "type",
@@ -1059,7 +1058,7 @@ func EnsureCollections(app core.App) error {
 				MaxSelect: 1,
 				Required:  true,
 			},
-			&core.NumberField{Name: "max_members", Required: true}, // Maximum members allowed
+			&core.NumberField{Name: "max_members", Required: true},  // Maximum members allowed
 			&core.TextField{Name: "last_activity", Required: false}, // ISO timestamp of last activity
 			&core.RelationField{
 				Name:          "created_by",
@@ -1148,7 +1147,7 @@ func EnsureCollections(app core.App) error {
 				Values:    []string{"creator", "participant"},
 				MaxSelect: 1,
 				Required:  true,
-				},
+			},
 			&core.BoolField{Name: "muted", Required: true},
 
 			&core.AutodateField{Name: "joined_at", OnCreate: true},
@@ -1206,99 +1205,99 @@ func EnsureCollections(app core.App) error {
 		log.Println("Updated collection: private_conversation_members (forced update with correct values)")
 	}
 
-    // 16. private_messages (for DM and group chat messages)
-    privateMsgCollection, err := app.FindCollectionByNameOrId("private_messages")
-    if err != nil {
-        privateMsgCollection = core.NewBaseCollection("private_messages")
-        privateMsgCollection.Fields.Add(
-            &core.TextField{Name: "conversation_id", Required: true},
-            &core.TextField{Name: "message_id", Required: true}, // Unique message ID
-            &core.RelationField{
-                Name:          "sender",
-                CollectionId:  chatUserCollection.Id,
-                CascadeDelete: true,
-                MaxSelect:     1,
-                Required:      true,
-            },
-            &core.TextField{Name: "content", Required: true},
-            &core.SelectField{
-                Name:      "message_type",
-                Values:    []string{"text", "image", "file", "system"},
-                MaxSelect: 1,
-                Required:  true,
-            },
-            &core.JSONField{Name: "attachments", MaxSize: 2048}, // Array of attachment metadata
-            &core.DateField{Name: "timestamp", Required: true},
-            &core.TextField{Name: "reply_to", Required: false}, // Reply to message ID
-            &core.BoolField{Name: "edited", Required: false},   // Whether message is edited
-            &core.DateField{Name: "edited_at", Required: false},
-            &core.TextField{Name: "pubkey", Required: false},    // Message signer's public key
-            &core.TextField{Name: "signature", Required: false}, // Message signature
-            &core.BoolField{Name: "deleted", Required: false},   // Soft delete flag
-            &core.AutodateField{Name: "created", OnCreate: true},
-            &core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
-        )
+	// 16. private_messages (for DM and group chat messages)
+	privateMsgCollection, err := app.FindCollectionByNameOrId("private_messages")
+	if err != nil {
+		privateMsgCollection = core.NewBaseCollection("private_messages")
+		privateMsgCollection.Fields.Add(
+			&core.TextField{Name: "conversation_id", Required: true},
+			&core.TextField{Name: "message_id", Required: true}, // Unique message ID
+			&core.RelationField{
+				Name:          "sender",
+				CollectionId:  chatUserCollection.Id,
+				CascadeDelete: true,
+				MaxSelect:     1,
+				Required:      true,
+			},
+			&core.TextField{Name: "content", Required: true},
+			&core.SelectField{
+				Name:      "message_type",
+				Values:    []string{"text", "image", "file", "system"},
+				MaxSelect: 1,
+				Required:  true,
+			},
+			&core.JSONField{Name: "attachments", MaxSize: 2048}, // Array of attachment metadata
+			&core.DateField{Name: "timestamp", Required: true},
+			&core.TextField{Name: "reply_to", Required: false}, // Reply to message ID
+			&core.BoolField{Name: "edited", Required: false},   // Whether message is edited
+			&core.DateField{Name: "edited_at", Required: false},
+			&core.TextField{Name: "pubkey", Required: false},    // Message signer's public key
+			&core.TextField{Name: "signature", Required: false}, // Message signature
+			&core.BoolField{Name: "deleted", Required: false},   // Soft delete flag
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
 
-        // Add indexes for better query performance
-        privateMsgCollection.Indexes = []string{
-            "CREATE UNIQUE INDEX idx_private_messages_message_id ON private_messages (message_id)",
-            "CREATE INDEX idx_private_messages_conversation ON private_messages (conversation_id)",
-            "CREATE INDEX idx_private_messages_sender ON private_messages (sender)",
-            "CREATE INDEX idx_private_messages_timestamp ON private_messages (timestamp)",
-            "CREATE INDEX idx_private_messages_deleted ON private_messages (deleted)",
-        }
+		// Add indexes for better query performance
+		privateMsgCollection.Indexes = []string{
+			"CREATE UNIQUE INDEX idx_private_messages_message_id ON private_messages (message_id)",
+			"CREATE INDEX idx_private_messages_conversation ON private_messages (conversation_id)",
+			"CREATE INDEX idx_private_messages_sender ON private_messages (sender)",
+			"CREATE INDEX idx_private_messages_timestamp ON private_messages (timestamp)",
+			"CREATE INDEX idx_private_messages_deleted ON private_messages (deleted)",
+		}
 
-        if err := app.Save(privateMsgCollection); err != nil {
-            return err
-        }
-        log.Println("Created collection: private_messages")
-    } else {
-        // Force update existing collection to avoid strict required flags on bool fields
-        log.Println("Force updating private_messages collection with correct schema...")
-        privateMsgCollection.Fields = core.NewFieldsList()
-        privateMsgCollection.Fields.Add(
-            &core.TextField{Name: "conversation_id", Required: true},
-            &core.TextField{Name: "message_id", Required: true}, // Unique message ID
-            &core.RelationField{
-                Name:          "sender",
-                CollectionId:  chatUserCollection.Id,
-                CascadeDelete: true,
-                MaxSelect:     1,
-                Required:      true,
-            },
-            &core.TextField{Name: "content", Required: true},
-            &core.SelectField{
-                Name:      "message_type",
-                Values:    []string{"text", "image", "file", "system"},
-                MaxSelect: 1,
-                Required:  true,
-            },
-            &core.JSONField{Name: "attachments", MaxSize: 2048},
-            &core.DateField{Name: "timestamp", Required: true},
-            &core.TextField{Name: "reply_to", Required: false},
-            &core.BoolField{Name: "edited", Required: false},
-            &core.DateField{Name: "edited_at", Required: false},
-            &core.TextField{Name: "pubkey", Required: false},
-            &core.TextField{Name: "signature", Required: false},
-            &core.BoolField{Name: "deleted", Required: false},
-            &core.AutodateField{Name: "created", OnCreate: true},
-            &core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
-        )
-        // Preserve or set indexes
-        privateMsgCollection.Indexes = []string{
-            "CREATE UNIQUE INDEX idx_private_messages_message_id ON private_messages (message_id)",
-            "CREATE INDEX idx_private_messages_conversation ON private_messages (conversation_id)",
-            "CREATE INDEX idx_private_messages_sender ON private_messages (sender)",
-            "CREATE INDEX idx_private_messages_timestamp ON private_messages (timestamp)",
-            "CREATE INDEX idx_private_messages_deleted ON private_messages (deleted)",
-        }
-        log.Println("Saving updated private_messages collection schema...")
-        if err := app.Save(privateMsgCollection); err != nil {
-            log.Printf("Failed to update private_messages collection: %v", err)
-            return err
-        }
-        log.Println("Updated collection: private_messages (forced update with relaxed bool requirements)")
-    }
+		if err := app.Save(privateMsgCollection); err != nil {
+			return err
+		}
+		log.Println("Created collection: private_messages")
+	} else {
+		// Force update existing collection to avoid strict required flags on bool fields
+		log.Println("Force updating private_messages collection with correct schema...")
+		privateMsgCollection.Fields = core.NewFieldsList()
+		privateMsgCollection.Fields.Add(
+			&core.TextField{Name: "conversation_id", Required: true},
+			&core.TextField{Name: "message_id", Required: true}, // Unique message ID
+			&core.RelationField{
+				Name:          "sender",
+				CollectionId:  chatUserCollection.Id,
+				CascadeDelete: true,
+				MaxSelect:     1,
+				Required:      true,
+			},
+			&core.TextField{Name: "content", Required: true},
+			&core.SelectField{
+				Name:      "message_type",
+				Values:    []string{"text", "image", "file", "system"},
+				MaxSelect: 1,
+				Required:  true,
+			},
+			&core.JSONField{Name: "attachments", MaxSize: 2048},
+			&core.DateField{Name: "timestamp", Required: true},
+			&core.TextField{Name: "reply_to", Required: false},
+			&core.BoolField{Name: "edited", Required: false},
+			&core.DateField{Name: "edited_at", Required: false},
+			&core.TextField{Name: "pubkey", Required: false},
+			&core.TextField{Name: "signature", Required: false},
+			&core.BoolField{Name: "deleted", Required: false},
+			&core.AutodateField{Name: "created", OnCreate: true},
+			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
+		)
+		// Preserve or set indexes
+		privateMsgCollection.Indexes = []string{
+			"CREATE UNIQUE INDEX idx_private_messages_message_id ON private_messages (message_id)",
+			"CREATE INDEX idx_private_messages_conversation ON private_messages (conversation_id)",
+			"CREATE INDEX idx_private_messages_sender ON private_messages (sender)",
+			"CREATE INDEX idx_private_messages_timestamp ON private_messages (timestamp)",
+			"CREATE INDEX idx_private_messages_deleted ON private_messages (deleted)",
+		}
+		log.Println("Saving updated private_messages collection schema...")
+		if err := app.Save(privateMsgCollection); err != nil {
+			log.Printf("Failed to update private_messages collection: %v", err)
+			return err
+		}
+		log.Println("Updated collection: private_messages (forced update with relaxed bool requirements)")
+	}
 
 	// 17. conversation_invitations (for conversation invites)
 	conversationInviteCollection, err := app.FindCollectionByNameOrId("conversation_invitations")
@@ -1360,14 +1359,14 @@ func EnsureCollections(app core.App) error {
 	if err != nil {
 		savedMessagesCollection = core.NewBaseCollection("saved_messages")
 		savedMessagesCollection.Fields.Add(
-			&core.TextField{Name: "user_id", Required: true}, // User ID of who owns this saved message
-			&core.TextField{Name: "title", Required: true}, // Note title (can be auto-generated from content)
-			&core.TextField{Name: "content", Required: true}, // Rich text content (HTML/Markdown)
+			&core.TextField{Name: "user_id", Required: true},      // User ID of who owns this saved message
+			&core.TextField{Name: "title"},        // Note title (can be auto-generated from content)
+			&core.TextField{Name: "content", Required: true},      // Rich text content (HTML/Markdown)
 			&core.TextField{Name: "content_type", Required: true}, // "text", "markdown", "html"
-			&core.TextField{Name: "category"}, // User-defined category (work, personal, important, etc.)
-			&core.TextField{Name: "tags"}, // Comma-separated tags for better organization
-			&core.TextField{Name: "folder"}, // Optional folder organization
-			&core.JSONField{Name: "source_info", MaxSize: 2048}, // JSON object with original message info (optional)
+			&core.TextField{Name: "category"},                     // User-defined category (work, personal, important, etc.)
+			&core.TextField{Name: "tags"},                         // Comma-separated tags for better organization
+			&core.TextField{Name: "folder"},                       // Optional folder organization
+			&core.JSONField{Name: "source_info", MaxSize: 2048},   // JSON object with original message info (optional)
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 		)
@@ -1418,14 +1417,14 @@ func EnsureCollections(app core.App) error {
 			// Create new collection with correct schema
 			savedMessagesCollection = core.NewBaseCollection("saved_messages")
 			savedMessagesCollection.Fields.Add(
-				&core.TextField{Name: "user_id", Required: true}, // User ID of who owns this saved message
-				&core.TextField{Name: "title", Required: true}, // Note title (can be auto-generated from content)
-				&core.TextField{Name: "content", Required: true}, // Rich text content (HTML/Markdown)
+				&core.TextField{Name: "user_id", Required: true},      // User ID of who owns this saved message
+				&core.TextField{Name: "title"},        // Note title (can be auto-generated from content)
+				&core.TextField{Name: "content", Required: true},      // Rich text content (HTML/Markdown)
 				&core.TextField{Name: "content_type", Required: true}, // "text", "markdown", "html"
-				&core.TextField{Name: "category"}, // User-defined category (work, personal, important, etc.)
-				&core.TextField{Name: "tags"}, // Comma-separated tags for better organization
-				&core.TextField{Name: "folder"}, // Optional folder organization
-				&core.JSONField{Name: "source_info", MaxSize: 2048}, // JSON object with original message info (optional)
+				&core.TextField{Name: "category"},                     // User-defined category (work, personal, important, etc.)
+				&core.TextField{Name: "tags"},                         // Comma-separated tags for better organization
+				&core.TextField{Name: "folder"},                       // Optional folder organization
+				&core.JSONField{Name: "source_info", MaxSize: 2048},   // JSON object with original message info (optional)
 				&core.AutodateField{Name: "created", OnCreate: true},
 				&core.AutodateField{Name: "updated", OnCreate: true, OnUpdate: true},
 			)
@@ -1508,13 +1507,13 @@ func EnsureCollections(app core.App) error {
 	if err != nil {
 		userSessionCollection = core.NewBaseCollection("user_sessions")
 		userSessionCollection.Fields.Add(
-			&core.TextField{Name: "user_id", Required: true}, // Link to chat_users
-			&core.TextField{Name: "pubkey", Required: true}, // User's public key
+			&core.TextField{Name: "user_id", Required: true},      // Link to chat_users
+			&core.TextField{Name: "pubkey", Required: true},       // User's public key
 			&core.TextField{Name: "nats_channel", Required: true}, // NATS channel for this session
-			&core.BoolField{Name: "is_active", Required: true}, // Whether session is active
-			&core.DateField{Name: "expires_at", Required: true}, // Session expiration time
-			&core.TextField{Name: "user_agent"}, // Browser user agent
-			&core.TextField{Name: "ip_address"}, // Client IP address
+			&core.BoolField{Name: "is_active", Required: true},    // Whether session is active
+			&core.DateField{Name: "expires_at", Required: true},   // Session expiration time
+			&core.TextField{Name: "user_agent"},                   // Browser user agent
+			&core.TextField{Name: "ip_address"},                   // Client IP address
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "last_active", OnCreate: true, OnUpdate: true},
 		)
@@ -1598,7 +1597,7 @@ func EnsureCollections(app core.App) error {
 		systemNotificationCollection = core.NewBaseCollection("system_notifications")
 		systemNotificationCollection.Fields.Add(
 			&core.TextField{Name: "user_id", Required: true}, // Target user
-			&core.TextField{Name: "session_id"}, // Optional target session
+			&core.TextField{Name: "session_id"},              // Optional target session
 			&core.TextField{Name: "content", Required: true}, // Notification content
 			&core.SelectField{
 				Name:      "type",
@@ -1613,7 +1612,7 @@ func EnsureCollections(app core.App) error {
 				Required:  true,
 			},
 			&core.BoolField{Name: "read", Required: true}, // Read status
-			&core.TextField{Name: "action_url"}, // Optional action URL for the notification
+			&core.TextField{Name: "action_url"},           // Optional action URL for the notification
 			&core.AutodateField{Name: "created", OnCreate: true},
 			&core.AutodateField{Name: "read_at", OnUpdate: true}, // When notification was marked as read
 		)

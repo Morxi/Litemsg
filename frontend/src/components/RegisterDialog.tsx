@@ -8,8 +8,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { getMe, getSiteConfig, register } from "@/lib/api";
-import { clearKeys, derivePublicKey, saveKeys, importUserConfig, applyUserConfig } from "@/lib/crypto";
+import { getMe, getSiteConfig, registerUser } from "@/lib/api";
+import { applyUserConfig, clearKeys, derivePublicKey, importUserConfig, saveKeys } from "@/lib/crypto";
 import { AlertTriangle, KeyRound, Upload, User, UserMinus } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useState } from "react";
@@ -90,7 +90,7 @@ export default function RegisterDialog({ open, onSuccess }: RegisterDialogProps)
       }
 
       // Call register API - server generates keys (nickname is sent as-is)
-      const response = await register(nickname.trim());
+      const response = await registerUser(nickname.trim());
 
       // Save only keys to localStorage (user info will be fetched from backend)
       saveKeys(response.public_key, response.private_key, {

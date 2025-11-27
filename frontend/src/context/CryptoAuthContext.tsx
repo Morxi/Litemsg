@@ -1,8 +1,8 @@
 import { getMe, registerHomeland, updateAvatar as updateAvatarApi } from "@/lib/api";
 import { clearKeys, getPrivateKey, getPublicKey, hasKeys, saveKeys } from "@/lib/crypto";
+import { authenticateWithSignature, pb } from "@/lib/pocketbase";
 import type { ReactNode } from "react";
 import { createContext, useEffect, useState } from "react";
-import { authenticateWithSignature, pb } from "@/lib/pocketbase";
 
 interface UserRegistrationRequired {
   required: boolean;
@@ -300,4 +300,5 @@ export function CryptoAuthProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export { CryptoAuthContext }
+export { CryptoAuthContext };
+

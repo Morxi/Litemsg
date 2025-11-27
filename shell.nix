@@ -9,6 +9,6 @@ pkgs.mkShell {
     gotools
     gopls
     natscli
-
+    sqlite
   ];
 }

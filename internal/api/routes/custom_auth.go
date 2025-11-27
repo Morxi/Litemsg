@@ -35,6 +35,7 @@ type CustomAuthLoginResponse struct {
 	Success bool                   `json:"success"`
 	Message string                 `json:"message"`
 	User    map[string]interface{} `json:"user"`
+	Token   string                 `json:"token"`
 }
 
 // RegisterCustomAuthRoutes registers custom authentication routes
@@ -57,6 +58,7 @@ func RegisterCustomAuthRoutes(se *core.ServeEvent) {
 			log.Printf("[CustomAuth] User not found for public_key: %s", req.PublicKey)
 			return apis.NewNotFoundError("User not found", err)
 		}
+
 
 		// Generate random challenge (nonce) - using timestamp for simplicity
 		challenge := fmt.Sprintf("%d", time.Now().UnixNano())
@@ -116,6 +118,12 @@ func RegisterCustomAuthRoutes(se *core.ServeEvent) {
 			return apis.NewNotFoundError("User not found", err)
 		}
 
+		token,err := user.NewAuthToken()
+		if err != nil {
+			return apis.NewInternalServerError("[CustomAuth] Failed to generate auth token", err)
+		}
+		log.Printf("[CustomAuth] Generated auth token: %s", token)
+
 		// Prepare user data
 		userData := map[string]interface{}{
 			"id":               user.Id,
@@ -134,8 +142,9 @@ func RegisterCustomAuthRoutes(se *core.ServeEvent) {
 			Success: true,
 			Message: "Authentication successful",
 			User:    userData,
+			Token:   token,
 		})
 	})
-
+	
 	log.Println("[CustomAuth] Registered custom authentication routes")
 }
