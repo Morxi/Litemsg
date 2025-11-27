@@ -324,15 +324,6 @@ func (na *NKeysAuth) generateSystemAccountJWT() (string, error) {
 	accountClaim := jwt.NewAccountClaims(systemAccountPubKey)
 	accountClaim.Name = "System Account"
 
-	// Set signing key for users
-	if na.systemUserKP != nil {
-		systemUserPubKey, err := na.systemUserKP.PublicKey()
-		if err != nil {
-			return "", fmt.Errorf("failed to get system user public key: %w", err)
-		}
-		accountClaim.SigningKeys.Add(systemUserPubKey)
-	}
-
 	// Sign the account JWT with operator key (if available)
 	if na.operatorKP != nil {
 		return accountClaim.Encode(na.operatorKP)

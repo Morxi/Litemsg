@@ -31,7 +31,13 @@ func (m *Manager) StartConsumer(natsURL string, credentialsFile string) error {
 		// Check if it's an NKeys seed file (single line content)
 		if seedData, err := ioutil.ReadFile(credentialsFile); err == nil {
 			content := strings.TrimSpace(string(seedData))
-			if content != "" && !strings.Contains(content, "-----BEGIN") {
+			
+			if strings.HasSuffix(credentialsFile, ".jwt") {
+				// JWT file - infer seed file
+				seedFile := strings.TrimSuffix(credentialsFile, ".jwt") + ".nk"
+				opts = append(opts, nats.UserCredentials(credentialsFile, seedFile))
+				log.Printf("[Notifications] Using JWT credentials: %s, %s", credentialsFile, seedFile)
+			} else if content != "" && !strings.Contains(content, "-----BEGIN") {
 				// This appears to be a seed file (single line, not a credential file)
 				opt, err := nats.NkeyOptionFromSeed(credentialsFile)
 				if err != nil {

@@ -96,11 +96,17 @@ func main() {
 		// 5. Auto-connect the API manager to the "default" instance if available
 		go func() {
 			for {
-				// Use system seed file for authentication
+				// Use system credentials (JWT) or seed file for authentication
 				var credentialsFile string
 				if servers := orchestrator.GetServers(); len(servers) > 0 {
 					defaultServer := servers[0]
-					if seedFile, err := defaultServer.GetSystemSeed(); err == nil && seedFile != "" {
+					
+					// Prefer JWT credentials (Operator mode)
+					if jwtFile, err := defaultServer.GetSystemCredentials(); err == nil && jwtFile != "" {
+						credentialsFile = jwtFile
+						log.Printf("API Manager: Using system JWT credentials: %s", jwtFile)
+					} else if seedFile, err := defaultServer.GetSystemSeed(); err == nil && seedFile != "" {
+						// Fallback to seed (Legacy mode)
 						credentialsFile = seedFile
 						log.Printf("API Manager: Using system seed file: %s", seedFile)
 					}
@@ -113,15 +119,15 @@ func main() {
 				}
 				log.Printf("API Manager: Connected to NATS")
 
-			// Initialize NATS KV System
-			if err := bootstrap.InitializeNATSKVSystem(app, natsManager); err != nil {
-				log.Printf("Warning: Failed to initialize NATS KV system: %v", err)
-			} else {
-				log.Println("NATS KV system initialized successfully")
-			}
+				// Initialize NATS KV System
+				if err := bootstrap.InitializeNATSKVSystem(app, natsManager); err != nil {
+					log.Printf("Warning: Failed to initialize NATS KV system: %v", err)
+				} else {
+					log.Println("NATS KV system initialized successfully")
+				}
 
-			// Store managers in app context for route access
-			app.Store().Set("natsManager", natsManager)
+				// Store managers in app context for route access
+				app.Store().Set("natsManager", natsManager)
 
 				// Start Notification Consumer
 				if notifManager != nil {
@@ -139,8 +145,8 @@ func main() {
 		// Serve static files (fallback for SPA)
 		// Only handle requests that don't start with /api/ or /_/
 		se.Router.GET("/{path...}", func(e *core.RequestEvent) error {
-			if strings.HasPrefix(e.Request.URL.Path, "/api/") || 
-			   strings.HasPrefix(e.Request.URL.Path, "/_/") {
+			if strings.HasPrefix(e.Request.URL.Path, "/api/") ||
+				strings.HasPrefix(e.Request.URL.Path, "/_/") {
 				return e.Next()
 			}
 			return apis.Static(os.DirFS("./frontend/dist"), false)(e)

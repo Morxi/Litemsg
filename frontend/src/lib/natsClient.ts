@@ -1,7 +1,7 @@
 import { createUser } from "@nats-io/nkeys";
-import { connect, JSONCodec, type NatsConnection, type Subscription } from "nats.ws";
+import type { ConnectionOptions, NatsConnection, Subscription } from "nats.ws";
+import { connect, JSONCodec, jwtAuthenticator } from "nats.ws";
 import PocketBase from 'pocketbase';
-import type { ConnectionOptions } from 'nats.ws';
 export interface NatsAuthResponse {
     jwt: string;
     expires_at: number;
@@ -106,6 +106,13 @@ interface NatsConfigResponse {
     nats_ws_domain?: string;
 }
 
+type WsConnectionOptions = ConnectionOptions & {
+    wsFactory?: (url: string, opts: ConnectionOptions) => Promise<{
+        socket: WebSocket;
+        encrypted: boolean;
+    }>;
+};
+
 const HISTORY_LIMIT = 50;
 
 const computeDefaultWsUrl = (): string => {
@@ -150,6 +157,8 @@ export class NatsClient {
         userKp: any;
         expiresAt: number;
     } | null = null;
+    private savedMessagesSubscription: Subscription | null = null;
+    private natsAuthConfigured: boolean | null = null;
 
     constructor(pocketbase: PocketBase, enableNkeysAuth: boolean = true) {
         this.pb = pocketbase;
@@ -239,6 +248,61 @@ export class NatsClient {
     }
 
     /**
+     * Determine whether backend supports NATS JWT issuance.
+     */
+    private async checkNatsAuthConfigured(force = false): Promise<boolean> {
+        if (!this.enableNkeysAuth) {
+            this.natsAuthConfigured = false;
+            return false;
+        }
+
+        if (!force && this.natsAuthConfigured !== null) {
+            return this.natsAuthConfigured;
+        }
+
+        try {
+            const { signMessage: actualSign, getPublicKey, getPrivateKey } = await import('./crypto');
+            const privateKey = getPrivateKey();
+            const publicKey = getPublicKey();
+
+            if (!privateKey || !publicKey) {
+                throw new Error('Missing local key material for NATS auth status check');
+            }
+
+            const timestamp = Math.floor(Date.now() / 1000).toString();
+            const statusMessage = `GET|/api/nats-auth/status||${timestamp}`;
+            const signature = await actualSign(statusMessage, privateKey);
+
+            const response = await fetch('/api/nats-auth/status', {
+                method: 'GET',
+                headers: {
+                    'X-Pubkey': publicKey,
+                    'X-Signature': signature,
+                    'X-Timestamp': timestamp,
+                },
+            });
+
+            if (!response.ok) {
+                throw new Error(`Status request failed: ${response.status} ${response.statusText}`);
+            }
+
+            const data = await response.json();
+            const configured = !!data?.nats_configured;
+            this.natsAuthConfigured = configured;
+
+            if (!configured) {
+                console.warn('[NatsClient] Backend reports NATS auth is not configured; skipping JWT mode');
+            }
+
+            return configured;
+        } catch (error) {
+            console.warn('[NatsClient] Failed to check NATS auth status:', error);
+            this.natsAuthConfigured = false;
+            return false;
+        }
+    }
+
+    /**
      * Connect to NATS with enhanced authentication logic
      */
     async connect(): Promise<void> {
@@ -246,20 +310,22 @@ export class NatsClient {
             const serverUrl = await this.resolveNatsWsUrl();
             console.log(`[NatsClient] Connecting to NATS at: ${serverUrl}`);
 
-            let connectionOptions: ConnectionOptions = {
+            let connectionOptions: WsConnectionOptions = {
                 servers: serverUrl,
                 maxReconnectAttempts: -1,
                 debug: true,
             };
 
-            // Use NKeys authentication if enabled and PocketBase auth data is available
-            if (this.enableNkeysAuth && this.pb && (this.pb.authStore.isValid || this.pb.authStore.token)) {
+            const hasSession = this.pb && (this.pb.authStore.isValid || this.pb.authStore.token);
+            const canAttemptAuth = this.enableNkeysAuth && !!hasSession && await this.checkNatsAuthConfigured();
+
+            // Use NKeys authentication if enabled, backend supports it, and PocketBase auth data is available
+            if (canAttemptAuth) {
                 console.log('[NatsClient] Setting up NKeys authentication');
 
                 // Generate temporary user key pair
                 const userKp = createUser();
                 const userPublicKey = userKp.getPublicKey();
-                const userSeed = userKp.getSeed();
 
                 console.log('[NatsClient] Generated user key pair, public key:', userPublicKey);
 
@@ -291,49 +357,39 @@ export class NatsClient {
                         this.scheduleJwtRefresh(refreshInMs);
                     }
 
-                    // Set JWT as a secure cookie for WebSocket authentication
-                    const jwt = authResponse.jwt;
-                    document.cookie = `nats_jwt=${jwt}; path=/; secure; samesite=strict; max-age=7200`; // 2 hours expiry
+                    console.log('[NatsClient] NKeys authentication configured successfully');
 
-                    console.log('[NatsClient] Set JWT cookie for WebSocket authentication');
-
-                    // Use custom WebSocket factory to ensure cookie is sent with the request
                     connectionOptions = {
                         ...connectionOptions,
-                        wsFactory: (url: string, options: any) => {
-                            // Browser will automatically send cookies with the WebSocket request
-                            const protocol = url.startsWith('wss://') ? 'wss' : 'ws';
-                            const wsUrl = url.replace(/^https?:/, protocol + ':');
-
-                            console.log('[NatsClient] Creating WebSocket with cookie authentication to:', wsUrl);
-                            const socket = new WebSocket(wsUrl);
-
-                            return Promise.resolve({
-                                socket,
-                                encrypted: protocol === 'wss'
-                            });
-                        },
-                        // Note: NATS will ignore the authenticator if JWT is found in cookie
-                        // But we keep it as fallback for protocol-level auth
-                        authenticator: {
-                            jwt: () => this.currentAuthData?.jwt || '',
-                            nkey: () => this.currentAuthData?.userKp.getSeed() || userSeed,
-                            sign: async (nonce: Uint8Array) => {
-                                const kp = this.currentAuthData?.userKp || userKp;
-                                return kp.sign(nonce);
+                        authenticator: jwtAuthenticator(
+                            () => {
+                                console.log('[NatsClient] Authenticator: Providing JWT');
+                                return this.currentAuthData?.jwt || authResponse.jwt;
                             },
-                        },
+                            () => {
+                                console.log('[NatsClient] Authenticator: Providing Seed');
+                                const kp = this.currentAuthData?.userKp || userKp;
+                                return kp.getSeed();
+                            }
+                        ),
                     };
-
-                    console.log('[NatsClient] NKeys authentication configured successfully');
                 } catch (authError) {
                     console.error('[NatsClient] NKeys authentication failed:', authError);
+                    if (authError instanceof Error && authError.message?.includes('NATS Account signing key not available')) {
+                        this.natsAuthConfigured = false;
+                    }
 
                     // Fall back to no authentication if NKeys auth fails
                     console.warn('[NatsClient] Falling back to no authentication mode');
                 }
             } else {
-                console.log('[NatsClient] PocketBase session not valid, skipping NKeys authentication');
+                if (!this.enableNkeysAuth) {
+                    console.log('[NatsClient] NKeys authentication disabled via configuration');
+                } else if (!hasSession) {
+                    console.log('[NatsClient] PocketBase session not valid, skipping NKeys authentication');
+                } else {
+                    console.log('[NatsClient] Backend not configured for NKeys authentication, continuing without JWT');
+                }
                 // Fall back to no authentication - NATS connection will still work but without auth
             }
 
@@ -497,10 +553,10 @@ export class NatsClient {
     /**
      * Subscribe to saved messages
      */
-    async subscribeToSavedMessages(
+    subscribeToSavedMessages(
         onSavedMessage: (message: SavedMessage) => void,
         onSavedMessageDeleted: (messageId: string) => void
-    ): Promise<void> {
+    ): () => void {
         if (!this.nc) {
             throw new Error('Not connected to NATS');
         }
@@ -510,24 +566,58 @@ export class NatsClient {
 
         try {
             const sub = this.nc.subscribe(subject);
+            this.savedMessagesSubscription = sub;
 
             (async () => {
-                for await (const msg of sub) {
-                    try {
-                        const data = this.messageCodec.decode(msg.data) as any;
+                try {
+                    for await (const msg of sub) {
+                        try {
+                            const data = this.messageCodec.decode(msg.data) as any;
 
-                        if (data.type === 'saved' && data.message) {
-                            onSavedMessage(data.message as SavedMessage);
-                        } else if (data.type === 'deleted' && data.messageId) {
-                            onSavedMessageDeleted(data.messageId);
+                            if (data.type === 'saved' && data.message) {
+                                onSavedMessage(data.message as SavedMessage);
+                            } else if (data.type === 'deleted' && data.messageId) {
+                                onSavedMessageDeleted(data.messageId);
+                            }
+                        } catch (err) {
+                            console.error('Failed to decode saved message:', err);
                         }
-                    } catch (err) {
-                        console.error('Failed to decode saved message:', err);
                     }
+                } catch (loopError) {
+                    console.error('[NatsClient] Saved messages subscription loop error:', loopError);
                 }
-            })();
+            })().catch(err => {
+                console.error('[NatsClient] Saved messages subscription failed:', err);
+            });
+
+            return () => {
+                if (this.savedMessagesSubscription === sub) {
+                    this.savedMessagesSubscription = null;
+                }
+                try {
+                    sub.unsubscribe();
+                } catch (err) {
+                    console.error('[NatsClient] Failed to unsubscribe from saved messages:', err);
+                }
+            };
         } catch (err) {
             console.error('Failed to subscribe to saved messages:', err);
+            throw err;
+        }
+    }
+
+    /**
+     * Unsubscribe from saved message updates
+     */
+    unsubscribeFromSavedMessages(): void {
+        if (this.savedMessagesSubscription) {
+            try {
+                this.savedMessagesSubscription.unsubscribe();
+            } catch (err) {
+                console.error('[NatsClient] Failed to unsubscribe from saved messages:', err);
+            } finally {
+                this.savedMessagesSubscription = null;
+            }
         }
     }
 
@@ -626,7 +716,7 @@ export class NatsClient {
                             let decoded = str;
                             if (str.includes('%') || str.includes('\\u')) {
                                 decoded = decodeURIComponent(str);
-                                decoded = decoded.replace(/\\u([0-9a-fA-F]{4})/g, (_match, hex) => {
+                                decoded = decoded.replace('/\\u([0-9a-fA-F]{4})/g', (_match, hex) => {
                                     return String.fromCharCode(parseInt(hex, 16));
                                 });
                             }
@@ -703,7 +793,7 @@ export class NatsClient {
                     const data = await response.json();
                     history = Array.isArray(data) ? data : [];
                 } else {
-                    const data = await this.apiRequest<Message[]>({
+                    const data = await this.apiRequest<Message[]>({ 
                         method: 'GET',
                         path: apiPath,
                     });
@@ -858,6 +948,16 @@ export class NatsClient {
         if (this.jwtRefreshTimer) {
             clearTimeout(this.jwtRefreshTimer);
             this.jwtRefreshTimer = null;
+        }
+
+        if (this.savedMessagesSubscription) {
+            try {
+                this.savedMessagesSubscription.unsubscribe();
+            } catch (err) {
+                console.error('[NatsClient] Failed to cleanup saved messages subscription:', err);
+            } finally {
+                this.savedMessagesSubscription = null;
+            }
         }
 
         if (this.nc) {

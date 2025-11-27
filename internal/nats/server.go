@@ -3,8 +3,11 @@ package nats
 import (
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"time"
 
+	"github.com/nats-io/jwt/v2"
 	"github.com/nats-io/nats-server/v2/logger"
 	"github.com/nats-io/nats-server/v2/server"
 )
@@ -52,14 +55,16 @@ func NewServer(cfg ServerConfig, nkeysAuth *NKeysAuth) (*Server, error) {
 		NoLog:     false,
 		NoSigs:    true, // Embedded server should not handle signals
 		JetStream: cfg.EnableJetStream,
-		Debug:     true,  // Keep debug enabled for now
-		Trace:     false, // Enable trace to see protocol details if needed
+		Debug:     true, // Keep debug enabled for now
+		Trace:     true, // Enable trace to see protocol details if needed
+		TraceVerbose: true,
 		StoreDir:  cfg.StoreDir,
 		Websocket: server.WebsocketOpts{
 			Host:             "0.0.0.0",
 			Port:             cfg.WSPort,
 			HandshakeTimeout: 10 * time.Second,
 			NoTLS:            true,
+
 			// Temporarily disable JWT cookie to get basic WebSocket connection working
 			// JWTCookie: "nats_jwt",
 		},
@@ -81,29 +86,67 @@ func NewServer(cfg ServerConfig, nkeysAuth *NKeysAuth) (*Server, error) {
 				if err != nil {
 					log.Printf("[NATSServer] Failed to get system user public key: %v", err)
 				} else {
-					// Generate system account JWT configuration
-					accountJwt, err := nkeysAuth.generateSystemAccountJWT()
+					accountJwtPath := filepath.Join(cfg.AccountsJwtDir, "system_account.jwt")
+					var accountJwt string
+					// Always regenerate system account JWT
+					accountJwt, err = nkeysAuth.generateSystemAccountJWT()
 					if err != nil {
 						log.Printf("[NATSServer] Failed to generate system account JWT: %v", err)
+					} else if cfg.AccountsJwtDir != "" {
+						if err := os.MkdirAll(cfg.AccountsJwtDir, 0700); err == nil {
+							if writeErr := os.WriteFile(accountJwtPath, []byte(accountJwt), 0600); writeErr != nil && cfg.EnableNKeysLogging {
+								log.Printf("[NATSServer] Warning: Unable to persist %s: %v", accountJwtPath, writeErr)
+							}
+						}
+					}
+
+					if accountJwt != "" {
+						mr := &server.MemAccResolver{}
+						if err := mr.Store(systemAccountPubKey, accountJwt); err != nil {
+							log.Printf("[NATSServer] Failed to store account JWT in resolver: %v", err)
+						} else {
+							opts.AccountResolver = mr
+							opts.SystemAccount = systemAccountPubKey
+						}
+					}
+
+					// Ensure operator JWT is configured for trusted mode
+					if nkeysAuth.operatorKP != nil {
+						if opPub, err := nkeysAuth.operatorKP.PublicKey(); err == nil {
+							operatorJWTPath := filepath.Join(cfg.AccountsJwtDir, "operator.jwt")
+							
+							// Always regenerate operator JWT
+							opClaims := jwt.NewOperatorClaims(opPub)
+							opClaims.Name = "LiteMsg Operator"
+							opClaims.SystemAccount = systemAccountPubKey
+							opClaims.StrictSigningKeyUsage = false
+							operatorJWT, err := opClaims.Encode(nkeysAuth.operatorKP)
+							if err != nil {
+								log.Printf("[NATSServer] Failed to encode operator JWT: %v", err)
+							} else if cfg.AccountsJwtDir != "" {
+								if err := os.MkdirAll(cfg.AccountsJwtDir, 0700); err == nil {
+									if writeErr := os.WriteFile(operatorJWTPath, []byte(operatorJWT), 0600); writeErr != nil && cfg.EnableNKeysLogging {
+										log.Printf("[NATSServer] Warning: Unable to persist %s: %v", operatorJWTPath, writeErr)
+									}
+								}
+							}
+							
+							// Use TrustedOperators with DECODED claims to ensure all fields (iss, etc.) are present
+							if decodedOp, err := jwt.DecodeOperatorClaims(operatorJWT); err == nil {
+								opts.TrustedOperators = []*jwt.OperatorClaims{decodedOp}
+							} else {
+								log.Printf("[NATSServer] Failed to decode generated operator JWT: %v", err)
+								opts.TrustedOperators = []*jwt.OperatorClaims{opClaims}
+							}
+						}
 					} else {
-						// Set the authorization using the system account JWT
-						opts.Authorization = accountJwt
+						// fallback: trust system account signer
+						opts.TrustedKeys = append(opts.TrustedKeys, systemAccountPubKey)
+					}
 
-						// Configure system user NKey
-						opts.Nkeys = []*server.NkeyUser{
-							{
-								Nkey: systemUserPubKey,
-								Permissions: &server.Permissions{
-									Publish:   &server.SubjectPermission{Allow: []string{">"}},
-									Subscribe: &server.SubjectPermission{Allow: []string{">"}},
-								},
-							},
-						}
-
-						if cfg.EnableNKeysLogging {
-							log.Printf("[NATSServer] Configured system account: %s", systemAccountPubKey)
-							log.Printf("[NATSServer] Configured system user: %s", systemUserPubKey)
-						}
+					if cfg.EnableNKeysLogging {
+						log.Printf("[NATSServer] Configured system account: %s", systemAccountPubKey)
+						log.Printf("[NATSServer] Configured system user: %s", systemUserPubKey)
 					}
 				}
 			}
@@ -124,12 +167,14 @@ func NewServer(cfg ServerConfig, nkeysAuth *NKeysAuth) (*Server, error) {
 		if nkeysAuth != nil {
 			nkeysAuth.Cleanup()
 		}
-		return nil, err
+		log.Printf("[NATSServer] Failed to create server: %v, opts: %+v", err, opts)
+		return nil, fmt.Errorf("failed to create NATS server: %w, opts: %+v", err, opts)
 	}
 
+
 	// Configure explicit logger to stdout (only info+ by default)
-	l := logger.NewStdLogger(false, false, true, true, true)
-	ns.SetLogger(l, false, false)
+	l := logger.NewStdLogger(true, true, true, true, true)
+	ns.SetLogger(l, true, true)
 
 	return &Server{
 		ns:        ns,

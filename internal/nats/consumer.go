@@ -65,22 +65,8 @@ func (mc *MessageConsumer) Connect(url string, credentialsFile string) error {
 		// Check if it's an NKeys seed file (single line content) or JWT file
 		if seedData, err := ioutil.ReadFile(credentialsFile); err == nil {
 			content := strings.TrimSpace(string(seedData))
-			if content != "" && !strings.Contains(content, "-----BEGIN") {
-				// This appears to be a seed file (single line, not a credential file)
-				opt, err := nats.NkeyOptionFromSeed(credentialsFile)
-				if err != nil {
-					log.Printf("[Consumer] Failed to create NKeys option from seed file %s: %v", credentialsFile, err)
-					// For seed files, don't fall back to user credentials as it won't work
-					return fmt.Errorf("failed to create NKeys option: %w", err)
-				} else {
-					opts = append(opts, opt)
-					log.Printf("[Consumer] Using NKeys authentication from seed file: %s", credentialsFile)
-				}
-			} else if strings.Contains(content, "-----BEGIN NATS USER JWT-----") {
-				// This appears to be a traditional credential file with JWT
-				opts = append(opts, nats.UserCredentials(credentialsFile))
-				log.Printf("[Consumer] Using credentials file: %s", credentialsFile)
-			} else if strings.HasPrefix(content, "eyJ") && len(strings.Split(content, ".")) == 3 {
+			
+			if strings.HasPrefix(content, "eyJ") {
 				// This appears to be a JWT-only file (without NKey format)
 				// We need a corresponding seed file for this to work
 				seedFile := strings.TrimSuffix(credentialsFile, ".jwt") + ".nk"
@@ -90,6 +76,21 @@ func (mc *MessageConsumer) Connect(url string, credentialsFile string) error {
 				} else {
 					log.Printf("[Consumer] JWT file found but no corresponding seed file at %s", seedFile)
 					return fmt.Errorf("JWT file found but no corresponding seed file")
+				}
+			} else if strings.Contains(content, "-----BEGIN NATS USER JWT-----") {
+				// This appears to be a traditional credential file with JWT
+				opts = append(opts, nats.UserCredentials(credentialsFile))
+				log.Printf("[Consumer] Using credentials file: %s", credentialsFile)
+			} else if content != "" {
+				// This appears to be a seed file (single line, not a credential file)
+				opt, err := nats.NkeyOptionFromSeed(credentialsFile)
+				if err != nil {
+					log.Printf("[Consumer] Failed to create NKeys option from seed file %s: %v", credentialsFile, err)
+					// For seed files, don't fall back to user credentials as it won't work
+					return fmt.Errorf("failed to create NKeys option: %w", err)
+				} else {
+					opts = append(opts, opt)
+					log.Printf("[Consumer] Using NKeys authentication from seed file: %s", credentialsFile)
 				}
 			} else {
 				log.Printf("[Consumer] Unknown credentials file format for %s", credentialsFile)

@@ -89,28 +89,41 @@ func (nm *Manager) Connect(url string, credentialsFile string) error {
 
 	// Try to use NKeys authentication if available
 	if credentialsFile != "" {
-		// Check if it's an NKeys seed file (single line content)
-		if seedData, err := ioutil.ReadFile(credentialsFile); err == nil {
-			content := strings.TrimSpace(string(seedData))
-			if content != "" && !strings.Contains(content, "-----BEGIN") {
-				// This appears to be a seed file (single line, not a credential file)
-				opt, err := nats.NkeyOptionFromSeed(credentialsFile)
-				if err != nil {
-					log.Printf("[Manager] Failed to create NKeys option from seed file %s: %v", credentialsFile, err)
-					// For seed files, don't fall back to user credentials as it won't work
-					return err
-				} else {
-					opts = append(opts, opt)
-					log.Printf("[Manager] Using NKeys authentication from seed file: %s", credentialsFile)
-				}
+		// Check if it is a JWT file
+		if strings.HasSuffix(credentialsFile, ".jwt") {
+			// Assume corresponding seed file exists with .nk extension
+			seedFile := strings.TrimSuffix(credentialsFile, ".jwt") + ".nk"
+			// Verify seed file exists
+			if _, err := ioutil.ReadFile(seedFile); err == nil {
+				opts = append(opts, nats.UserCredentials(credentialsFile, seedFile))
+				log.Printf("[Manager] Using User Credentials (JWT+Seed): %s, %s", credentialsFile, seedFile)
 			} else {
-				// Traditional credential file with JWT
-				opts = append(opts, nats.UserCredentials(credentialsFile))
-				log.Printf("[Manager] Using credentials file: %s", credentialsFile)
+				log.Printf("[Manager] Warning: JWT file found but seed file missing at %s", seedFile)
 			}
 		} else {
-			log.Printf("[Manager] Failed to read credentials file %s: %v", credentialsFile, err)
-			return err
+			// Check if it's an NKeys seed file (single line content)
+			if seedData, err := ioutil.ReadFile(credentialsFile); err == nil {
+				content := strings.TrimSpace(string(seedData))
+				if content != "" && !strings.Contains(content, "-----BEGIN") {
+					// This appears to be a seed file (single line, not a credential file)
+					opt, err := nats.NkeyOptionFromSeed(credentialsFile)
+					if err != nil {
+						log.Printf("[Manager] Failed to create NKeys option from seed file %s: %v", credentialsFile, err)
+						// For seed files, don't fall back to user credentials as it won't work
+						return err
+					} else {
+						opts = append(opts, opt)
+						log.Printf("[Manager] Using NKeys authentication from seed file: %s", credentialsFile)
+					}
+				} else {
+					// Traditional credential file with JWT (e.g. .creds)
+					opts = append(opts, nats.UserCredentials(credentialsFile))
+					log.Printf("[Manager] Using credentials file: %s", credentialsFile)
+				}
+			} else {
+				log.Printf("[Manager] Failed to read credentials file %s: %v", credentialsFile, err)
+				return err
+			}
 		}
 	}
 

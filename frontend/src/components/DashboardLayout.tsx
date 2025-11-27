@@ -10,15 +10,7 @@ export default function DashboardLayout() {
 
     return (
         <div className="flex h-screen bg-background text-foreground">
-            {/* Server List (Discord-style left sidebar) */}
-            <aside className="w-16 bg-sidebar border-r border-sidebar-border flex flex-col items-center py-3 space-y-2 text-sidebar-foreground">
-                <div className="w-12 h-12 bg-primary rounded-2xl flex items-center justify-center mb-2 shadow-sm">
-                    <span className="text-primary-foreground font-bold text-lg">L</span>
-                </div>
-                <div className="w-8 h-px bg-sidebar-border"></div>
-                {/* Additional server icons can be added here */}
-            </aside>
-
+            {/* Server List (Discord-style left sidebar) Removed */}
             {/* Main Content Area */}
             <main className="flex-1 flex flex-col bg-background/50">
                 {/* Top Bar */}

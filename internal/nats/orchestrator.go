@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -155,8 +156,13 @@ func (o *Orchestrator) startConsumerForInstance(srv *Server) {
 
 	// Connect consumer to the NATS instance with system credentials
 	var credentialsFile string
-	if srv.IsNKeysAuthEnabled() {
-		// Use the system seed file for consumer authentication
+	
+	// Try to get full credentials (JWT) first - required for Operator mode
+	if jwtFile, err := srv.GetSystemCredentials(); err == nil && jwtFile != "" {
+		credentialsFile = jwtFile
+		log.Printf("[Orchestrator] Using system credentials (JWT) for consumer: %s", jwtFile)
+	} else if srv.IsNKeysAuthEnabled() {
+		// Fallback to system seed file for consumer authentication (Legacy/Simple NKey)
 		if seedFile, err := srv.GetSystemSeed(); err == nil && seedFile != "" {
 			// Pass the seed file directly for NKeys authentication
 			credentialsFile = seedFile
@@ -282,12 +288,23 @@ func (o *Orchestrator) GetSystemAccountKey() (string, error) {
 			if nkeysAuth != nil {
 				// Get the system account key pair
 				stats := nkeysAuth.GetAuthStats()
+				
+				// Try to get the explicitly configured file
 				if seedFile, ok := stats["system_account_key_file"].(string); ok && seedFile != "" {
 					// Read the seed from file
 					if keyData, err := os.ReadFile(seedFile); err == nil {
 						return string(keyData), nil
 					} else {
-						log.Printf("[Orchestrator] Failed to read system account key file %s: %v", seedFile, err)
+						log.Printf("[Orchestrator] Warning: Failed to read system account key file %s: %v. Trying fallback...", seedFile, err)
+					}
+				}
+				
+				// Fallback: Try to find it in the nkeys directory
+				if nkeysDir, ok := stats["nkeys_dir"].(string); ok && nkeysDir != "" {
+					fallbackPath := filepath.Join(nkeysDir, "system_account.nk")
+					if keyData, err := os.ReadFile(fallbackPath); err == nil {
+						log.Printf("[Orchestrator] Found system account key at fallback path: %s", fallbackPath)
+						return string(keyData), nil
 					}
 				}
 			}

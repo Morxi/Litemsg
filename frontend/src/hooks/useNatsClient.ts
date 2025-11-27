@@ -242,7 +242,9 @@ export const useNatsClient = (options: UseNatsClientOptions = {}) => {
     }, []);
 
     const unsubscribeFromSavedMessages = useCallback(() => {
-        // This is handled internally by the NatsClient
+        if (natsClientRef.current) {
+            natsClientRef.current.unsubscribeFromSavedMessages();
+        }
     }, []);
 
     const saveMessageToChannel = useCallback(async (

@@ -282,21 +282,23 @@ export const useGlobalNatsClient = (options: UseGlobalNatsClientOptions = {}) =>
         const client = managerRef.current?.getClient();
         if (!client || !connected) {
             logger.warn('[useGlobalNatsClient] NATS client not available or not connected for saved messages');
-            // Don't throw error, just return empty function
-            return () => {};
+            throw new Error('NATS client not available or not connected for saved messages');
         }
 
         try {
             return client.subscribeToSavedMessages(onSavedMessage, onSavedMessageDeleted);
         } catch (error) {
             logger.error('[useGlobalNatsClient] Failed to subscribe to saved messages:', error);
-            return () => {};
+            throw error;
         }
     }, [connected]);
 
     // Unsubscribe from saved messages (handled internally)
     const unsubscribeFromSavedMessages = useCallback(() => {
-        // Handled internally by the client
+        const client = managerRef.current?.getClient();
+        if (client) {
+            client.unsubscribeFromSavedMessages();
+        }
     }, []);
 
     // Save a message to channel
